@@ -51,6 +51,29 @@ function main(): void {
   const id0 = st.recordMatchResult(1, 1, 0, 0, []);   // empty match (no playing frames)
   assert(st.matchResults().length === 2 && st.matchResults()[1].frames.length === 0, 'empty-frames row ok');
 
+  // --- r88: FSRE v2 per-frame time + v1 backward compat ---
+  const vframes = [
+    { op: 8304, payload: new Uint8Array(12).fill(2), time: 1000 },
+    { op: 8064, payload: new Uint8Array(1).fill(9), time: 1250 },
+  ];
+  const idv = st.recordMatchResult(55, 1, 3, 2, vframes);
+  const vrow = st.matchResult(idv)!;
+  assert(vrow.frames.length === 2 && vrow.frames[0].time === 1000 && vrow.frames[1].time === 1250,
+    'FSRE v2: per-frame time roundtrip');
+  const v1 = new Uint8Array(12 + 8 + 3);
+  const vdv = new DataView(v1.buffer);
+  vdv.setUint32(0, 0x45525346, true); vdv.setUint32(4, 1, true); vdv.setUint32(8, 1, true);
+  vdv.setUint32(12, 8064, true); vdv.setUint32(16, 3, true);
+  v1.set(new Uint8Array([1, 2, 3]), 20);
+  (st as any).db.prepare(
+    'INSERT INTO match_results(room_id, played_at, mode, score_a, score_b, replay_blob) VALUES (?,?,?,?,?,?)',
+  ).run(66, Date.now(), 1, 0, 0, v1);
+  const v1row = st.matchResults().find((r) => r.roomId === 66)!;
+  assert(!!v1row && v1row.frames.length === 1 && v1row.frames[0].op === 8064 &&
+    v1row.frames[0].time === 0 &&
+    Buffer.from(v1row.frames[0].payload).equals(Buffer.from([1, 2, 3])),
+    'FSRE v1 blob backward-compatible decode (time=0)');
+
   // --- r64: cap — keep newest 50 ---
   for (let i = 0; i < 60; i++) st.recordMatchResult(100 + i, 1, i, 0, [{ op: 8064, payload: new Uint8Array(0) }]);
   const capped = st.matchResults();

@@ -127,7 +127,7 @@ def main():
         check([f[0] for f in fo] == [9008], 'O 9000 greeting -> 9008 UI hint')
         up1 = bytes([0]) + (1000).to_bytes(4, 'little') + inner_pkt(8304,
             (77).to_bytes(4, 'little') + (7).to_bytes(4, 'little') + (2).to_bytes(4, 'little'))
-        up2 = bytes([0]) + (1100).to_bytes(4, 'little') + inner_pkt(8064, b'REPLAY85')
+        up2 = bytes([0]) + (1200).to_bytes(4, 'little') + inner_pkt(8064, b'REPLAY85')
         O.send(9004, up1)      # chunk 1: stream start (8304 carries roomKey=77)
         O.send(9004, up2)      # chunk 2: game end (8064 marker)
         O.sock.close()         # close -> flush to match_results (file DB)
@@ -142,11 +142,29 @@ def main():
         O2 = Client('O2', PORT + 2)
         O2.handshake()         # connect AFTER start -> looped replay already streaming
         O2.send(9000)
+
+        seen_extra = set()               # non-matching frames consumed on the way
+        def wait_iop(c, want, deadline):
+            end = time.time() + deadline
+            while time.time() < end:
+                for f in c.read_frames(1, timeout=0.3):
+                    if f[0] == 9005 and int.from_bytes(f[1][6:8], 'little') == want:
+                        return time.time()
+                    seen_extra.add(f[0])
+            return None
+        # r88: FSRE v2 timed replay — upload deltas (1000->1200 = 200ms) honored
+        t0 = wait_iop(O2, 8304, 3)
+        check(t0 is not None, 'timed replay: 8304 arrives')
+        t1 = wait_iop(O2, 8064, 3)
+        check(t1 is not None, 'timed replay: 8064 arrives')
+        check(9008 in seen_extra, 'O2 registered (9008 seen during wait)')
+        gap = (t1 - t0) if t0 and t1 else 0
+        check(gap >= 0.12, f'timed schedule honored: 8304->8064 gap {gap:.2f}s >= 120ms (200ms scheduled)')
+
         # 9008 and looped 9005 interleave (stream starts the moment the session
         # is ENCRYPTED) -> one read window, membership + count assertions
         fo3 = O2.read_frames(0, timeout=2.0)
         oops = [f[0] for f in fo3]
-        check(9008 in oops, 'O2 registered (9008 present)')
         check(oops.count(9005) >= 6,
               f'replay arrived as 9005 x{oops.count(9005)} (got {oops[:6]})')
         iops = [int.from_bytes(f[1][6:8], 'little') for f in fo3 if f[0] == 9005]

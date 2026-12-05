@@ -38,6 +38,8 @@ export const config = {
   p2pPeerTimeoutMs: 30_000,
   /** r83 P2-13: P2P 每-peer datagram 上限（/s；1s 滑動窗，超過丟棄不除名） */
   p2pRateLimitPerSec: 240,
-  /** r85 P2-15: replay 回放幀間隔（ms）——FSRE 容器不含每幀時間（r64 編碼無 time 欄） */
+  /** r85 P2-15: replay 固定間隔（ms）——v1 列／無 time 幀之 fallback 節奏 */
   replayFrameIntervalMs: 50,
+  /** r88: replay 時間表驅動模式之單帧間隔上限（ms）——§11 client 自適應節流窗上限 2000 */
+  replayMaxGapMs: 2000,
 };

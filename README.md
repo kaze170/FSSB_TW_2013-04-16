@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r87）
+## 現況（r88）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -49,7 +49,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   FSRE decode → 9005 序重播，REPLAY_ROW/REPLAY_LOOP 啟動觸發；e2e-replay 上傳→落庫→重啟重播
   全鏈）；錄包分析工具（r86：reference/fsdissect.py——pcap 切片＋握手金鑰還原＋per-op 欄位
   dump；**ROADMAP 16 項全收案**；r87 解碼擴充——§10.2 72-op 表 DSL 引擎＋1004/8499/7043
-  族等專解＋stats 直方圖）。
+  族等專解＋stats 直方圖）；FSRE v2（r88：replay blob 逐幀 time——timed 重播尊重原始節奏
+  clamp ≤2000ms，v1 向後相容）。
 - **測試板**：14 套 offline suites＋codec selftest＋live E2E 228 checks（冪等×2）＋兩支 soak
   （`npm run soak`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、

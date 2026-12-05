@@ -138,6 +138,37 @@ async function main(): Promise<void> {
   player.stop();
   assert(!player.playing, 'loop stopped');
 
+  // ── §4.5 r88 FSRE v2: timed schedule honors original deltas (clamped) ─────
+  {
+    const tframes = [
+      { op: 8064, payload: new Uint8Array([1]), time: 1000 },
+      { op: 8064, payload: new Uint8Array([2]), time: 1150 },   // 150ms delta
+      { op: 8064, payload: new Uint8Array([3]), time: 1350 },   // 200ms delta
+    ];
+    C.got.length = 0;
+    player.play(tframes);                    // all frames carry time -> timed mode
+    await tick(250);
+    assert(C.got.filter((f) => f.opcode === 9005).length === 2,
+      'timed: 2 frames by t=250ms (150ms delta honored)');
+    await tick(200);
+    assert(C.got.filter((f) => f.opcode === 9005).length === 3,
+      'timed: 3rd frame at t=350ms (200ms delta honored)');
+    assert(!player.playing, 'timed: done');
+    // clamp: 9s delta -> capped at replayMaxGapMs (2000ms)
+    const cframes = [
+      { op: 8064, payload: new Uint8Array([1]), time: 0 },
+      { op: 8064, payload: new Uint8Array([2]), time: 9000 },
+    ];
+    C.got.length = 0;
+    player.play(cframes);
+    await tick(300);
+    assert(C.got.filter((f) => f.opcode === 9005).length === 1 && player.playing,
+      'clamp: 2nd frame NOT sent within 300ms (9s delta clamped to 2s)');
+    await tick(1850);
+    assert(C.got.filter((f) => f.opcode === 9005).length === 2 && !player.playing,
+      'clamp: 2nd frame arrives ~2s (replayMaxGapMs)');
+  }
+
   // ── §5 empty frames + observer isolation ──────────────────────────────────
   player.play([], { intervalMs: 10 });
   assert(!player.playing, 'empty frames -> no play');

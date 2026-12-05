@@ -88,7 +88,7 @@ info(`[server] Observer TCP host on 0.0.0.0:${OBS_PORT}`);
 // 8304 內層 matchKeys[0] 抽出；mode/scores 不可得＝0；與 8499 host 回報落庫並存）
 observer.onReplay = ({ roomKey, chunks }) => {
   const id = store.recordMatchResult(roomKey ?? 0, 0, 0, 0,
-    chunks.map((c) => ({ op: c.op, payload: c.payload })));
+    chunks.map((c) => ({ op: c.op, payload: c.payload, time: c.time })));
   info(`[store] observer replay #${id} room=${roomKey ?? '?'} frames=${chunks.length}`);
 };
 

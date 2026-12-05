@@ -87,7 +87,7 @@ export class RoomManager {
   onMatchFrame: ((opcode: number, payload: Uint8Array) => void) | null = null;
   /** r64: 比賽幀錄製（playing 期間 broadcast 鏡像；8499 結束時經 onMatchEnd 落
    *  match_results.replay_blob——store.recordMatchResult；異常結束由 handler 棄錄）。 */
-  private matchRecord = new Map<Room, { op: number; payload: Uint8Array }[]>();
+  private matchRecord = new Map<Room, { op: number; payload: Uint8Array; time: number }[]>();
   /** r64: 比賽結束 hook（lobby 8499 解析 a/b 後呼叫；index.ts 接 store.recordMatchResult）。 */
   onMatchEnd: ((info: { roomKey: number; mode: number; a: number; b: number; half: number;
     frames: { op: number; payload: Uint8Array }[] }) => void) | null = null;
@@ -276,7 +276,7 @@ export class RoomManager {
 
   /** r64: 取走（並清空）該房的比賽幀錄製——8499 結束路徑交 onMatchEnd；
    *  異常結束（6046 取消/比賽中離場）也可呼叫以棄錄、防 map 殘留。 */
-  takeMatchRecord(room: Room): { op: number; payload: Uint8Array }[] {
+  takeMatchRecord(room: Room): { op: number; payload: Uint8Array; time: number }[] {
     const rec = this.matchRecord.get(room) ?? [];
     this.matchRecord.delete(room);
     return rec;
@@ -303,7 +303,7 @@ export class RoomManager {
     if (room.matchState === 'playing' && !except) {
       const rec = this.matchRecord.get(room);
       if (rec) {
-        rec.push({ op: opcode, payload: payload ?? new Uint8Array(0) });
+        rec.push({ op: opcode, payload: payload ?? new Uint8Array(0), time: Date.now() >>> 0 });
         if (rec.length > config.recordCap) rec.shift();   // cap：與觀戰 buffer 同（config.recordCap）
       }
     }

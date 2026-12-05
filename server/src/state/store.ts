@@ -364,24 +364,27 @@ export class Store {
   static readonly MATCH_CAP = 50;
 
   /** 比賽結束 → INSERT match_results；replay_blob = **FSRE 容器**（內部儲存格式，非 wire）：
-   *  `[u32 'FSRE'=0x45525346][u32 ver=1][u32 count]`＋count×`[u32 op][u32 len][payload]`——
-   *  幀來源＝RoomManager playing 期 broadcast 鏡像（8304/8072/8499 前 playing 幀等）。
+   *  **v2（r88）**＝`[u32 'FSRE'=0x45525346][u32 ver=2][u32 count]`＋count×
+   *  `[u32 op][u32 time][u32 len][payload]`（time＝相對節奏用 ms 時戳；v1（r64–r87，無 time 欄）
+   *  由 parseFsre 版本分派向後相容）——幀來源＝RoomManager playing 期 broadcast 鏡像（8304/
+   *  8072/8499 前 playing 幀等）＋觀戰 9004 上傳（r84；time＝client GetTickCount 差值）。
    *  cap：保留最新 MATCH_CAP 列（超出刪最舊）。回傳新列 id。 */
   recordMatchResult(roomKey: number, mode: number, scoreA: number, scoreB: number,
-                    frames: { op: number; payload: Uint8Array }[]): number {
+                    frames: { op: number; payload: Uint8Array; time?: number }[]): number {
     let size = 12;
-    for (const f of frames) size += 8 + f.payload.length;
+    for (const f of frames) size += 12 + f.payload.length;
     const blob = new Uint8Array(size);
     const dv = new DataView(blob.buffer);
     dv.setUint32(0, 0x45525346, true);              // 'FSRE' LE
-    dv.setUint32(4, 1, true);                       // version
+    dv.setUint32(4, 2, true);                       // version (r88: per-frame time)
     dv.setUint32(8, frames.length, true);
     let off = 12;
     for (const f of frames) {
       dv.setUint32(off, f.op, true);
-      dv.setUint32(off + 4, f.payload.length, true);
-      blob.set(f.payload, off + 8);
-      off += 8 + f.payload.length;
+      dv.setUint32(off + 4, f.time ?? 0, true);
+      dv.setUint32(off + 8, f.payload.length, true);
+      blob.set(f.payload, off + 12);
+      off += 12 + f.payload.length;
     }
     const r = this.db.prepare(
       'INSERT INTO match_results(room_id, played_at, mode, score_a, score_b, replay_blob) VALUES (?, ?, ?, ?, ?, ?)',
@@ -393,9 +396,9 @@ export class Store {
     return Number(r.lastInsertRowid);
   }
 
-  /** 查戰績（blob 解出 FSRE header 驗證＋幀數）；含 frames 欄＝解碼後幀陣列。 */
+  /** 查戰績（blob 解出 FSRE header 驗證＋幀數）；含 frames 欄＝解碼後幀陣列（v2 含 time）。 */
   matchResults(): { id: number; roomId: number; mode: number; scoreA: number; scoreB: number;
-    frames: { op: number; payload: Uint8Array }[] }[] {
+    frames: { op: number; payload: Uint8Array; time: number }[] }[] {
     return this.db.prepare(
       'SELECT id, room_id, mode, score_a, score_b, replay_blob FROM match_results ORDER BY id',
     ).all().map((r: any) => ({
@@ -407,7 +410,7 @@ export class Store {
 
   /** r85 P2-15: 單列戰績（replay 回放器取材；id 不存在 → undefined）。 */
   matchResult(id: number): { roomId: number; mode: number; scoreA: number; scoreB: number;
-    frames: { op: number; payload: Uint8Array }[] } | undefined {
+    frames: { op: number; payload: Uint8Array; time: number }[] } | undefined {
     const r: any = this.db.prepare(
       'SELECT room_id, mode, score_a, score_b, replay_blob FROM match_results WHERE id = ?',
     ).get(id);
@@ -417,19 +420,24 @@ export class Store {
       frames: this.parseFsre(new Uint8Array(r.replay_blob), id) };
   }
 
-  /** FSRE 容器 decode（r64 編碼鏡像；r85 提取共用）：[u32 'FSRE'][u32 ver][u32 count]
-   *  ＋count×[u32 op][u32 len][payload]——magic 驗證、幀序保留。 */
-  private parseFsre(blob: Uint8Array, rowId: number): { op: number; payload: Uint8Array }[] {
+  /** FSRE 容器 decode（r64 編碼鏡像；r85 提取共用；r88 版本分派）：[u32 'FSRE'][u32 ver]
+   *  [u32 count]＋count×（ver1：[u32 op][u32 len][payload]／ver2：[u32 op][u32 time]
+   *  [u32 len][payload]）——magic 驗證、幀序保留；v1 幀 time=0。 */
+  private parseFsre(blob: Uint8Array, rowId: number):
+      { op: number; payload: Uint8Array; time: number }[] {
     const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
     if (dv.getUint32(0, true) !== 0x45525346) throw new Error(`bad replay magic @${rowId}`);
+    const ver = dv.getUint32(4, true);
     const n = dv.getUint32(8, true);
-    const frames: { op: number; payload: Uint8Array }[] = [];
+    const frames: { op: number; payload: Uint8Array; time: number }[] = [];
     let off = 12;
     for (let i = 0; i < n; i++) {
       const op = dv.getUint32(off, true);
-      const len = dv.getUint32(off + 4, true);
-      frames.push({ op, payload: blob.slice(off + 8, off + 8 + len) });
-      off += 8 + len;
+      const time = ver >= 2 ? dv.getUint32(off + 4, true) : 0;
+      const len = dv.getUint32(off + (ver >= 2 ? 8 : 4), true);
+      const hoff = off + (ver >= 2 ? 12 : 8);
+      frames.push({ op, payload: blob.slice(hoff, hoff + len), time });
+      off = hoff + len;
     }
     return frames;
   }
