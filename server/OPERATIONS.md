@@ -62,6 +62,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-mixed | 52610 | r119.db/r119-mixed.log |
 | soak-chaos | 52630 | r123.db/r123-chaos.log |
 | soak-bun | 52640 | r124.db/r124-bun.log |
+| soak-frag | 52650 | r125.db/r125-frag.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
