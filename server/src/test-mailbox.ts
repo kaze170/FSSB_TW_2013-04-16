@@ -192,8 +192,11 @@ async function main(): Promise<void> {
     const gp = new Uint8Array(4);
     new DataView(gp.buffer).setUint32(0, 9, true);
     A.sendRaw(6727, gp);
-    A.sendRaw(6729, new TextEncoder().encode('Alice'));
-    assert(A.got.length === before, '6065/6727/6729 = no response');
+    const nm = new TextEncoder().encode('Alice');
+    const nm16 = new Uint8Array(16); nm16.set(nm);          // char16 定寬（真 client 形狀）
+    A.sendRaw(6729, nm16);
+    A.sendRaw(6729, new Uint8Array(17).fill(0x41));         // malformed >16B → 仍無回
+    assert(A.got.length === before, '6065/6727/6729 = no response (char16 + malformed guard)');
   }
 
 finish('MAILBOX');

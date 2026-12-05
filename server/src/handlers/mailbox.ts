@@ -176,11 +176,12 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
       const id = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
       log(s, `6727 guild-letter open id=${id} user="${(s as any)._userName ?? ''}"`);
     },
-    // 6729 [char16] 公會邀請信回覆 — 記錄（MVP 不處理公會信）
+    // 6729（CLUBMAIL_ACCEPT）[char16] 公會邀請信回覆（接受）——r92 訂正：非「刪除」
+    // （附錄 C＋row 1701 button_stinvite_ok）；char16 定寬解碼；MVP 記錄不回（接受後的
+    // S→C 反應無 RE 證據——零發明，留實機錄包）
     6729: (_op, p, s) => {
-      const name = p.length >= 1
-        ? new TextDecoder().decode(p.subarray(0, p.length)).replace(/\0+$/, '') : '';
-      log(s, `6729 guild-invite reply "${name}"`);
+      const name = p.length >= 1 ? cstr(p, 0, 16) : '';
+      log(s, `6729 guild-invite accept "${name}"`);
     },
   };
 }
