@@ -124,7 +124,7 @@ def login(name, port):
     return c
 
 
-def wait_port(port, timeout=10):
+def wait_port(port, timeout=25):   # r113: 10s 在 sandbox 負載尖峰會被 node 啟動吃滿（暫態 FAIL 實錄）
     end = time.time() + timeout
     while time.time() < end:
         try:

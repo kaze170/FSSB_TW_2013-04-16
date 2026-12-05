@@ -49,6 +49,7 @@ STAGES_SELF = [
     ('soak-scale', 'python3 soak-scale.py', 180),
     ('soak-restart', 'python3 soak-restart.py', 180),
     ('soak-config', 'python3 soak-config.py', 180),
+    ('soak-p2p-deep', 'python3 soak-p2p-deep.py', 180),
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),

@@ -22,7 +22,7 @@
     "test-store": "node --experimental-strip-types test-store.ts",
     "test-replay": "node --experimental-strip-types src/test-replay.ts",
     "smoke": "npm run selftest && npm run integration && npm run test-login && npm run test-room && npm run test-friend && npm run test-mailbox && npm run test-guild && npm run test-pairing && npm run test-event && npm run test-misc && npm run test-tournament && npm run test-p2p && npm run test-observer && npm run test-replay && npm run test-store",
-    "soak": "python3 soak-alive.py && python3 soak-alive-kick.py && python3 soak-p2p.py && python3 soak-observer.py && python3 soak-ghost.py && python3 soak-concurrency.py && python3 soak-memory.py && python3 soak-fuzz.py && python3 soak-scale.py && python3 soak-restart.py && python3 soak-config.py",
+    "soak": "python3 soak-alive.py && python3 soak-alive-kick.py && python3 soak-p2p.py && python3 soak-observer.py && python3 soak-ghost.py && python3 soak-concurrency.py && python3 soak-memory.py && python3 soak-fuzz.py && python3 soak-scale.py && python3 soak-restart.py && python3 soak-config.py && python3 soak-p2p-deep.py",
     "bench": "python3 bench.py",
     "verify": "python3 verify.py",
     "soak:endurance": "python3 soak-endurance.py",

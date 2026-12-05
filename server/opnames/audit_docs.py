@@ -10,7 +10,7 @@ Checks (exit 1 on any FAIL):
      regen "sent 70 -> 71" is caught by the dirty diff).
   3. C.2 table row count in MD == C.3 claimed rows.
   4. package.json smoke chain (15 npm-run entries) <-> each script's TS file exists.
-  5. package.json soak chain == the 7 soak-*.py files on disk; bench == bench.py.
+  5. package.json soak chain == the soak-*.py files on disk minus standalone; bench == bench.py.
   6. server/README "## Live E2E" code block: every `python3 X.py` / `npm run Y`
      references an existing file / script.
   7. Status header triple: MD 實作狀態（rNN） == server/README 狀態（rNN） ==
@@ -101,7 +101,7 @@ def main():
     # soak-endurance.py is a documented STANDALONE gate (10 min; npm run
     # soak:endurance) — deliberately not in the fast chain (MD row 155).
     standalone = {'soak-endurance.py'}
-    check(sorted(soak) == [f for f in disk if f not in standalone] and len(soak) == 11,
+    check(sorted(soak) == [f for f in disk if f not in standalone] and len(soak) == 12,
           f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk) - len(standalone)} 支'
           f'（standalone 排除：{", ".join(sorted(standalone))}）')
     check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
