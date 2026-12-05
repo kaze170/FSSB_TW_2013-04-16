@@ -98,7 +98,7 @@ def main():
     soak = re.findall(r'python3 (soak-[\w-]+\.py)', pkg['scripts']['soak'])
     disk = sorted(f for f in os.listdir(os.path.join(REPO, 'server'))
                   if f.startswith('soak-') and f.endswith('.py'))
-    check(sorted(soak) == disk and len(soak) == 8,
+    check(sorted(soak) == disk and len(soak) == 9,
           f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk)} 支（{", ".join(sorted(soak))}）')
     check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
           and 'bench.py' in pkg['scripts'].get('bench', ''),

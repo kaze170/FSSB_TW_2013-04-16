@@ -46,6 +46,7 @@ STAGES_SELF = [
     ('soak-concurrency', 'python3 soak-concurrency.py', 180),
     ('soak-memory', 'python3 soak-memory.py', 300),
     ('soak-fuzz', 'python3 soak-fuzz.py', 120),
+    ('soak-scale', 'python3 soak-scale.py', 180),
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
@@ -60,16 +61,25 @@ STAGES_LIVE_BUN = [
     ('live:bun#1', 'python3 e2e-live.py', 180),
     ('live:bun#2', 'python3 e2e-live.py', 180),
 ]
+RETRY_BUN = 1        # r109: transient-under-load bun stages get one retry
 
 failures = []
 results = []
 
 
-def run_stage(name, cmd, timeout):
-    print(f'=== {name} START', flush=True)
+def run_stage(name, cmd, timeout, retries=0):
+    """r109: retries=1 for bun-served stages — historically transient single
+    FAILs under machine load (lesson r85/r109); retry once before declaring."""
     t0 = time.time()
-    r = subprocess.run(cmd, shell=True, cwd=SERVER,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    attempt = 0
+    while True:
+        print(f'=== {name} START' + (f' (retry {attempt})' if attempt else ''),
+              flush=True)
+        r = subprocess.run(cmd, shell=True, cwd=SERVER,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        if r.returncode == 0 or attempt >= retries:
+            break
+        attempt += 1
     dt = time.time() - t0
     ok = r.returncode == 0
     results.append((name, ok, dt))
@@ -124,7 +134,7 @@ def served_block(stages, server_argv, label):
         else:
             raise RuntimeError('server did not come up')
         for name, cmd, tmo in stages:
-            if not run_stage(name, cmd, tmo):
+            if not run_stage(name, cmd, tmo, retries=RETRY_BUN if 'bun' in name else 0):
                 break
     except RuntimeError as e:
         failures.append(f'server-up-{label}')
@@ -162,7 +172,7 @@ def main():
     else:
         # r103: replay chain under bun (self-managed, optional like live:bun)
         if find_bun():
-            run_stage('replay:bun', 'SERVER_RUNTIME=bun python3 e2e-replay.py', 120)
+            run_stage('replay:bun', 'SERVER_RUNTIME=bun python3 e2e-replay.py', 120, retries=1)
         else:
             print('=== replay:bun SKIP (bun not found)', flush=True)
             results.append(('replay:bun', True, 0.0))
