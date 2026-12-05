@@ -98,8 +98,12 @@ def main():
     soak = re.findall(r'python3 (soak-[\w-]+\.py)', pkg['scripts']['soak'])
     disk = sorted(f for f in os.listdir(os.path.join(REPO, 'server'))
                   if f.startswith('soak-') and f.endswith('.py'))
-    check(sorted(soak) == disk and len(soak) == 9,
-          f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk)} 支（{", ".join(sorted(soak))}）')
+    # soak-endurance.py is a documented STANDALONE gate (10 min; npm run
+    # soak:endurance) — deliberately not in the fast chain (MD row 155).
+    standalone = {'soak-endurance.py'}
+    check(sorted(soak) == [f for f in disk if f not in standalone] and len(soak) == 9,
+          f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk) - len(standalone)} 支'
+          f'（standalone 排除：{", ".join(sorted(standalone))}）')
     check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
           and 'bench.py' in pkg['scripts'].get('bench', ''),
           '5b. bench.py 存在且 npm run bench 指向它')

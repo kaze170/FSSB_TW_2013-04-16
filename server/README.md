@@ -84,6 +84,7 @@ python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server�
 python3 soak-memory.py           # 資源 churn＋邊界 soak（~60s；自管 server——360 login churn／mail 滿盒 255＋溢位拒收＋hole reuse（r104 P0 永久回歸）／50 房 dissolve——RSS bounded＋sessions 全 closed）
 python3 soak-fuzz.py             # fuzz-lite 邊界 soak（~12s；自管 server——92 handler ×4 畸形 payload＋垃圾加密幀——server 存活＋賽後全比賽流無損；op 清單 import 自附錄 C 產生器零漂移）
 python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server——500 並發持連 login+entry 178 conn/s／per-conn ~64KB／ALIVE echo 500/500 p50 1.58ms／拆線 500 全 closed）
+python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 九段 soak 串跑（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
@@ -99,7 +100,7 @@ npm run verify                   # 一鍵總閘（r109；21 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r109）
+## 狀態（r110）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -248,6 +249,14 @@ npm run verify                   # 一鍵總閘（r109；21 階段（bun 段暫�
   全 state=closed、RSS 無暴漲、fresh login 健康；2 連綠 8.4s）；verify 教訓收案——
   r109 首跑 **replay:bun 暫態 FAIL**（獨立複跑全綠＝r85 教訓重現）→run_stage 加
   retries 參數（bun 段＝1；重試過＝OK、連二敗才 FAIL）；soak **九段**／verify **21 階段**）。
+  r110 耐久輪（soak-endurance.py NEW，ENDURANCE_SECS 預設 600——**時間維度**：A/B 持連同房
+  **背靠背比賽**×101＋mail compose/delete pair＋R create→leave roomKey 探針；**cap 逐出
+  持續負載實證** match_results 50/101（MATCH_CAP=50 保留最新）／roomKey **2..102 單調**
+  （100+ 次 dissolve 無重置）／RSS drift **+1.5MB**（10 分鐘零慢洩漏）／db 148KB 有界
+  （FSRE blob 隨列逐出）／sessions 3/3 closed＋fresh login 健康；**不入 verify 標準鏈**
+  （10 分鐘過長——`npm run soak:endurance` standalone 閘）；開發教訓：①ready 是 toggle
+  且賽後持存（每循環 re-toggle→6047）②R 廣播 3002 打全 _lobbyEntered（含房內者）——
+  斷言須 filter 式（want 讀取會被廣播提前滿足）③探針 payload 勿跨用途共用）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
