@@ -2133,8 +2133,8 @@ P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 pac
 > → C→S plain 12 → 雙向 ENCRYPTED（per-session `Endpoint`，金鑰 `keysFromHandshake`；客端加密同 §3：
 > header words XOR key@+94、tag P0/P3/P2/P5 重排、body XOR dwords@+104..+116——即 `sub_C78BA0`，coder
 > 實例 this+32860、recv buf this+30 0x8000、packetNum 計數 +32798/+32800）。
-> 通道行為：**9000**（空 greeting）→ 回 **9008** UI hint；**9002/9004** 記錄 server 端不回（9004 內層
-> `[u8 type][u32 time][inner 5B packet]` 僅驗證不轉發）；**9006/9007** 空接受；**9009** 空；未知 op log
+> 通道行為：**9000**（空 greeting）→ 回 **9008** UI hint；**9002** log 不回；**9004** 串流上傳入
+> per-session buffer（close 落庫——r84，見下）；**9006/9007** 空接受；**9009** 空；未知 op log
 > 忽略。**比賽鏡像**：`RoomManager.broadcast()` 在 `matchState==='playing'` 且非 except 廣播時 tap
 > `onMatchFrame` → 對全部觀戰 session 下發 **9005** `[u8 0][u32 GetTickCount()][InnerComposer(innerOp,
 > payload).seal()]`（inner＝§6 5-byte 內層封包含 packetNum＋checksum；自適應節流用 time 差）。
@@ -2145,6 +2145,15 @@ P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 pac
 > per-session 上行 replay buffer cap 1000 幀（超限即斷）。tap 內 try/catch 包裹——觀戰失敗不影響比賽
 > handler（`broadcast(op)` 不帶 payload 的呼叫如 7071 以空陣列補齊）。驗證：`npm run test-observer`
 > 13 斷言＋`e2e-live.py` 觀戰段 4 check（9008、9005×N 全 9005、inner checksum、inner op∈playing 廣播集）。
+> **r84 上傳落庫＋r85 回放器（P2-14/P2-15）**：per-session 9004 buffer（cap 1000）於 session close
+> 且非空 → `ObserverHost.onReplay` hook 落 `match_results`（roomKey＝buffer 內首個 8304 內層
+> `[u32 a]`＝r66 matchKeys[0]，無 → 0；mode/scores 自串流不可得＝0；8499 路徑並存；flush 例外隔離）。
+> **回放器**（`net/replay.ts` `ReplayPlayer`）：`store.matchResult(id)` FSRE decode → **9005 序重播**
+> ——固定間隔 `config.replayFrameIntervalMs`=50ms（FSRE 無每幀時間欄）、loop 選項（壓測）、stop 中止、
+> 零觀戰者不拋錯；觸發＝啟動 env **`REPLAY_ROW=<id>`**＋**`REPLAY_LOOP=1`**（零 wire 發明——無「開始
+> 重播」opcode）。測試：test-observer §6＋test-replay（decode roundtrip／9005 順序／stop／loop／
+> 零觀戰者）＋**`e2e-replay.py`**（自管 server 雙 phase：9004 上傳→檔案 db 落庫→重啟 REPLAY_ROW →
+> 9005 循環流——inner op 序連續、checksum、roomKey 77、8064 marker 完整；3 連綠）。
 
 ---
 
@@ -2231,7 +2240,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r84）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
+> **實作狀態（r85）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2340,6 +2349,11 @@ server/
     buffer 內首個 **8304 內層 `[u32 a]`** 抽出（r66 matchKeys[0] 語義），無 8304 → room_id=0；
     mode/scores 不可得＝0（8499 host 回報路徑並存不變）；上傳資料不可信——flush 例外吞掉
     （tapMatchFrame 同隔離慣例）。上傳幀序保留（FSRE count＝chunks）。
+22. ✅ **replay 回放器（§11 r85，P2-15）**：`net/replay.ts` `ReplayPlayer`——`store.matchResult(id)`
+    （r85 新 store API：單列 FSRE decode，`parseFsre` 提取共用）→ 9005 序重播；固定間隔
+    `config.replayFrameIntervalMs`=50ms（FSRE 容器無每幀時間欄，r64 編碼定案）＋loop 選項（壓測）＋
+    stop()；timer unref、per-frame 例外隔離、零觀戰者不拋錯。觸發＝啟動 env `REPLAY_ROW=<id>`＋
+    `REPLAY_LOOP=1`（零 wire 發明）。`e2e-replay.py`：自管 server 雙 phase live E2E。
 
 ### 13.5 效能/架構注意
 
@@ -2503,6 +2517,7 @@ interleaved 6000 packets: OK
 | 128 | **Server 整理 II（r82，行為不變）** | **config 集中**：`src/config.ts`——env getter（PORT/P2P_PORT/OBSERVER_PORT/DB_PATH/VERBOSE/RECONNECT_GRACE_MS/ANTICHEAT_STRICT；呼叫時讀→測試可執行期覆寫）＋行為常數命名（kickCloseDelayMs=50ms〔auth 二登＋anticheat 違規拆線〕／ringCap=100〔err_reports·anticheat_reports·errReportLog ×3〕／recordCap=1000〔比賽幀錄製＋觀戰 replay ×2〕）——env/魔術數散落 5 檔 10 處全收斂；--help 補 RECONNECT_GRACE_MS/ANTICHEAT_STRICT。**handlers 分層**：lobby.ts 690→412 行——`roomView.ts`（241 行：sendGameSync/To·ensureLobbyEntry·join/refresh/leave 廣播·leaveBroadcasts/handleLeave·8006/7019/6077/5555/6135 builders）＋`rejoin.ts`（70 行：handleDisconnect/sweepGhost/tryRejoinEntry）——單向依賴 roomView←lobby/rejoin 無循環；測試 import 同步（test-room/pairing/tournament） | config.ts 新檔；index/log/anticheat/auth/alive/store/rooms/observer 接線；lobby.ts 重寫 header/imports；test ×3 import 更新 | typecheck 0＋unused-import 掃 0＋smoke 14 套 ×2（node+bun）＋live 228 ×2 冪等＋soak ×2（gaps 12.01/12.0s；KICK EOF 125.0s）——行為不變 |
 | 129 | **P2P host 強化 P2-13（r83）** | `net/p2p.ts` 三強化（零 wire 變更）：①peer 逾時清理——`sweep(now)` lastSeen>`p2pPeerTimeoutMs`（30s）移除＋rate 視窗清理，start() 週期 timer（unref）＋公開注入時鐘；②rate limit——每-peer 1s 滑動窗 `p2pRateLimitPerSec`（240）超額丟棄（不除名、host 持活）；③房間繫結校驗——`bindRoom`/`unbindRoom`：sender 繫結 → relay 只達同 roomKey peer、未繫結＝全域舊行為（20005 unicast 不受影響） | p2p.ts（peerRooms/rateWin/sweepTimer＋allowRate＋relay scope）＋config.ts（p2pPeerTimeoutMs/p2pRateLimitPerSec）；test-p2p §8（8.1 300 發封頂＋8.2 sweep→relay 停→重註冊＋8.3 同房收/他房拒/unbind 回退） | typecheck 0＋smoke 14 ×2（node+bun）＋live 228 ×2 冪等（P2P 段不受影響）——既有 relay/football 語義零變更 |
 | 130 | **觀戰上傳落庫 P2-14（r84）** | `ObserverHost.onReplay` hook：session close 且 9004 replay buffer 非空 → `store.recordMatchResult`（match_results；roomKey＝buffer 內首個 8304 內層 [u32 a]＝r66 matchKeys[0]，無 → 0；mode/scores 不可得＝0；8499 路徑並存）；flush 例外吞掉（tap 隔離慣例）；上傳幀序保留 | observer.ts（onReplay＋flushReplay）＋index.ts 接線；test-observer §6（6.1 空 buffer 不觸發＋6.2 8304 roomKey=7 抽取/幀數）；e2e 觀戰段（9004 ×2 幀上傳→close flush→O2 重註冊 host 健康；server log 實證 `observer replay #id room=1 frames=2`） | typecheck 0＋smoke 14 ×2＋**live 229 checks ×2 冪等**＋soak ×2（gaps 12.0s；KICK EOF 124.8s） |
+| 131 | **replay 回放器 P2-15（r85）** | `net/replay.ts` ReplayPlayer：store.matchResult(id) FSRE decode → 9005 序重播（固定間隔 50ms＋loop 壓測選項＋stop；timer unref／per-frame 例外隔離／零觀戰者不拋錯）；觸發＝啟動 env REPLAY_ROW＋REPLAY_LOOP；store：matchResult(id) 單列 decode＋parseFsre 提取共用 | net/replay.ts NEW＋store.ts（matchResult/parseFsre）＋config.ts（replayRow/replayLoop/replayFrameIntervalMs）＋index.ts 接線＋--help；test-replay NEW（§1 decode roundtrip＋§2 順序＋§3 stop＋§4 loop＋§5 空/零觀戰者）；e2e-replay.py NEW（上傳→檔案 db→重啟 REPLAY_ROW →9005 循環流全鏈；3 連綠） | typecheck 0＋smoke 15 ×2（node+bun）＋e2e-replay 3×＋live 229 ×2 冪等 |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |

@@ -37,6 +37,7 @@ server/
     net/alive.ts            ALIVE 20000（echo＋12s 推送；契約見 MD §5.2 r54 定案）
     net/p2p.ts              P2P UDP host（§10：20005＋忠實 relay/translate＋足球權威）
     net/observer.ts         觀戰 TCP host（§11：9000 族＋比賽 9005 鏡像）
+  net/replay.ts           replay 回放器（r85 P2-15：FSRE decode → 9005 序重播＋loop 壓測）
     index.ts                node:net 接線（三 listener）
     integration.ts          in-memory client ↔ TcpSession 全握手/邊界/並發測試
   test-support.ts           offline suite 共用骨架（makeClient/login/assert/finish；r74 集中）
@@ -81,7 +82,7 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r84）
+## 狀態（r85）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -131,6 +132,9 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   r84 觀戰上傳落庫 P2-14（ObserverHost.onReplay：session close 且 9004 buffer 非空 →
   match_results（roomKey＝buffer 內首個 8304 內層 [u32 a]；mode/scores 不可得＝0）；
   8499 路徑並存——live 229 checks）。
+  r85 replay 回放器 P2-15（net/replay.ts ReplayPlayer：store.matchResult(id) FSRE decode →
+  9005 序重播——固定間隔 50ms＋loop 壓測；觸發＝啟動 env REPLAY_ROW/REPLAY_LOOP；
+  e2e-replay.py 自管 server 雙 phase：上傳→檔案 db→重啟重播全鏈）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

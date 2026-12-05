@@ -398,22 +398,40 @@ export class Store {
     frames: { op: number; payload: Uint8Array }[] }[] {
     return this.db.prepare(
       'SELECT id, room_id, mode, score_a, score_b, replay_blob FROM match_results ORDER BY id',
-    ).all().map((r: any) => {
-      const blob = new Uint8Array(r.replay_blob);
-      const dv = new DataView(blob.buffer);
-      if (dv.getUint32(0, true) !== 0x45525346) throw new Error(`bad replay magic @${r.id}`);
-      const n = dv.getUint32(8, true);
-      const frames: { op: number; payload: Uint8Array }[] = [];
-      let off = 12;
-      for (let i = 0; i < n; i++) {
-        const op = dv.getUint32(off, true);
-        const len = dv.getUint32(off + 4, true);
-        frames.push({ op, payload: blob.slice(off + 8, off + 8 + len) });
-        off += 8 + len;
-      }
-      return { id: Number(r.id), roomId: Number(r.room_id), mode: Number(r.mode),
-        scoreA: Number(r.score_a), scoreB: Number(r.score_b), frames };
-    });
+    ).all().map((r: any) => ({
+      id: Number(r.id), roomId: Number(r.room_id), mode: Number(r.mode),
+      scoreA: Number(r.score_a), scoreB: Number(r.score_b),
+      frames: this.parseFsre(new Uint8Array(r.replay_blob), Number(r.id)),
+    }));
+  }
+
+  /** r85 P2-15: 單列戰績（replay 回放器取材；id 不存在 → undefined）。 */
+  matchResult(id: number): { roomId: number; mode: number; scoreA: number; scoreB: number;
+    frames: { op: number; payload: Uint8Array }[] } | undefined {
+    const r: any = this.db.prepare(
+      'SELECT room_id, mode, score_a, score_b, replay_blob FROM match_results WHERE id = ?',
+    ).get(id);
+    if (!r) return undefined;
+    return { roomId: Number(r.room_id), mode: Number(r.mode),
+      scoreA: Number(r.score_a), scoreB: Number(r.score_b),
+      frames: this.parseFsre(new Uint8Array(r.replay_blob), id) };
+  }
+
+  /** FSRE 容器 decode（r64 編碼鏡像；r85 提取共用）：[u32 'FSRE'][u32 ver][u32 count]
+   *  ＋count×[u32 op][u32 len][payload]——magic 驗證、幀序保留。 */
+  private parseFsre(blob: Uint8Array, rowId: number): { op: number; payload: Uint8Array }[] {
+    const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+    if (dv.getUint32(0, true) !== 0x45525346) throw new Error(`bad replay magic @${rowId}`);
+    const n = dv.getUint32(8, true);
+    const frames: { op: number; payload: Uint8Array }[] = [];
+    let off = 12;
+    for (let i = 0; i < n; i++) {
+      const op = dv.getUint32(off, true);
+      const len = dv.getUint32(off + 4, true);
+      frames.push({ op, payload: blob.slice(off + 8, off + 8 + len) });
+      off += 8 + len;
+    }
+    return frames;
   }
 
 }

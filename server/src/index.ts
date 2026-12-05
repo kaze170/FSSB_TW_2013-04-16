@@ -5,6 +5,7 @@
 import { createServer, type Socket } from 'node:net';
 import { P2pHost } from './net/p2p.ts';
 import { ObserverHost } from './net/observer.ts';
+import { ReplayPlayer } from './net/replay.ts';
 import { TcpSession } from './transport/tcpSession.ts';
 import { Router } from './handlers/router.ts';
 import { AliveManager } from './net/alive.ts';
@@ -27,7 +28,9 @@ if (process.argv.includes('--help')) {
     '  DB_PATH        SQLite file db  (default: :memory:; file db seeds only when empty)\n' +
     '  VERBOSE=1      per-packet debug logs (default: lifecycle/audit only)\n' +
     '  RECONNECT_GRACE_MS  r81 ghost grace (default 60000; 0 = sweep on next tick)\n' +
-    '  ANTICHEAT_STRICT=0  r80 hash-mirror recompute off (default on)');
+    '  ANTICHEAT_STRICT=0  r80 hash-mirror recompute off (default on)\n' +
+    '  REPLAY_ROW=<id>     r85 replay match_results row as 9005 sequence at startup\n' +
+    '  REPLAY_LOOP=1      r85 loop the replay (stress mode)');
   process.exit(0);
 }
 const { port: PORT, p2pPort: P2P_PORT, observerPort: OBS_PORT, dbPath: DB_PATH } = config;
@@ -88,6 +91,18 @@ observer.onReplay = ({ roomKey, chunks }) => {
     chunks.map((c) => ({ op: c.op, payload: c.payload })));
   info(`[store] observer replay #${id} room=${roomKey ?? '?'} frames=${chunks.length}`);
 };
+
+// r85 P2-15: replay 回放器——REPLAY_ROW=<id> 啟動時把 match_results 列以 9005 序重播
+// 給當前觀戰者（壓測/偵錯工具；FSRE 無每幀時間 → 固定間隔 config.replayFrameIntervalMs）
+const replayer = new ReplayPlayer(observer, (m) => info(m));
+{
+  const rowId = config.replayRow;
+  if (rowId != null) {
+    const row = store.matchResult(rowId);
+    if (row) replayer.play(row.frames, { loop: config.replayLoop });
+    else info(`[replay] REPLAY_ROW=${rowId} not found in match_results — skip`);
+  }
+}
 
 // r71 P0-3: graceful shutdown——停 listener/alive、關 db（SIGTERM/SIGINT）
 function shutdown(): void {

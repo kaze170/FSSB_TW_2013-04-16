@@ -19,6 +19,13 @@ export const config = {
   get reconnectGraceMs(): number { return Number(env('RECONNECT_GRACE_MS') ?? 60_000); },
   /** r80 mirror 重算比對開關（ANTICHEAT_STRICT=0 放寬——實機對接先放寬再校準） */
   get anticheatStrict(): boolean { return env('ANTICHEAT_STRICT') !== '0'; },
+  /** r85 P2-15: 啟動時重播 match_results 列 id（REPLAY_ROW=<id>；空＝不自動重播） */
+  get replayRow(): number | null {
+    const v = env('REPLAY_ROW');
+    return v ? Number(v) : null;
+  },
+  /** r85 P2-15: REPLAY_LOOP=1 → 重播循環（壓測模式；stop 唯一出口＝停機） */
+  get replayLoop(): boolean { return env('REPLAY_LOOP') === '1'; },
 
   // ── 行為常數（wire/RE 定案值；非 env） ─────────────────────────────────────
   /** 踢除幀後拆線寬限（auth 同帶二登 kick／anticheat 違規同值）——client 需可讀幀再斷 */
@@ -31,4 +38,6 @@ export const config = {
   p2pPeerTimeoutMs: 30_000,
   /** r83 P2-13: P2P 每-peer datagram 上限（/s；1s 滑動窗，超過丟棄不除名） */
   p2pRateLimitPerSec: 240,
+  /** r85 P2-15: replay 回放幀間隔（ms）——FSRE 容器不含每幀時間（r64 編碼無 time 欄） */
+  replayFrameIntervalMs: 50,
 };
