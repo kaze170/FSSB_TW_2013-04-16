@@ -2243,7 +2243,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r89）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
+> **實作狀態（r90）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2366,6 +2366,9 @@ server/
     → per-flow 分組 → `[0xD1][§6 inner]` datagram 解剖（tag 契約照 r53：0xD2/0xD3 RESERVED、
     checksum 驗證 BAD-CKSUM；20005 ALIVE 雙向欄位；§10.2 P2P 轉發表 DSL）＋peers 統計＋
     CLI `--p2p`。
+26. ✅ **fsre2pcap 閉環工具（工具鏈 r90）**：`reference/fsre2pcap.py`——FSRE blob（v1/v2 版本
+    分派；raw 檔／`--db --row` SQLite 直讀）→ 合成完整 session pcap（v2 幀時間→pcap 時戳）；
+    fsdissect 解剖還原同幀＝落庫重播與 wire 捕獲等價證明。
 23. ✅ **錄包分析工具 fsdissect.py（工具鏈 r86，P3-16）**：`reference/fsdissect.py`——pcap 切片器
     （LE/BE＋µs/ns magic；EN10MB/802.1Q VLAN/LINUX_SLL；IPv4/TCP 逐向重組：首資料段為 ISN 基準、
     重傳保留首份、gap 回報）→ 握手 10/1497(16B)/12 還原金鑰（`fscodec_reference` 同源——解剖與
@@ -2387,6 +2390,10 @@ server/
     遊戲 op＝§10.2 P2P 轉發欄位表（1000 `[u32][str][u32×3]`/1016 `[u32×4][f32×3][str][u32]` 等與
     TCP 層差異照錄）→ DSL 解碼）；CLI `--p2p`（--flow/--json/--list-flows 通用；list 標記
     tcp/udp）＋逐向 peers 集合統計。
+    **r90 fsre2pcap 閉環**：`reference/fsre2pcap.py`——FSRE blob（v1/v2；raw 檔或
+    `--db/--row` 直讀 server SQLite）→ 合成完整 TCP session pcap（plain 握手＋幀為 S→C
+    加密流；v2 幀時間→pcap 時戳保留原節奏、v1 均勻 20ms）→ `fsdissect.py` 端到端解剖可還原
+    同幀——**落庫重播與 wire 捕獲等價之閉環驗證**（同 codec 同幀序）。
 
 ### 13.5 效能/架構注意
 
@@ -2555,6 +2562,7 @@ interleaved 6000 packets: OK
 | 133 | **fsdissect 解碼擴充（r87）** | §10.2 72-op payload 對照表 → layout DSL 引擎（56 op 表驅動＋截斷守衛）＋精確佈局專解：1004 登入全欄（§9.1）、8499 43B、7043/7052/7063（r80）、5555/7114/6702–05、1497 分流；stats 逐向直方圖（text＋--json）；opreg 顯示調優 | fsdissect.py（DSL_LAYOUTS/decode_dsl/DECODERS 擴充/stats）＋test_fsdissect（28→37 斷言：DSL unit/1004/8499/7043/5555/1022/6702-03/8111 inner probe/stats/CLI --json stats；3 連綠） | codec_selftest PASS＋typecheck 0＋live 229 冪等 |
 | 134 | **FSRE v2 per-frame time（r88）** | recordMatchResult 幀帶 time → blob ver=2 `[op][time][len][payload]`；parseFsre 版本分派（v1→time=0）；ReplayPlayer timed 排程（delta clamp ≤2000ms＝§11 節流窗上限）＋fixed fallback（50ms）；loop wrap 固定 50ms | store.ts（v2 編碼/分派）＋rooms.ts（錄製蓋時戳）＋observer/index（9004 chunk.time 直通）＋replay.ts（timed 模式＋wrap 競態修）＋config.ts（replayMaxGapMs）；test-store（v2 roundtrip＋v1 blob 向後相容）＋test-replay §4.5（150/200ms delta 命中＋9s clamp≈2s）；e2e-replay（上傳 delta 200ms→重播實測 0.20s；3 連綠） | typecheck 0＋smoke 15 ×2＋live 229 ×2 冪等＋soak ×2 |
 | 135 | **fsdissect P2P UDP dissect（r89）** | pcap UDP 路徑（proto 6/17 分流＋min L4 20/8B）→ §10 `[0xD1][§6 inner]` datagram 解剖（0xD2/D3 RESERVED-TAG＋BAD-CKSUM；20005 雙向欄位；§10.2 P2P 轉發表 DSL）＋peers 統計＋CLI --p2p/--list-flows tcp|udp 標記 | fsdissect.py（l3_payloads/udp_payloads/dissect_p2p/p2p_summary/P2P_DSL）＋test_fsdissect §5.5（合成 UDP pcap：ALIVE 雙向/1022 relay/0xD2 保留/壞 checksum/CLI --p2p --json；37→47 斷言 3 連綠） | codec_selftest PASS＋live 229 冪等 |
+| 136 | **fsre2pcap 閉環工具（r90）** | FSRE blob（v1/v2；raw 檔或 --db/--row SQLite）→ 合成完整 TCP session pcap（plain 握手＋幀為 S→C 加密流；v2 幀時間→pcap 時戳、v1 均勻 20ms；≤1400B 分段）→ fsdissect 端到端還原同幀——落庫重播＝wire 捕獲等價閉環 | fsre2pcap.py NEW＋test_fsdissect §7（v2 幀/時戳 10.5/10.7/10.95s 精準、tag ok、v1 相容＋20ms cadence、--db/--row 同幀；47→53 斷言 3 連綠） | codec_selftest PASS＋live 229 冪等 |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |

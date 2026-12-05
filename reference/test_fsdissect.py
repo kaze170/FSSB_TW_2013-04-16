@@ -297,5 +297,77 @@ p2 = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), pcap,
 check('a(roomKey)' in p2.stdout and 'TAG-MISMATCH' not in p2.stdout,
       'CLI --ops filter + text dump')
 
+# ── 7. r90: fsre2pcap closed loop (FSRE blob -> pcap -> fsdissect) ───────────
+def fsre_blob(frames, ver):
+    out = [struct.pack('<3I', 0x45525346, ver, len(frames))]
+    for f in frames:
+        if ver >= 2:
+            out.append(struct.pack('<3I', f['op'], f['time'], len(f['payload'])))
+        else:
+            out.append(struct.pack('<2I', f['op'], len(f['payload'])))
+        out.append(f['payload'])
+    return b''.join(out)
+
+def dissect_pcap(path):
+    link, pk = fsdissect.parse_pcap(path)
+    segs = fsdissect.tcp_payloads(link, pk)
+    conns = fsdissect.pair_connections(segs)
+    dirs = fsdissect.conn_dirs(list(conns.values())[0])
+    streams = {ep: fsdissect.reassemble(seg) for ep, seg in dirs.items()}
+    c2s_ep = next(ep for ep in dirs if fsdissect.plain_head(streams[ep][0]) == (10, 0))
+    s2c_ep = next(ep for ep in dirs if ep != c2s_ep)
+    return fsdissect.dissect_connection(streams[c2s_ep], streams[s2c_ep], {})
+
+frames_r = [
+    {'op': 8304, 'payload': bytes(12), 'time': 500},
+    {'op': 8064, 'payload': b'\xAB\xCD', 'time': 700},
+    {'op': 6140, 'payload': os.urandom(30), 'time': 950},
+]
+f2 = os.path.join(tmp, 'replay.fsre')
+open(f2, 'wb').write(fsre_blob(frames_r, 2))
+out2 = os.path.join(tmp, 'replay2.pcap')
+subprocess.run([sys.executable, os.path.join(HERE, 'fsre2pcap.py'), f2, '-o', out2],
+               check=True, capture_output=True)
+r2x = dissect_pcap(out2)
+got = [f for f in r2x['frames'] if f['dir'] == 'S2C']
+check([g['op'] for g in got] == [8304, 8064, 6140] and
+      all(g['payload'] == f['payload'] for g, f in zip(got, frames_r)),
+      'closed loop: blob frames == dissected S→C frames (op+payload)')
+ts2 = [round(g['ts'], 3) for g in got]
+check(abs(ts2[0] - 10.5) < 1e-6 and abs(ts2[1] - 10.7) < 1e-6 and
+      abs(ts2[2] - 10.95) < 1e-6,
+      f'closed loop: v2 times -> pcap ts {ts2} (original pacing)')
+check(all(g['ok'] for g in got), 'closed loop: tag checks ok')
+# v1 blob: uniform 20ms cadence
+f1 = os.path.join(tmp, 'replay1.fsre')
+open(f1, 'wb').write(fsre_blob(frames_r, 1))
+out1 = os.path.join(tmp, 'replay1.pcap')
+subprocess.run([sys.executable, os.path.join(HERE, 'fsre2pcap.py'), f1, '-o', out1],
+               check=True, capture_output=True)
+r1x = dissect_pcap(out1)
+got1 = [f for f in r1x['frames'] if f['dir'] == 'S2C']
+check([g['op'] for g in got1] == [8304, 8064, 6140] and
+      got1[1]['ts'] - got1[0]['ts'] > 0.015 and got1[1]['ts'] - got1[0]['ts'] < 0.025,
+      'closed loop: v1 blob compat + uniform 20ms cadence')
+# --db/--row path (python sqlite3 writes the same table the server uses)
+dbpath = os.path.join(tmp, 'freestyle.db')
+import sqlite3
+con = sqlite3.connect(dbpath)
+con.execute('CREATE TABLE match_results(id INTEGER PRIMARY KEY, room_id INTEGER, '
+            'played_at INTEGER, mode INTEGER, score_a INTEGER, score_b INTEGER, '
+            'replay_blob BLOB)')
+con.execute('INSERT INTO match_results(room_id, played_at, mode, score_a, score_b, '
+            'replay_blob) VALUES (?,?,?,?,?,?)', (7, 0, 4, 21, 14, fsre_blob(frames_r, 2)))
+con.commit(); con.close()
+out3 = os.path.join(tmp, 'replay3.pcap')
+p3 = subprocess.run([sys.executable, os.path.join(HERE, 'fsre2pcap.py'),
+                     '--db', dbpath, '--row', '1', '-o', out3],
+                    check=True, capture_output=True, text=True)
+check('FSRE v2: 3 frames' in p3.stdout, f'--db/--row extraction ({p3.stdout.splitlines()[0]})')
+r3x = dissect_pcap(out3)
+got3 = [f for f in r3x['frames'] if f['dir'] == 'S2C']
+check([g['op'] for g in got3] == [8304, 8064, 6140] and
+      got3[1]['payload'] == b'\xAB\xCD', '--db/--row: frames identical')
+
 print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
 sys.exit(1 if failures else 0)

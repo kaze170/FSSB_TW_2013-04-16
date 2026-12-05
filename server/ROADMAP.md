@@ -37,7 +37,7 @@
 
 | # | 項目 | 說明 |
 |---|---|---|
-| ~~16~~ | **`reference/fsdissect.py`** ✅ r86＋r87＋r89（P2P UDP dissect） | pcap 切片器（LE/BE µs/ns＋VLAN/SLL）：逐向 TCP 重組→握手 10/1497/12 金鑰還原（fscodec_reference 同源）→剝殼解流→per-op 欄位 dump——**r87**：§10.2 72-op 表→layout DSL 引擎（56 op）＋1004/8499/7043 族/5555/7114/6702-05/1497 專解＋stats 直方圖；test 37 斷言 3 連綠 |
+| ~~16~~ | **`reference/fsdissect.py`** ✅ r86＋r87＋r89＋r90（P2P UDP dissect＋fsre2pcap 閉環） | pcap 切片器（LE/BE µs/ns＋VLAN/SLL）：逐向 TCP 重組→握手 10/1497/12 金鑰還原（fscodec_reference 同源）→剝殼解流→per-op 欄位 dump——**r87**：§10.2 72-op 表→layout DSL 引擎（56 op）＋1004/8499/7043 族/5555/7114/6702-05/1497 專解＋stats 直方圖；test 37 斷言 3 連綠 |
 | 17 | **ENet shim 雛形** | 真 client P2P 連入模擬（0xD1 tag wire r53 定案；ENet 事件層模擬 connect/disconnect/receive） |
 
 ## 守則

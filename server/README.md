@@ -82,7 +82,7 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r89）
+## 狀態（r90）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -143,6 +143,8 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   排程 clamp ≤2000ms——e2e-replay 節奏實測命中）。
   r89 fsdissect P2P UDP dissect（§10 datagram [0xD1][inner] 解剖＋20005/tag 契約/§10.2
   轉發表 DSL＋CLI --p2p——test 47 斷言 3 連綠）。
+  r90 fsre2pcap 閉環（FSRE blob v1/v2 → 合成 pcap——fsdissect 端到端還原同幀；
+  --db/--row 直讀 server SQLite——test 53 斷言 3 連綠）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
