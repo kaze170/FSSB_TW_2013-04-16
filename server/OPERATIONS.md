@@ -58,6 +58,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-restart | 52478 | r111.db |
 | soak-config | 52510–52595 | r112-* |
 | soak-fuzz rate 子段（r117 自管第二台） | 52600 | r117-ratel.log |
+| soak-mixed | 52610 | r119.db/r119-mixed.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。

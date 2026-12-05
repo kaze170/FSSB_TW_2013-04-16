@@ -84,6 +84,7 @@ python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server�
 python3 soak-memory.py           # 資源 churn＋邊界 soak（~60s；自管 server——360 login churn／mail 滿盒 255＋溢位拒收＋hole reuse（r104 P0 永久回歸）／50 房 dissolve——RSS bounded＋sessions 全 closed）
 python3 soak-fuzz.py             # fuzz-lite 邊界 soak（~12s；自管 server——92 handler ×4 畸形 payload＋垃圾加密幀——server 存活＋賽後全比賽流無損；op 清單 import 自附錄 C 產生器零漂移）
 python3 soak-config.py           # config 矩陣煙囪（r114 起 spawn 前埠 free 探測——TIME_WAIT/遲釋暫態硬化）
+python3 soak-mixed.py            # 並行混合負載 soak（~25s；五執行緒同打一台——churn×15／比賽×3／mail pair×10／observer 200 帧／P2P relay×250；跨域 DB 斷言 room_id 集合＋FSRE 200 帧＋seed 信永存語義）
 python3 soak-p2p-deep.py         # P2P deep soak（~45s；與 r94 soak-p2p.py 分立——relay 1022×60 依序 byte-exact／爆破 400→精確 240 滑動窗／football 6702-6705 live log 契約／真 30s sweep＋rejoin）
 python3 soak-config.py           # config 矩陣煙囪（~13s；自管 server×13——PORT 位移/三埠顯式＋P2P UDP echo/DB file vs :memory:/VERBOSE strict parse/grace 500ms sweep/anticheat UNSOLICITED 硬不變量/REPLAY_ROW 空庫 no-op/非法 PORT×2＋TCP 碰撞 fail fast）
 python3 soak-restart.py          # 重啟韌性 soak（~11s；自管 server——3 輪 SIGTERM：優雅關機**零 stale online**（r111 shutdown 修復——含 held session）＋seed 未重灌＋mail id 續接無 PK 碰撞＋FSRE blob 跨三次重啟持久）
@@ -95,7 +96,7 @@ npm run soak                     # 十二段 soak 串跑（前段 alive/kick/p2p
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
+npm run verify                   # 一鍵總閘（r119；25 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -106,7 +107,7 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r118）
+## 狀態（r119）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -333,6 +334,16 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
   **crash round** NEW（SIGKILL 於 2 個 live session 下）：殘留 online==2（SIGKILL 必然語義）→ 重啟
   sweep→0＋accounts 穩定＋FSRE blob 持久＋mail id 續接無碰撞；OPERATIONS §5/§9 crash runbook 更新。
   回歸：sweep 直測（crash 殘留庫重開→0）＋soak-restart 2 連綠＋**verify 24 階段 ALL GREEN（614s）**）。
+  r119 並行混合負載輪（soak-mixed.py NEW——首個多子系統並行 soak）：**五執行緒同打一台**（churn 15 登入／
+  match 全流 ×3〔roomKeys 嚴格遞增無干擾〕／mail compose→delete ×10／observer 200 帧 upload＋flush／
+  P2P relay 250 負載下 249 抵達嚴格遞增）22.7s＋**跨域 DB 斷言**（match_results 4 rows room_id 集合
+  精確〔3×8499＋1 observer flush〕／observer FSRE 200 帧 負載下無混入／sessions online==0 負載下
+  close hooks 全收尾／SIGTERM exit 0＋重啟 fresh login）。**本輪兩次誤判的教訓（empirical probe 定案）**：
+  ①6316 wire = `[u8 a][u8 b][u8 sel]×n`——前導 a/b 被 handler 跳過，`subarray(min(len,2))` 是**單參形式
+  = begin index 2**（非 subarray(0,2)！）；[7,2,mid] 行為正確非運氣②seeds 1..4 為全域信（recipient
+  =NULL、mailsFor(owner) 不及）**不可被 6316 刪**＝終態 rows==4 語義（endurance「rows≤255」斷言從未
+  真正驗證刪除——mixed 第一次精確斷言就抓出）③endurance mail pair 的 [7,2,mid] 為正確形狀（無 bug）。
+  verify **25 階段** ALL GREEN（562s；soak-fuzz 負載暫態 retries=1 慣例延伸）。soak **十三段**）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
