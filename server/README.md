@@ -319,8 +319,7 @@ npm run verify                   # 一鍵總閘（r119；25 階段 ~10 分——
   FAIL——C.3 模式延伸到 ops 文檔）；server README 埠表改指回。
   **r116 續（負載暫態硬化收尾）**：verify 實跑中自管段輪替暫態（soak-config 82.2s／soak-restart
   boot 15s 不足——sandbox 負載尖峰實錄）→ soak-config 段 **retries=1**（r109 bun 段慣例延伸，STAGES_SELF
-  元組支援第 4 元）＋timeout 300s＋free_wait 30s＋soak-restart boot 15→30s；硬化後 verify 24 階段
-  ALL GREEN（546s，重載下實證）。
+  元組支援第 4 元）＋timeout 300s＋free_wait 30s＋soak-restart boot 15→30→45s（r120 負載尖峰再實錄）；硬化後 verify 全電池多輪綠）。
   r117 TCP 速率閘輪（r114「記錄不修」轉正）：**`config.tcpRateLimitPerSec` = 2000/s/conn**（Router.dispatch
   入口 WeakMap 滑動窗；`rateWindowMs` 1000 TCP/P2P 共用改名）——單 conn 失控灌入在 handler/DB 前擋下，
   **僅丟溢不除名不踢**（UDP p2p 240/s 對稱語義）。soak-fuzz **phase R** NEW（自管第二台 ：memory: server
