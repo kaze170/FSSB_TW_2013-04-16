@@ -63,6 +63,9 @@ export class P2pHost {
     this.port = port;
     this.socket = createSocket('udp4');
     this.socket.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
+    // r104/r105: socket error（如 EMSGSIZE）不得成為 uncaughtException（TCP 側
+    // index.ts 既有 sock.on('error') 對應）
+    this.socket.on('error', (e) => this.log(`socket error: ${e.message}`));
   }
 
   start(): void {
@@ -117,6 +120,16 @@ export class P2pHost {
   }
 
   private onDatagram(buf: Uint8Array, rinfo: RemoteInfo): void {
+    // r105: datagram 處理鏈任何例外（payload 畸形/未預期狀態）不得殺 process——
+    // 與 TCP router.dispatch 守衛（r104）同語義；UDP 無連線概念，log 後續收。
+    try {
+      this.onDatagramInner(buf, rinfo);
+    } catch (e) {
+      this.log(`datagram handler error from ${this.key(rinfo.address, rinfo.port)}: ${e}`);
+    }
+  }
+
+  private onDatagramInner(buf: Uint8Array, rinfo: RemoteInfo): void {
     // wire: [0xD1][inner]（r53 定案：0xD2 為接收端保留變體、client 無發送點；0xD3/0xD4 不存在——
     // ping/斷線走 ENet 事件層。MVP 僅處理 0xD1）
     if (buf.length < 6 || buf[0] !== 0xd1) return;

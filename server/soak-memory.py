@@ -209,6 +209,48 @@ def main():
         for i in range(N_MAIL):
             ms.send(6310, compose_payload(f'off{i:03d}', 'churn', f'mail-body-{i}'))
         time.sleep(0.8)
+
+        # ── M2. full-box P0 regression (r104 fix): seed 4 + 200 + 51 = 255 ──
+        # 舊 insertMail MAX+1 回繞 1 撞 PK -> UNIQUE 例外沿無守衛 router 直上
+        # uncaughtException = server 崩潰（r104 端到端實證）；新語義：1..255 最小
+        # 空位、滿盒 -> -1 拒收。此段把該路徑釘進 soak 永久回歸。
+        for i in range(N_MAIL, N_MAIL + 51):
+            ms.send(6310, compose_payload(f'off{i:03d}', 'churn', f'mail-body-{i}'))
+        time.sleep(0.8)
+        con = sqlite3.connect(DB)
+        rows_now = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
+        con.close()
+        check(rows_now == 255, f'M2. mails rows {rows_now} == 255（滿盒）')
+        for i in range(N_MAIL + 51, N_MAIL + 54):          # 溢位嘗試 ×3
+            ms.send(6310, compose_payload(f'off{i:03d}', 'churn', 'overflow'))
+        time.sleep(0.8)
+        check(proc.poll() is None,
+              'M2. server 溢位 x3 compose 後存活（r104 P0 回歸——舊碼在此即崩）')
+        con = sqlite3.connect(DB)
+        rows_now = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
+        con.close()
+        check(rows_now == 255, f'M2. rows 持平 {rows_now} == 255（滿盒拒收）')
+        rcpt = Client()
+        rcpt.handshake()
+        cert = bytearray(172)
+        cert[70:70 + 6] = b'off001'
+        rcpt.send(1031, bytes(cert))
+        check(ops(rcpt.read_frames(2, timeout=2)) == [1004, 1497], 'M2. off001 login')
+        rcpt.send(3001)
+        rcpt.read_frames(0, timeout=0.8)
+        rcpt.send(6316, bytes([7, 2, 6]))                  # off001 的信＝id 6（off000->5）
+        f = rcpt.read_frames(1, timeout=2)
+        check(ops(f) == [6317] and f[0][1][:4] == bytes([2, 0, 1, 6]),
+              f'M2. off001 6316 delete id=6 -> 6317 [2][0][1][6]')
+        rcpt.close()
+        ms.send(6310, compose_payload('off001', 'churn', 'reused-hole'))
+        time.sleep(0.8)
+        con = sqlite3.connect(DB)
+        rows_now = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
+        rid = con.execute("SELECT id FROM mails WHERE recipient = 'off001'").fetchone()
+        con.close()
+        check(rows_now == 255 and rid and rid[0] == 6,
+              f'M2. hole reuse：rows 255、off001 新信 id={rid[0] if rid else None} == 6')
         ms.close()
 
         # ── R. room churn: create -> leave x50, roomKey monotonic ───────────
@@ -253,8 +295,8 @@ def main():
         sessions = con.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]
         closed = con.execute("SELECT COUNT(*) FROM sessions WHERE state = 'closed'").fetchone()[0]
         con.close()
-        check(mails == 4 + N_MAIL, f'E. mails rows {mails} == seed 4 + {N_MAIL}')
-        check(sessions == N_WARM + N_CHURN + 2, f'E. sessions rows {sessions} == {N_WARM + N_CHURN}+2 (mSend/rHost)')
+        check(mails == 255, f'E. mails rows {mails} == 255（M2 滿盒後持平）')
+        check(sessions == N_WARM + N_CHURN + 3, f'E. sessions rows {sessions} == {N_WARM + N_CHURN}+3 (mSend/rHost/off001)')
         check(closed == sessions, f'E. sessions state=closed {closed}/{sessions}'
               '（close hook 全數收尾——無殘留 online）')
         note(f'db size {os.path.getsize(DB) / 1024:.0f} KB')

@@ -81,7 +81,7 @@ python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limi
 python3 soak-observer.py         # 觀戰 flood soak（~15s；自管 server——9004×1200 上傳→cap 1000 shift→close flush→file DB/parse_fsre 實證）
 python3 soak-ghost.py            # ghost grace soak（~20s；自管 server RECONNECT_GRACE_MS=3000——grace 內 rejoin restore＋grace 後 sweep [76,6017,3002]）
 python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server——16 並發 login／環形互寄 cross-talk 隔離／4 並行房間比賽流＋isolation）
-python3 soak-memory.py           # 資源 churn soak（~50s；自管 server——360 login churn／200 offline mail／50 房 dissolve——RSS 淨增 2.3MB＋roomKey 單調＋sessions 全 closed）
+python3 soak-memory.py           # 資源 churn＋邊界 soak（~60s；自管 server——360 login churn／mail 滿盒 255＋溢位拒收＋hole reuse（r104 P0 永久回歸）／50 房 dissolve——RSS bounded＋sessions 全 closed）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 七段 soak 串跑（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
@@ -97,7 +97,7 @@ npm run verify                   # 一鍵總閘（r103；18 階段 ~7.3 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r104）
+## 狀態（r105）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -219,6 +219,11 @@ npm run verify                   # 一鍵總閘（r103；18 階段 ~7.3 分—�
   6310 實證 server 崩潰；修＝id 取 1..255 最小空位（滿盒 -1 拒收）＋router.dispatch
   try/catch（handler 例外不殺 process）；test-store/test-misc 回歸＋崩潰情境復測存活
   ＋verify 18 階段綠；§14 決策表歷史缺號 row 90/104 標註不重排）。
+  r105 邊界強化輪（①P2P host 健壯性：socket 'error' handler 補掛（UDP 錯誤不得成
+  uncaughtException）＋onDatagram try/catch 分層（onDatagramInner）——與 TCP router
+  r104 守衛同語義；②soak-memory 加 **M2 滿盒回歸段**：255 滿盒→溢位 x3 compose
+  server 存活（舊碼在此即崩＝r104 P0 永久釘入）→off001 6316 刪 id=6→mSend 重寄
+  **hole reuse id=6** 端到端；2 連綠＋verify 18 階段 VERIFY ALL GREEN）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
