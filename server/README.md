@@ -78,6 +78,7 @@ python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
 python3 soak-observer.py         # 觀戰 flood soak（~15s；自管 server——9004×1200 上傳→cap 1000 shift→close flush→file DB/parse_fsre 實證）
+python3 soak-ghost.py            # ghost grace soak（~20s；自管 server RECONNECT_GRACE_MS=3000——grace 內 rejoin restore＋grace 後 sweep [76,6017,3002]）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 ```
@@ -90,7 +91,7 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r95）
+## 狀態（r96）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -161,6 +162,8 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   mails kind 2→6 對齊 schema 計畫——r93 誤用 2）。
   r95 observer flood soak（soak-observer.py：9004×1200 上傳→cap 1000 shift→close flush
   →file DB 實證 room_id/count/time——2 連綠）。
+  r96 ghost grace soak（soak-ghost.py：短 grace env——grace 內 rejoin restore 17 幀＋
+  grace 後 sweep [76,6017,3002]——3 連綠；npm run soak 五段）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
