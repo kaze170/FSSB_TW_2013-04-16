@@ -276,6 +276,36 @@ async function main(): Promise<void> {
     assert(dv.getUint32(27, true) === 1, 'kind2 ready=1');
   }
 
+  // 6.5 r79 觀戰者隔離：E 3007 spectate=1 → 進 sessions 不進 members
+  let E: any = null;
+  {
+    E = makeClient(router, { register: allSessions });
+    login(E, 'Eve');
+    E.sendRaw(3001);
+    const aBefore = A.got.length;
+    const eBefore = E.got.length;
+    const p = new Uint8Array(20);
+    const dv0 = new DataView(p.buffer);
+    dv0.setUint32(0, 1, true);   // spectate=1
+    dv0.setUint32(4, 0, true);   // quickFlag=0
+    dv0.setUint32(8, 1, true);   // roomKey=1
+    dv0.setInt32(12, -1, true);
+    dv0.setInt32(16, -1, true);
+    E.sendRaw(3007, p);
+    const eOps = E.got.slice(eBefore).map((f) => f.opcode);
+    assert(JSON.stringify(eOps) === JSON.stringify([4010, 6017, 6017, 6030, 6199, 6110, 3002]),
+      `E spectate join ops=${JSON.stringify(eOps)}`);
+    const aOps = A.got.slice(aBefore).map((f) => f.opcode);
+    assert(JSON.stringify(aOps) === JSON.stringify([3002]), `A on spectator join ops=${JSON.stringify(aOps)} (no kind1)`);
+    assert(!mgr.roomOf(E.session)!.members.has('Eve'), 'spectator not in members');
+    const aBefore2 = A.got.length;
+    const bBefore2 = B.got.length;
+    E.sendRaw(6020, new Uint8Array([0, 0, 0, 0]));     // 觀戰者換隊 → 無效果
+    E.sendRaw(15301);                                   // 觀戰者 ready → 無效果
+    E.sendRaw(9100);                                    // 觀戰者載入回報 → 無效果
+    assert(A.got.length === aBefore2 && B.got.length === bBefore2, 'spectator ops are no-ops');
+  }
+
   // 7. A（房主）15301 → 無變化（房主無 ready toggle）
   {
     const aBefore = A.got.length;
@@ -302,12 +332,45 @@ async function main(): Promise<void> {
     assert(A.got[aBefore + 1].payload.length === 238, '6030 refreshed 2P=238B');
   }
 
-  // 10. 準備中不可換隊：B 15301（ready=1）後 6020 → 無變化
+  // 10. r79 RE 定案：ready 成員「可」換隊（button_teamchange UI 閘＝開賽鎖 room+1853 而非 ready；
+  //     客端只自查目標隊 sub_834A00<3）→ 換隊後 ready 持續（6017 kind2 權威）
   {
-    B.sendRaw(15301);
+    B.sendRaw(15301);                                  // B ready=1
     const aBefore = A.got.length;
-    B.sendRaw(6020, new Uint8Array([1, 0, 0, 0]));
-    assert(A.got.length === aBefore, 'ready member cannot team change');
+    B.sendRaw(6020, new Uint8Array([1, 0, 0, 0]));     // B team0 → team1
+    const aOps = A.got.slice(aBefore).map((f) => f.opcode);
+    assert(JSON.stringify(aOps) === JSON.stringify([6017, 6030]), `ready member CAN team change ops=${JSON.stringify(aOps)}`);
+    const dv = new DataView(A.got[aBefore].payload.buffer, A.got[aBefore].payload.byteOffset, 43);
+    assert(dv.getUint32(4, true) === 1, 'kind2 team=1 after 6020');
+    assert(dv.getUint32(27, true) === 1, 'kind2 ready persists=1');
+    B.sendRaw(6020, new Uint8Array([0, 0, 0, 0]));     // B 回 team0（10.6 名冊仍雙 team0）
+    const dv2 = new DataView(A.got[aBefore + 2].payload.buffer, A.got[aBefore + 2].payload.byteOffset, 43);
+    assert(dv2.getUint32(4, true) === 0, 'kind2 team=0 back');
+  }
+
+  // 10.1 r79 換隊人數閘：capacity 6 房 perTeam=3（server 鏡像客端 sub_834A00<3）
+  {
+    const Ps: any[] = [];
+    for (let i = 0; i < 4; i++) {
+      const P = makeClient(router, { register: allSessions });
+      login(P, `P${i}`);
+      P.sendRaw(3001);
+      Ps.push(P);
+    }
+    const r2 = mgr.createRoom(Ps[0].session, 'cap', '', 'map', 4, -1, 6)!;
+    for (let i = 1; i < 4; i++) mgr.joinRoom(Ps[i].session, r2.roomKey, false);
+    const teams = [...r2.members.values()].map((m) => m.team);
+    assert(JSON.stringify(teams) === JSON.stringify([0, 1, 0, 1]), `balanced join teams=${JSON.stringify(teams)}`);
+    const p3Before = Ps[3].got.length;
+    Ps[2].sendRaw(6020, new Uint8Array([1, 0, 0, 0]));  // t0→t1（t1=2<3 OK）
+    const p3Ops = Ps[3].got.slice(p3Before).map((f) => f.opcode);
+    assert(JSON.stringify(p3Ops) === JSON.stringify([6017, 6030]), `P2 switch ok ops=${JSON.stringify(p3Ops)}`);
+    const p3Before2 = Ps[3].got.length;
+    Ps[1].sendRaw(6020, new Uint8Array([1, 0, 0, 0]));  // t1 已滿(3) → 靜默拒絕
+    Ps[0].sendRaw(6020, new Uint8Array([1, 0, 0, 0]));  // 同上
+    assert(Ps[3].got.length === p3Before2, 'team-full 6020 rejected silently');
+    for (const P of Ps) mgr.leave(P.session);
+    mgr.rooms.delete(r2.roomKey);                       // 清場——不污染後續房列表
   }
 
   // 10.5 聊天：A 6330 [u32 receiver=0][char15 "hello"] → A/B 各收 5002 kind1
@@ -415,6 +478,14 @@ async function main(): Promise<void> {
       assert(r[3] === 65 && r[4] === 108 && r[5] === 105, '6301 rec0 name=Alice @3');
       assert(r[1] === 0 && r[43] === 0, '6301 a=team0 both');
       assert(r[45] === 66 && r[46] === 111, '6301 rec1 name=Bob @45');
+    }
+    // r79：觀戰者 E 不在名冊（n=2 已證）且離場＝靜默（無 kind3）
+    {
+      const aBefore2 = A.got.length;
+      const bBefore2 = B.got.length;
+      E.sendRaw(6069);
+      assert(A.got.length === aBefore2 && B.got.length === bBefore2, 'spectator leave silent');
+      E = null;
     }
     // 未全載入 → 無 8304
     B.sendRaw(9100);

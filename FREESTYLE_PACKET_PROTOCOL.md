@@ -1034,15 +1034,21 @@ server 標準回應 = **6017 kind2（Update User）** 更新該玩家 iReady 欄
 | 按鈕 | opcode | payload |
 |---|---|---|
 | `button_Ready` / `button_ReadyCancel` | 15301 | 空 |
-| `button_gamestart` | 6022 | `[u32 0]`（送出後 room+1853=1） |
-| 取消開賽（`sub_812240(0)`，cancelteamgame 族） | 6046 | `[u32 0]` |
-| `button_teamchange`（`sub_8120C0`） | 6020 | `[u32 newTeam]`（= 1 − 目前隊伍） |
+| `button_gamestart` | 6022 | **空**（r79 定案 `sub_812240(1)` a1!=0→送 6022、a1==0→送 6046，兩者皆 0B；送出後 room+1853=1） |
+| 取消開賽（`sub_812240(0)`，cancelteamgame 族） | 6046 | **空**（r79 定案） |
+| `button_teamchange`（`sub_8120C0`） | 6020 | `[u32 newTeam]`（= 1 − 目前隊伍）。**r79 閘定案**：UI 閘＝開賽鎖 room+1853（sub_812240(1) 置 1）**而非 ready**——ready 成員可換隊且 ready 持續（客端不送解除、6017 kind2 權威顯示）；客端送出前自查目標隊 `sub_834A00(1-team) < 3`，server 鏡像同閘（目標隊 ≥ capacity/2 靜默拒絕） |
 | `button_autoteamselect` | 8027 | `[u32 3]` |
 | `button_automatch` | 7093 | 依模式（多個送出點） |
 | `button_change_pass` | 6053 | 房間密碼修改 |
 | `button_invite` / `button_teaminvite` | 4003 | `[u32 roomKind][name15]`（見上） |
 | `button_quickinventory` | 6141 | 空 |
 | `button_skillbag` | 6145 | 空 |
+
+**觀戰者隔離（r79 落地）**：3007 `spectate=(layer+161==2)`＝1 時 **只進 room.sessions 不進 members**
+（r79 前 MVP 誤把觀戰者塞入 members＝名冊/ready 閘/載入閘全污染）——名冊 6301、startMatch
+「非全 ready」閘、memberLoaded 計數全以 members 為權威；觀戰者 6020/15301/9100 皆 no-op
+（members 無記錄 → null），離場（6069/斷線）＝靜默（無 6017 kind3/4006/房列表）；房況廣播
+（6017/6030/5002）仍達觀戰者（sessions 廣播面）。
 | `button_exit` 族 | 6069 | 見 §9.3 表 |
 
 **自我狀態 6110 — 兩種形態（更正：155B 為房間層；大廳層 159B 含等級）**：
@@ -2217,7 +2223,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r78）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
+> **實作狀態（r79）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2455,6 +2461,7 @@ interleaved 6000 packets: OK
 | 122 | **P1-8 公會持久化（r76）** | §9.11 公會族 C→S 定案表（6440 清單/翻頁 kind 0/1/2、6444 搜尋 [u8 len][name]、**6450 建會翻案** [char17 name][jointype][url][intro]——原「入會申請」誤讀、6452 退會、6456 刷新 sub_639C80/sub_7338A0）＋§13.3 clubs v4（url/join_type）、store.ts clubById/myClubId（**seed 展示會不可寫**——MIN(id) 排除，6450 只建新會無入會 op，seed 成員列永不動）/myClub/createClub（id=MAX+1、建會者 grade1）/leaveClub（空會自刪）、guild.ts handlers 重寫（6440/6456 → myClub(owner) 視角 6446+6441；6444 名稱帶入 6443；6450 真建會；6452 真退會）、test-guild flows 重寫（建會→myClub 斷言→搜尋 n=2→退會→seed 回退）、e2e-live 公會段重寫（pre-cleanup 6452×2＋動態 clubId＋leave 釋放） | **RE 定案**：6450＝建會視窗（combo_jointype＋textinput_url/intro 為證）；6440 kind 1/2＝滾輪翻頁（sub_639970 呼叫點 case 522 ±120）。**MVP 語義決策**：會籍寫操作僅針對自建會（myClubId 排除 seed MIN(id) 會）——seed 成員名與登入角色撞名（Alice/Bob/Carol）不致 seed 漂移；建會者＝會長 grade1；最後成員退會 → 會自動刪除。offline 14 套＋typecheck 0＋live **195 checks** ×2（node+bun 檔案 db）＋soak ×2 |
 | 123 | **P1-9 密語路由（r77）** | §9.5 翻案：**C→S 聊天/密語主通道＝5001**（sub_5E8D70 @0x005E8D70，11 呼叫端全查；密語 kind3＝[u32 3][char15 target][u32 textLen][asciiz text]，UI＝"//名字 訊息" @sub_652190 0x00303965；kind 0=大廳/2=公會/12=隊伍無 name 欄）；6330/6343/6345 降級副訊號（guard receiver==0&&flag==0 不送——r26「6330=一般文字」誤讀）；lobby.ts 5001 真 handler（kind3 → onlineByName 精準投遞 5002 kind3 [sender][text]，離線靜默、發送者無回幀；kind0/2/12 → 5002 kind1/2/4 廣播）＋misc.ts 5001 佔位退役（r73 跨檔覆蓋教訓重演——misc 註冊序覆蓋 room handler） | **RE 鏈**：button_chat_whisper → sub_648BE0 輸入框預填 "//name" → byte_11B13F0 記憶對象；"//" 解析 strncpy(Str+2, first_space) 後 sub_5E8D70(3, text, name)。§15.5 #4「文字路由待實機」**結案**。offline test-room＋live 206 ok ×2（node+bun）＋smoke 14 ×2＋typecheck 0＋soak ×2 |
 | 124 | **Opcode 全命名總表（r78）** | 附錄 C 新增：C.1 子 opcode／旗標枚舉 34 族（5002 kind/6300 type/6331 subkind/6009 錯誤表/6451/6457/6446/6450/5202/6317/6310/6316/信箱 UI 子分派 0–7/6017/6110/5314/5051/5504/6741/8306/6383/40001/8713/32118/1497/1004/8370/8400/20005/3007/15301）＋C.2 全量命名 749 op（FAMILY_VERB_NOUN；通道 TCP/P2P/OBS 同號異通道標記；〔定案〕97 handler／〔語義〕其餘）＋C.3 覆蓋統計；§9.10 5001 舊「斜線指令」行訂正為 r77 語義 | **交叉確認**（產生器斷言＋腳本複查）：MD row-key 聯集 692 op 100% 命名、97 handlers⊆C.2 且模組歸屬由 router 組合導出、名稱唯一（0 撞名）、枚舉載體 op 皆存在、TOC 15=15、語義抽樣對照 server 代碼（6316/6450/5001/6335/6457 全符合） |
+| 125 | **P1-10 房間狀態機邊界（r79）** | §9.3.2 訂正：6022/6046＝**空 payload**（sub_812240 a1 分流定案，原「[u32 0]」誤記）；6020 UI 閘＝開賽鎖 room+1853 非 ready——**ready 成員可換隊且 ready 持續**＋server 鏡像客端目標隊人數閘（capacity/2）；**觀戰者隔離落地**（3007 spectate=1 只進 sessions 不進 members——原實作污染名冊/ready 閘/載入閘；觀戰者 6020/15301/9100 no-op、離場靜默） | rooms.ts joinRoom/changeTeam＋lobby.ts 3007/handleLeave；test-room（ready 換隊＋人數閘 capacity 6 房＋觀戰者隔離＋靜默離場）；e2e-live（r79 段＋6022 空 payload 化＋reconnect 檢查容忍前導 ALIVE echo） | **live 216 checks** ×2（node+bun）＋offline 14 套 ×2＋typecheck 0＋soak ×2；live 同 server 跨 run 冪等（roomKey 動態解析） |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
@@ -3392,13 +3399,12 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 32118 | 0x7D76 | 949 | C6E650 | 0x000044AD60, 0x000044C5E0, 0x000044F1D0 … |
 | 40001 | 0x9C41 | 11 | C6E600 | 0x0000AE7560, 0x0000AE7680, 0x0000AE77A0 … |
 | 40002 | 0x9C42 | 2 | C6E600 | 0x0000702D30, 0x0000825E40 |
+## 附錄 C：Opcode 全命名總表（r78；r79 簡述同步）
 
-## 附錄 C：Opcode 全命名總表（r78）
-
-> **命名層**＝本文件所有已表格化 opcode（§9/§10/§11/附錄 A/B 聯集，**692** 個 row-key；另信箱 UI 子分派 0–7 歸 C.1）的唯一命名來源。
+> **命名層**＝本文件所有已表格化 opcode（§9/§10/§11/附錄 A/B 聯集，**692** 個 row-key；另信箱 UI 子分派 0–7 歸 C.1）＋server 實際收發 opcode 的唯一命名來源。
 > 名稱慣例：`FAMILY_VERB_NOUN` 大寫蛇式；前綴＝家族（HS_/AUTH_/NET_/ROOM_/INVITE_/CHAT_/MAIL_/FRIEND_/CLUB_/GB_/TOUR_/GAME_/VS_/MG_/OBS_/P2P_/META_/UI_/SYS_）。
 > **通道**：TCP＝大廳/房間/遊戲 TCP 分派器；P2P＝ENet 內層應用（§10.2/A.4，**與 TCP 同號異通道**，如 1000–1245、6701–6737）；OBS＝觀戰通道（§11）。
-> 附錄 B 的送出點清單為跨通道紀錄，不作通道判準。**來源**：〔定案〕＝server 具名 handler＋§9 語義交叉核對；〔語義〕＝MD 表列語義（未實作）。簡述欄＝MD 表列原文節錄（核心 op 由 §9 專節覆寫）。
+> 附錄 B 的送出點清單為跨通道紀錄，不作通道判準。**來源**：〔定案〕＝server 具名 handler＋§9 語義交叉核對；〔語義〕＝MD 表列語義（未實作）。簡述欄＝MD 表列原文節錄（核心 op 由 §9 專節覆寫；r79 同步 6020/6022/6046/3007/76/3002/6047）。
 
 ### C.1 子 opcode／旗標枚舉總表
 
@@ -3436,7 +3442,7 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 8370 TOUR_ENTER_RESULT | 錦標賽進入結果（A.5） | 0=成功（state+96=roomID…）、失敗→錯誤彈窗 |
 | 8400 TOUR_PHASE_SWITCH | 賽程階段（A.5） | prev==2 且 new==3→singleton+204=1；phase 1/2/… 版式 |
 | 20005 P2P_ALIVE | P2P 活性偵測（§10.2） | (this+39)++ % 50000 與 peer 值互換 |
-| 3007 ROOM_JOIN flags | 加入房間旗標（§9.3.0） | quickFlag=0 指定房 roomKey；spectate=(layer+161==2) |
+| 3007 ROOM_JOIN flags | 加入房間旗標（§9.3.0） | quickFlag=0 指定房 roomKey；spectate=(layer+161==2)——r79：spectate=1 只進 sessions 不進 members（觀戰者隔離） |
 | 15301 TOUR_READY_TOGGLE | 錦標賽準備開關（§9.3.2） | 回 6017 kind2 |
 
 ### C.2 全量命名總表
@@ -3445,6 +3451,7 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 |---|---|---|---|---|---|---|
 | 10 | 0x000A | TCP | **HS_PLAIN_BEGIN** | 〔語義〕 | — | 握手首幀：plain 明文 8B 頭（opcode 10），啟動對稱金鑰協商（§1） |
 | 12 | 0x000C | TCP | **HS_CERT_SUBMIT** | 〔定案〕 | auth | 握手：cert 送出（PLAIN，172B 認證塊接力；§1/§9.1） |
+| 76 | 0x004C | TCP | **MATCH_FORCED_END** | 〔語義〕 | — | S→C 比賽中強制結束（r38：離場路徑；client 重編碼 8280 T_MSG_NET_045 異常） |
 | 209 | 0x00D1 | P2P | **P2P_ENET_TAG_A** | 〔語義〕 | — |  |
 | 210 | 0x00D2 | P2P | **P2P_ENET_TAG_B** | 〔語義〕 | — |  |
 | 1000 | 0x03E8 | P2P | **P2P_LOGIN_FWD** | 〔語義〕 | — | 玩家登錄轉發（ sub_A5B4A0(key) 對照本地清單） |
@@ -3501,9 +3508,10 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 1503 | 0x05DF | TCP | **NET_ENTRANCE_CLOSED** | 〔語義〕 | — |  |
 | 1504 | 0x05E0 | TCP | **NET_LAYER_CMD** | 〔語義〕 | — | 0x0000602FC0 |
 | 3001 | 0x0BB9 | TCP | **ROOM_ENTER** | 〔定案〕 | room | 0x0000713560, 0x0000713B10 |
+| 3002 | 0x0BBA | TCP | **ROOM_LIST_ENTRY** | 〔語義〕 | — | S→C 房列表單房條目（playerCount=members.size——r79：觀戰者不計入） |
 | 3003 | 0x0BBB | TCP | **ROOM_LEAVE** | 〔定案〕 | room | 0x000060A9C0, 0x000060AD60, 0x00006B1BC0 … |
 | 3005 | 0x0BBD | TCP | **ROOM_LIST_REQ** | 〔定案〕 | room | 0x0000655180, 0x00007121C0, 0x00007125E0 |
-| 3007 | 0x0BBF | TCP | **ROOM_JOIN** | 〔定案〕 | room | 0x0000648920, 0x000069F880, 0x00007127C0 … |
+| 3007 | 0x0BBF | TCP | **ROOM_JOIN** | 〔定案〕 | room | C→S 加入房間 [u32 spectate][u32 quickFlag][i32 roomKey]（r79：spectate=1 只進 sessions 不進 members＝觀戰者隔離） |
 | 3008 | 0x0BC0 | TCP | **ROOM_JOIN_RESULT** | 〔語義〕 | — | 錯誤碼（0/−21 分支） |
 | 3015 | 0x0BC7 | TCP | **ROOM_QUICK_C** | 〔語義〕 | — | 0x000089E960 |
 | 3407 | 0x0D4F | TCP | **MATCH_RECORD_REQ** | 〔定案〕 | auth | 0x0000727FB0, 0x000072BBB0 |
@@ -3574,9 +3582,9 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 6016 | 0x1780 | TCP | **ROOM_UI_CMD2** | 〔語義〕 | — | 0x0000711D60 |
 | 6017 | 0x1781 | TCP | **ROOM_USERLIST** | 〔語義〕 | — | CInterfaceLayer_Room::Process_RoomUserList （room user list UI，… |
 | 6018 | 0x1782 | TCP | **ROOM_CMD2** | 〔語義〕 | — | 0x0000811900, 0x0000AAE060 |
-| 6020 | 0x1784 | TCP | **TEAM_CHANGE** | 〔定案〕 | room | 0x00008120C0 |
+| 6020 | 0x1784 | TCP | **TEAM_CHANGE** | 〔定案〕 | room | C→S 換隊 [u32 team]（r79：UI 閘=開賽鎖 room+1853 非 ready；ready 持續；目標隊人數閘 capacity/2） |
 | 6021 | 0x1785 | TCP | **PRACTICE_ROOM_ERR** | 〔語義〕 | — | 練習房錯誤（ T_MSG_PRACTICEROOM_ERR_02/03 ） |
-| 6022 | 0x1786 | TCP | **MATCH_START_REQ** | 〔定案〕 | room | 0x0000812240, 0x00008BC4A0, 0x00008CC5E0 … |
+| 6022 | 0x1786 | TCP | **MATCH_START_REQ** | 〔定案〕 | room | C→S 開賽（房主；**空 payload**——r79 sub_812240(1) 定案；全員 ready）→ 6301 名冊 → loading |
 | 6024 | 0x1788 | TCP | **ROOM_SYNC_A** | 〔語義〕 | — | 0x0000A2AF90 |
 | 6028 | 0x178C | TCP | **ROOM_SYNC_B** | 〔語義〕 | — | 0x0000A489A0 |
 | 6029 | 0x178D | TCP | **ROOM_SYNC_C** | 〔語義〕 | — | 0x0000A2BCC0 |
@@ -3591,7 +3599,8 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 6040 | 0x1798 | TCP | **ROOM_INVITE_UI** | 〔語義〕 | — | 0x000082DAF0 |
 | 6041 | 0x1799 | TCP | **ROOM_MAP_INFO** | 〔語義〕 | — | 地圖資訊（ text_map / Stage%d ） |
 | 6044 | 0x179C | TCP | **ROOM_CMD4** | 〔語義〕 | — | 0x0000646280, 0x0000713470 |
-| 6046 | 0x179E | TCP | **ROOM_PUSH_A** | 〔定案〕 | room | 0x0000812240, 0x0000AADED0 |
+| 6046 | 0x179E | TCP | **MATCH_START_CANCEL** | 〔定案〕 | room | C→S 取消開賽（**空 payload**——sub_812240(0)）→ 回 idle |
+| 6047 | 0x179F | TCP | **MATCH_START_DENIED** | 〔語義〕 | — | S→C 開賽拒絕（T_MSG_MATCH_012 系統訊息；非房主/未全 ready/非 idle） |
 | 6053 | 0x17A5 | TCP | **ROOM_CMD5** | 〔語義〕 | — | 0x000081BD40, 0x0000A95C90 |
 | 6054 | 0x17A6 | TCP | **ROOM_PASSWORD** | 〔語義〕 | — | 房間密碼（ textinput_roompass / T_MSG_CHAR_005 ） |
 | 6056 | 0x17A8 | TCP | **LEVELUP_BONUS** | 〔語義〕 | — | T_MSG_LEVELUP_BONUS 格式化彈窗（升等獎勵） |
@@ -4195,8 +4204,8 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 
 ### C.3 覆蓋統計
 
-- 表列 row-key opcode 聯集：**684**＋CUR 補充（server S→C builders 等，如 6110/6314/6317）＝**749** 個 opcode 全數命名——覆蓋率 **100%**（產生器斷言）。
-- server 具名 handler：**97**＋router ALIVE echo＝98——全數〔定案〕命名並標註所屬模組。
-- C.2 行數：**749**；C.1 枚舉家族：**34**。
-- 交叉確認（r78 產生器斷言）：①MD 聯集⊆C.2 ②97 handlers⊆C.2 ③名稱唯一 ④C.1 枚舉載體 op 皆存在於 C.2 ⑤模組歸屬由 router 組合程式導出（35 room/14 misc/24 tournament/6 auth/5 friend/8 mailbox/5 guild）。
+- 表列 row-key opcode 聯集：**684**＋CUR 補充（server S→C builders 等，如 6110/6314/6317/76/3002/6047）＝**752** 個 opcode 全數命名——覆蓋率 **100%**（產生器斷言）。
+- server 具名 handler：**97**＋router ALIVE echo＝98——全數〔定案〕命名並標註所屬模組；server 全部發送 opcode（69 個）亦 100% 命名。
+- C.2 行數：**752**；C.1 枚舉家族：**34**（r79 增補 3007 spectate 隔離註記）。
+- 交叉確認（r78 產生器斷言＋r79 重生成）：①MD 聯集⊆C.2 ②97 handlers⊆C.2 ③名稱唯一 ④C.1 枚舉載體 op 皆存在於 C.2 ⑤模組歸屬由 router 組合程式導出（35 room/14 misc/24 tournament/6 auth/5 friend/8 mailbox/5 guild）⑥server 發送 opcode⊆C.2。
 

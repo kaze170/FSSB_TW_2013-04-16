@@ -21,7 +21,7 @@
 | ~~7~~ | **信箱寫操作** ✅ r75 | 規劃猜測經 RE 訂正：真寫操作＝**6316 刪除勾選信**（button_del_choice，→6317）/6309 領禮（→5202 [0][id]）/6310 寫信（→mails 落庫＋線上收件人 6314）；6305/6727＝開信（u32 id）；6307/6729 語義不變（開信/公會邀請接受） | mailbox.ts/store.ts |
 | ~~8~~ | **公會持久化** ✅ r76 | RE 訂正：6450＝**建會**（原猜測「入會申請」）→ clubs+club_members 落庫（建會者 grade1）＋6452 退會落庫（空會自刪）＋6440/6456 → myClub(owner) 真會視角＋6444 搜尋名稱帶入；**seed 展示會不可寫**（myClubId 排除 MIN(id)） | guild.ts/store.ts |
 | ~~9~~ | **密語路由** ✅ r77 | RE 翻案：主通道＝**C→S 5001**（kind3 密語 [u32 3][char15 target][u32 len][asciiz text]；6330/6343/6345＝副訊號降級）→ onlineByName 精準投遞 5002 kind3 [sender][text]（離線靜默、發送者無回幀）＋kind0/2/12 廣播 kind1/2/4；misc.ts 5001 佔位退役 | lobby.ts/misc.ts |
-| 10 | **房間狀態機邊界** | 換隊（6020）ready 重置檢查、6022 gate 細化、觀戰者與房內廣播隔離複查 |
+| ~~10~~ | **房間狀態機邊界** ✅ r79 | RE 定案：6022/6046＝**空 payload**（sub_812240 a1 分流）；6020 UI 閘＝開賽鎖 room+1853 **非 ready**——ready 成員可換隊且 ready 持續＋server 鏡像目標隊人數閘（capacity/2＝客端 sub_834A00<3）；**觀戰者隔離**（3007 spectate=1 只進 sessions——名冊/ready 閘/載入閘全 members 權威，觀戰者 ops no-op、離場靜默） | rooms.ts/lobby.ts |
 | 11 | **7071/7072 防作弊落地** | 80B 統計＋5×hash 接收後**重算比對**（`sub_5BA950` 打包演算法已文檔）→ 不符走 errReportLog/踢除路徑 |
 
 ## P2 服務品質

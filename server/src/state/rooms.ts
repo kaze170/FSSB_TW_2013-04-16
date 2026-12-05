@@ -130,9 +130,14 @@ export class RoomManager {
     const room = this.rooms.get(roomKey);
     if (!room || room.matchState !== 'idle') return null;   // 比賽中不可加入（MVP）
     if (!spectate && room.members.size >= room.capacity) return null;
-    const team = [...room.members.values()].filter((m) => m.team === 0).length <=
-                 [...room.members.values()].filter((m) => m.team === 1).length ? 0 : 1;
-    room.members.set(name, defaultMember(name, team, false));
+    // r79 P1-10：觀戰者（3007 spectate=1，client layer+161==2）**只進 sessions 不進 members**——
+    // 名冊 6301/ready 閘/startMatch/memberLoaded 全以 members 為準，觀戰者不參賽不佔位；
+    // 房況廣播（6017/6030/5002）仍達觀戰者（room.sessions）。
+    if (!spectate) {
+      const team = [...room.members.values()].filter((m) => m.team === 0).length <=
+                   [...room.members.values()].filter((m) => m.team === 1).length ? 0 : 1;
+      room.members.set(name, defaultMember(name, team, false));
+    }
     room.sessions.add(s);
     this.metaOf(s).roomKey = roomKey;
     return room;
@@ -223,7 +228,13 @@ export class RoomManager {
     const name = this.metaOf(s).userName;
     if (!room || !name) return null;
     const mem = room.members.get(name);
-    if (!mem || mem.ready) return null;            // 準備後不可換隊（button_teamchange 擋）
+    if (!mem) return null;
+    // r79 P1-10 RE 定案（§9.3.2）：button_teamchange 的 UI 閘＝開賽鎖 room+1853（sub_812240(1) 置 1），
+    // **不是 ready**——客端換隊前只自查目標隊人數 `sub_834A00(1-team) < 3`（§9.3.2 Capstone）。
+    // → ready 成員可換隊且 ready 持續（客端不送解除、顯示由 server 6017 kind2 權威驅動）；
+    //   server 鏡像同一人數閘：目標隊 ≥ capacity/2（6 人房=3，與客端常數一致）→ 靜默拒絕。
+    const perTeam = Math.ceil(room.capacity / 2);
+    if ([...room.members.values()].filter((m) => m.team === (team & 1)).length >= perTeam) return null;
     mem.team = team & 1;
     return mem;
   }

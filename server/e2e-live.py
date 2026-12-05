@@ -325,6 +325,49 @@ def main():
     check(ops(fb) == [6017, 6030], f'B 6020 own copies={ops(fb)}')
     check(fa[0][1][4] == 0, 'kind2 team=0 after 6020')
 
+    # r79 P1-10: ready member CAN change team (UI gate = start-lock room+1853, not ready);
+    # ready persists (6017 kind2 authoritative). Then restore state: team0 + unready.
+    B.send(15301)
+    fa = A.read_frames(1, timeout=2)
+    check(fa[0][1][27] == 1, 'B ready=1')
+    B.send(6020, (1).to_bytes(4, 'little'))
+    fa = A.read_frames(2, timeout=2)
+    check(ops(fa) == [6017, 6030] and fa[0][1][4] == 1 and fa[0][1][27] == 1,
+          'r79 ready member CAN team change -> kind2 team=1 ready=1')
+    B.send(6020, (0).to_bytes(4, 'little'))
+    fa = A.read_frames(2, timeout=2)
+    fb = B.read_frames(2, timeout=2)
+    check(fa[0][1][4] == 0 and fa[0][1][27] == 1, 'B back to team0 (ready persists)')
+    B.send(15301)                            # restore: unready (next match flow expects ready 0->1)
+    fa = A.read_frames(1, timeout=2)
+    fb = B.read_frames(1, timeout=2)
+    check(fa[0][1][27] == 0, 'B restored unready')
+
+    # r79 P1-10 spectator isolation: D 3007 spectate=1 -> bundle without self kind1;
+    # not in roster (members); 6020/15301/9100 are no-ops; leave is silent.
+    D = login('D', 'Dave')
+    D.send(3001)
+    D.read_frames(15, timeout=2)   # entry bundle (14) + room-list 3002 (room1 exists)
+    A.read_frames(0, timeout=0.4)  # drain 6340 presence push to A/B
+    B.read_frames(0, timeout=0.4)
+    p = bytearray(20)
+    struct.pack_into('<I', p, 0, 1)          # spectate=1
+    struct.pack_into('<i', p, 8, ROOM_KEY)   # roomKey (dynamic — server 不重啟時跨 run 累增)
+    D.send(3007, bytes(p))
+    fd = D.read_frames(7, timeout=2)
+    check(ops(fd) == [4010, 6017, 6017, 6030, 6199, 6110, 3002], f'D spectate join ops={ops(fd)}')
+    check(struct.unpack_from('<I', fd[4][1], 0)[0] == 2, 'D 6199 count=2 (spectator excluded)')
+    fa = A.read_frames(1, timeout=2)
+    fb = B.read_frames(1, timeout=2)
+    check(ops(fa) == [3002] and ops(fb) == [3002], f'spectator join list refresh A/B={ops(fa)}/{ops(fb)} (no kind1)')
+    D.send(6020, (0).to_bytes(4, 'little'))
+    D.send(15301)
+    D.send(9100)
+    fa = A.read_frames(0, timeout=0.4)
+    fb = B.read_frames(0, timeout=0.4)
+    check(fa == [] and fb == [], 'spectator 6020/15301/9100 are no-ops')
+
+
     # A 6330 chat (both in room) -> both get 5002 kind1 sender=Alice text=hello
     cp = bytearray(16)
     cp[1:6] = b'hello'          # [u8 receiver=0][char15 text]
@@ -534,16 +577,21 @@ def main():
     fa = A.read_frames(1, timeout=2)
     check(ops(fa) == [8367], '8423 team-detail -> 8367 list')
 
-    # match flow: A 6022 -> 6301 roster (1+42*2) -> 9100 x2 -> 8304 -> 8499 -> 8064
+    # match flow: A 6022 (r79 RE: EMPTY payload — sub_812240(1)) -> 6301 roster (1+42*2) -> 9100 x2 -> 8304 -> 8499 -> 8064
     B.send(15301)                               # ready 0->1
     A.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
-    A.send(6022, (0).to_bytes(4, 'little'))
+    A.send(6022)
     fa = A.read_frames(1, timeout=2)
     fb = B.read_frames(1, timeout=2)
     check(ops(fa) == [6301] and ops(fb) == [6301], 'A/B got 6301')
     check(len(fa[0][1]) == 85 and fa[0][1][0] == 2 and fa[0][1][3:8] == b'Alice'
           and fa[0][1][45:48] == b'Bob' and fa[0][1][1] == 0 and fa[0][1][43] == 0,
-          '6301 N=2 Alice(team0)/Bob roster')
+          '6301 N=2 Alice(team0)/Bob roster (spectator D excluded)')
+    # r79: spectator D not in roster (N=2 proven) and leaves silently (no kind3)
+    D.send(6069)
+    fa = A.read_frames(0, timeout=0.4)
+    fb = B.read_frames(0, timeout=0.4)
+    check(fa == [] and fb == [], 'spectator leave silent')
     B.send(9100)
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], 'no 8304 before all loaded')
@@ -598,10 +646,10 @@ def main():
     A.send(6022, (0).to_bytes(4, 'little'))
     fa = A.read_frames(1, timeout=2)
     check(ops(fa) == [6047] and fa[0][1][0] == 2, 'A got 6047 kind=2 (not all ready)')
-    # 6046 cancel: B re-ready, A 6022 -> loading, A 6046 -> idle (B 9100 ignored)
+    # 6046 cancel: B re-ready, A 6022 (r79: EMPTY payload) -> loading, A 6046 (empty) -> idle (B 9100 ignored)
     B.send(15301)                               # ready -> 1
     A.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
-    A.send(6022, (0).to_bytes(4, 'little'))
+    A.send(6022)
     A.read_frames(1, timeout=2); B.read_frames(1, timeout=2)   # 6301 again
     A.send(6046)
     fa = A.read_frames(0, timeout=0.4)
@@ -907,8 +955,10 @@ def main():
     A.read_frames(0, timeout=0.6); B.read_frames(0, timeout=0.6)     # drain dissolve tail
     A2 = login('A2', 'Alice')
     fa = A.read_frames(1, timeout=2, drop_alive=False)
-    check(ops(fa) == [1004] and len(fa[0][1]) == 4
-          and struct.unpack_from('<i', fa[0][1], 0)[0] == -18,
+    # r79: tolerate a leading ALIVE echo (batched with the kick when timing shifts)
+    kick = fa[-1] if fa and fa[-1][0] == 1004 else None
+    check(ops(fa) in ([1004], [20000, 1004]) and kick is not None
+          and len(kick[1]) == 4 and struct.unpack_from('<i', kick[1], 0)[0] == -18,
           f'old A kicked with 1004 [-18] 4B ({ops(fa)})')
     try:
         eof = A.sock.recv(1)      # server closes old session ~50ms after the push

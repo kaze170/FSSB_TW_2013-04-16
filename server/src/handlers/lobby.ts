@@ -172,6 +172,12 @@ export function handleLeave(mgr: RoomManager, allSessions: Iterable<any>, s: any
   const room = mgr.roomOf(s);
   const name = mgr.metaOf(s).userName;
   if (!room || !name) return;
+  // r79：觀戰者（不在 members）離場＝靜默——不送 6017 kind3/4006/房列表（從未入冊）
+  if (!room.members.has(name)) {
+    mgr.leave(s);
+    dbg(`[room] spectator leave key=${room.roomKey} user=${name} (silent)`);
+    return;
+  }
   const team = room.members.get(name)?.team ?? 0;
   const res = mgr.leave(s);
   dbg(`[room] leave key=${room.roomKey} user=${name}${res.newChiefName ? ` chief->${res.newChiefName}` : ''}${res.dissolved ? ' (dissolved)' : ''}`);
@@ -268,8 +274,9 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       if (!room) return;
       dbg(`[room] 3007 join key=${target.roomKey} user=${mgr.metaOf(s).userName ?? ''} spectate=${spectate}`);
       sendJoinBundle(mgr, s, room);
-      const mem = room.members.get(mgr.metaOf(s).userName ?? '')!;
-      mgr.broadcast(room, 6017, build6017Kind1(memberFields(mem)), s);
+      // r79：觀戰者不在 members——不送 6017 kind1 自我成員卡（名冊只含參賽者）
+      const mem = room.members.get(mgr.metaOf(s).userName ?? '');
+      if (mem) mgr.broadcast(room, 6017, build6017Kind1(memberFields(mem)), s);
       broadcastRoomList(mgr, allSessions);
     },
     // 8005 快速/指定房配對（§13.4 item 13；§9.3.0 subcmd1=[u32 1]（dword_11B6A84 時 +[u8 recType][u32 A][u32 B][u8 a3]=14B，r65）、
