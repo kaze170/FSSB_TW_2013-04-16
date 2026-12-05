@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""fsdissect test (P3-16): build a SYNTHETIC pcap from the reference codec
+(handshake 10/1497/12 + bidirectional encrypted frames), then assert the full
+dissect pipeline: pcap parse → TCP reassembly → key recovery → frame peel →
+per-op field dump. Also covers: frame split across TCP segments, VLAN tagging,
+retransmit dedup, CLI --json.
+Run: python3 reference/test_fsdissect.py   (pure stdlib)
+"""
+import json, os, random, socket, struct, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from fscodec_reference import Endpoint, make_handshake_payload, keys_from_handshake, plain_wire
+import fsdissect
+
+failures = 0
+
+def check(cond, msg):
+    global failures
+    if not cond:
+        print(f'FAIL: {msg}'); failures += 1
+    else:
+        print(f'ok: {msg}')
+
+# ── 1. synthesize the session (reference codec) ──────────────────────────────
+R1, R2 = random.getrandbits(32), random.getrandbits(32)
+skey, ckey = R1 ^ 0x45364919, R2 ^ 0x178177B2
+cli = Endpoint(skey, ckey, is_server=False)
+srv = Endpoint(skey, ckey, is_server=True)
+
+wire_c2s = [plain_wire(10)]                     # plain HELLO
+wire_s2c = [plain_wire(1497, make_handshake_payload(R1, R2))]   # plain 1497 (16B)
+wire_c2s.append(plain_wire(12))                 # plain ACK — client enables after this
+cli.enabled = True
+srv.enabled = True
+
+# C→S: lobby + match ops with documented field layouts
+wire_c2s.append(cli.encode(3005, struct.pack('<I', 77)))
+wire_c2s.append(cli.encode(8304, struct.pack('<3I', 77, 7, 2)))
+wire_c2s.append(cli.encode(7019, struct.pack('<2I', 0, 1)))
+wire_c2s.append(cli.encode(8713, struct.pack('<HHH', 2, 1, 5) + struct.pack('<HH', 3, 9)))
+wire_c2s.append(cli.encode(32118, struct.pack('<HII', 8304, 42, 0)))
+def inner_pkt(op, payload):
+    body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
+    return bytes([sum(body) & 0xFF]) + body
+wire_c2s.append(cli.encode(6702, inner_pkt(9100, b'\x08' * 4)))   # §6 inner probe
+wire_c2s.append(cli.encode(20000))              # ALIVE (empty)
+
+# S→C: server responses incl. observer-style inner stream
+wire_s2c.append(srv.encode(1004, os.urandom(36)))
+wire_s2c.append(srv.encode(8304, struct.pack('<3I', 77, 7, 2)))
+wire_s2c.append(srv.encode(9005, bytes([0]) + (123456).to_bytes(4, 'little') +
+                            inner_pkt(8304, b'\x0e' * 6)))
+wire_s2c.append(srv.encode(1497 if False else 4010, os.urandom(24)))
+
+def stream(wires):
+    return b''.join(wires)
+
+c2s_stream, s2c_stream = stream(wire_c2s), stream(wire_s2c)
+
+# ── 2. wrap into TCP/IPv4/Ethernet pcap ──────────────────────────────────────
+def ip_checksum(b):
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)) + (b[-1] if len(b) % 2 else 0) * 256
+    s = (s >> 16) + (s & 0xFFFF); s += s >> 16
+    return (~s) & 0xFFFF
+
+def tcp_packet(c2s_dir, seq, data, ts, vlan=False):
+    src, sport = ('10.0.0.1', 49152) if c2s_dir else ('10.0.0.2', 52200)
+    dst, dport = ('10.0.0.2', 52200) if c2s_dir else ('10.0.0.1', 49152)
+    tcp = struct.pack('!HHIIBBHHH', sport, dport, seq, 0, 5 << 4, 0x18, 8192, 0, 0) + data
+    ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
+                     socket.inet_aton(src), socket.inet_aton(dst))
+    ip = ip[:10] + struct.pack('!H', ip_checksum(ip)) + ip[12:]
+    eth = b'\x00\x11\x22\x33\x44\x55' + b'\x66\x77\x88\x99\xaa\xbb'
+    if vlan:
+        eth += struct.pack('!HHH', 0x8100, 100, 0x0800)
+    else:
+        eth += struct.pack('!H', 0x0800)
+    return ts, eth + ip + tcp
+
+def write_pcap(path, pkts):
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))  # LE µs, EN10MB
+        for ts, data in pkts:
+            f.write(struct.pack('<IIII', int(ts), int(round((ts % 1) * 1e6)), len(data), len(data)))
+            f.write(data)
+
+tmp = tempfile.mkdtemp()
+pcap = os.path.join(tmp, 'synthetic.pcap')
+
+# split C→S encrypted traffic across two segments (frame-boundary stress):
+# seg1 = handshake + first 10 bytes of the 3005 frame; seg2 = the rest
+c2s_all = b''.join(wire_c2s)
+split_at = 24 + 10                              # 16B plain head + 8B into frame 1
+pkts = [
+    tcp_packet(True, 1000, c2s_all[:split_at], 1.000000),
+    tcp_packet(True, 1000 + split_at, c2s_all[split_at:], 1.000100),
+]
+s2c_all = b''.join(wire_s2c)
+half = len(s2c_all) // 2
+pkts += [tcp_packet(False, 5000, s2c_all[:half], 1.000050),
+         tcp_packet(False, 5000 + half, s2c_all[half:], 1.000150),
+         tcp_packet(False, 5000 + half, s2c_all[half:], 1.000200)]   # retransmit dup
+write_pcap(pcap, pkts)
+
+# ── 3. pipeline asserts ──────────────────────────────────────────────────────
+linktype, pkts2 = fsdissect.parse_pcap(pcap)
+check(linktype == 1 and len(pkts2) == 5, f'pcap parse: 5 records (got {len(pkts2)})')
+segs = fsdissect.tcp_payloads(linktype, pkts2)
+check(len(segs) == 5, f'tcp payloads: 5 data segments (got {len(segs)})')
+conns = fsdissect.pair_connections(segs)
+check(len(conns) == 1, 'one connection pair')
+dirs = fsdissect.conn_dirs(list(conns.values())[0])
+check(len(dirs) == 2, 'two directions')
+streams = {ep: fsdissect.reassemble(seg) for ep, seg in dirs.items()}
+c2s_ep = next(ep for ep in dirs if fsdissect.plain_head(streams[ep][0]) == (10, 0))
+s2c_ep = next(ep for ep in dirs if ep != c2s_ep)
+check(len(streams[c2s_ep][0]) == len(c2s_all), 'C→S reassembly complete (split across segments)')
+check(len(streams[s2c_ep][0]) == len(s2c_all) and streams[s2c_ep][2] == 0,
+      'S→C reassembly: retransmit dedup, zero gap')
+check(abs(streams[c2s_ep][1][0] - 1.0) < 1e-9 and
+      abs(streams[c2s_ep][1][split_at] - 1.0001) < 1e-9,
+      'per-byte timestamps from the carrying segments')
+
+result = fsdissect.dissect_connection(streams[c2s_ep], streams[s2c_ep],
+                                      fsdissect.load_opreg())
+k = result['keys']
+check(k['skey'] == skey and k['ckey'] == ckey and k['K'] == skey ^ ckey,
+      'key recovery from 1497: skey/ckey/K')
+
+c2s_ops = [f['op'] for f in result['frames'] if f['dir'] == 'C2S']
+check(c2s_ops == [3005, 8304, 7019, 8713, 32118, 6702, 20000],
+      f'C→S op sequence {c2s_ops}')
+s2c_ops = [f['op'] for f in result['frames'] if f['dir'] == 'S2C']
+check(s2c_ops == [1004, 8304, 9005, 4010], f'S→C op sequence {s2c_ops}')
+check(all(f['ok'] for f in result['frames']), 'all tag checks ok (codec state exact)')
+
+byop = {}
+for f in result['frames']:
+    byop.setdefault(f['op'], f)
+check(byop[8304]['fields'] == {'a(roomKey)': 77, 'b(roomNo)': 7, 'c(memberCount)': 2},
+      '8304 field decode (C→S frame)')
+check(byop[7019]['fields'] == {'err': 0, 'code': 1}, '7019 field decode')
+check(byop[8713]['fields'] == {'n': 2, 'pairs': [[1, 5], [3, 9]]}, '8713 pair decode')
+check(byop[32118]['fields'] == {'op': 8304, 'sent': 42, 'WSAerr': 0}, '32118 field decode')
+check(byop[6702].get('inner') == {'innerOp': 9100, 'innerLen': 4},
+      f'§6 inner probe on 6702 payload (got {byop[6702].get("inner")})')
+check(byop[9005]['fields']['innerChecksumOk'] and byop[9005]['fields']['time'] == 123456
+      and byop[9005]['fields']['innerOp'] == 8304,
+      '9005 [u8 type][u32 time][inner] decode + checksum')
+pkts_c2s = [f['pkt'] for f in result['frames'] if f['dir'] == 'C2S']
+check(all(b - a == 1 for a, b in zip(pkts_c2s, pkts_c2s[1:])),
+      f'packetNum strictly consecutive (K-seeded) {pkts_c2s[0]}..{pkts_c2s[-1]}')
+check(byop[20000]['name'] == 'ALIVE' and byop[8304]['name'].startswith('['),
+      'op naming: BASE overlay + opreg registry')
+
+# ts interleave: S→C 1004 (ts 1.00005) before C→S 3005 tail? order by ts then off
+ts_order = [round(f['ts'], 6) for f in result['frames'][:4]]
+check(ts_order == sorted(ts_order), f'timestamp-ordered output {ts_order}')
+
+# ── 4. VLAN variant ──────────────────────────────────────────────────────────
+pcap_vlan = os.path.join(tmp, 'vlan.pcap')
+write_pcap(pcap_vlan, [tcp_packet(True, 1000, c2s_all, 2.0, vlan=True),
+                       tcp_packet(False, 5000, s2c_all, 2.0001, vlan=True)])
+_, pkts3 = fsdissect.parse_pcap(pcap_vlan)
+segs3 = fsdissect.tcp_payloads(1, pkts3)
+check(len(segs3) == 2, 'VLAN-tagged frames parsed')
+conns3 = fsdissect.pair_connections(segs3)
+dirs3 = fsdissect.conn_dirs(list(conns3.values())[0])
+streams3 = {ep: fsdissect.reassemble(seg) for ep, seg in dirs3.items()}
+c2s3 = next(ep for ep in dirs3 if fsdissect.plain_head(streams3[ep][0]) == (10, 0))
+s2c3 = next(ep for ep in dirs3 if ep != c2s3)
+r3 = fsdissect.dissect_connection(streams3[c2s3], streams3[s2c3], {})
+check([f['op'] for f in r3['frames'] if f['dir'] == 'C2S'] == [3005, 8304, 7019, 8713, 32118, 6702, 20000],
+      'VLAN capture: full dissect identical')
+
+# ── 5. mid-stream capture rejected ───────────────────────────────────────────
+try:
+    fsdissect.dissect_connection((s2c_all[24:], []), (c2s_all[16:], []), {})
+    check(False, 'mid-stream capture must be rejected')
+except SystemExit:
+    check(True, 'mid-stream capture rejected with guidance')
+
+# ── 6. CLI end-to-end (--json) ───────────────────────────────────────────────
+p = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), pcap, '--json'],
+                   capture_output=True, text=True)
+j = json.loads(p.stdout)
+eps = set(j['flow'].split('-'))
+check(j['keys']['K'] == skey ^ ckey and
+      eps == {'10.0.0.1:49152', '10.0.0.2:52200'},
+      f'CLI --json: keys + flow endpoints ({j["flow"]})')
+check(len([f for f in j['frames'] if f['op'] == 8304]) == 2, 'CLI: both 8304 frames')
+p2 = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), pcap,
+                     '--ops', '8304,7019', '--hex'], capture_output=True, text=True)
+check('a(roomKey)' in p2.stdout and 'TAG-MISMATCH' not in p2.stdout,
+      'CLI --ops filter + text dump')
+
+print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
+sys.exit(1 if failures else 0)

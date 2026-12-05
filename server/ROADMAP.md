@@ -37,7 +37,7 @@
 
 | # | 項目 | 說明 |
 |---|---|---|
-| 16 | **`reference/fsdissect.py`** | pcap 切片器：握手 10/1497/12 還原金鑰 → 剝殼解流 → per-op 欄位 dump（對照 MD 表）——錄包回來的分析工具 |
+| ~~16~~ | **`reference/fsdissect.py`** ✅ r86 | pcap 切片器（LE/BE µs/ns＋VLAN/SLL）：逐向 TCP 重組→握手 10/1497/12 金鑰還原（fscodec_reference 同源）→剝殼解流→per-op 欄位 dump（7 op 內建＋§6 inner probe＋opreg 命名）；test_fsdissect 合成 pcap 全鏈 3 連綠 |
 | 17 | **ENet shim 雛形** | 真 client P2P 連入模擬（0xD1 tag wire r53 定案；ENet 事件層模擬 connect/disconnect/receive） |
 
 ## 守則
