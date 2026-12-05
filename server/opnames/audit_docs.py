@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""r100 documentation audit — programmatic consistency checks (docs <-> disk <-> src).
+
+Usage: python3 server/opnames/audit_docs.py   (any cwd; paths self-locate)
+
+Checks (exit 1 on any FAIL):
+  1. MD TOC anchors <-> GitHub slugs of headers (r58 algorithm), 15 linked entries.
+  2. Appendix C idempotency: run generate_appendix_c.py, require git-diff clean
+     afterwards (C.3 stats always re-derived from src -> drift like r93's missed
+     regen "sent 70 -> 71" is caught by the dirty diff).
+  3. C.2 table row count in MD == C.3 claimed rows.
+  4. package.json smoke chain (15 npm-run entries) <-> each script's TS file exists.
+  5. package.json soak chain == the 7 soak-*.py files on disk; bench == bench.py.
+  6. server/README "## Live E2E" code block: every `python3 X.py` / `npm run Y`
+     references an existing file / script.
+  7. Status header triple: MD 實作狀態（rNN） == server/README 狀態（rNN） ==
+     README 現況（rNN）.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
+MD = os.path.join(REPO, 'FREESTYLE_PACKET_PROTOCOL.md')
+README = os.path.join(REPO, 'README.md')
+SREADME = os.path.join(REPO, 'server', 'README.md')
+PKG = os.path.join(REPO, 'server', 'package.json')
+
+failures = 0
+
+
+def check(cond, msg):
+    global failures
+    print(('ok: ' if cond else 'FAIL: ') + msg, flush=True)
+    if not cond:
+        failures += 1
+    return bool(cond)
+
+
+def gh_slug(header):
+    """GitHub anchor slug: lowercase, drop non-word/space/hyphen, spaces -> '-'."""
+    s = header.strip().lower()
+    s = re.sub(r'[^\w\- ]', '', s)
+    return s.replace(' ', '-')
+
+
+def main():
+    md = open(MD, encoding='utf-8').read()
+
+    # ── 1. TOC anchors ──────────────────────────────────────────────────────
+    toc_zone = md[md.index('## 目錄'):]
+    toc_zone = toc_zone[:toc_zone.index('\n## ')]
+    anchors = re.findall(r'\]\(#([^)]+)\)', toc_zone)
+    headers = re.findall(r'^#{1,6} (.+)$', md, re.M)
+    slugs = {}
+    for h in headers:                       # GitHub dedup: -1, -2 … (unused here)
+        slugs.setdefault(gh_slug(h), h)
+    bad = [a for a in anchors if a not in slugs]
+    check(not bad and len(anchors) == 15,
+          f'1. TOC {len(anchors)} 錨點全數命中 GitHub slug（15/15）{"" if not bad else " bad=" + str(bad)}')
+
+    # ── 2. Appendix C idempotency (regen -> git diff clean) ─────────────────
+    gen = os.path.join(HERE, 'generate_appendix_c.py')
+    r = subprocess.run([sys.executable, gen], capture_output=True, text=True, cwd=REPO)
+    stats = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()
+    ok_run = r.returncode == 0 and 'OK: appendix C regenerated' in r.stdout
+    check(ok_run, f'2a. 附錄 C 產生器重生成成功（{stats}）')
+    d = subprocess.run(['git', 'diff', '--quiet', '--', 'FREESTYLE_PACKET_PROTOCOL.md'],
+                       cwd=REPO)
+    check(d.returncode == 0,
+          '2b. 重生成後 MD 零 diff（C.3 統計與 src 同步——r93 漏重生成型漂移會在此炸）')
+
+    # ── 3. C.2 rows == C.3 claim ────────────────────────────────────────────
+    c2 = md[md.index('### C.2'):md.index('### C.3')]
+    rows = [l for l in c2.splitlines() if l.startswith('|') and '---' not in l]
+    rows = [l for l in rows[1:]]            # drop table header row
+    m = re.search(r'C\.2 行數：\*\*(\d+)\*\*', md)
+    check(m and len(rows) == int(m.group(1)),
+          f'3. C.2 實際 {len(rows)} rows == C.3 宣稱 {m.group(1) if m else "?"}')
+
+    # ── 4. smoke chain <-> TS files ─────────────────────────────────────────
+    pkg = json.load(open(PKG, encoding='utf-8'))
+    smoke = pkg['scripts']['smoke']
+    refs = re.findall(r'npm run ([\w-]+)', smoke)
+    missing = []
+    for name in refs:
+        sc = pkg['scripts'].get(name, '')
+        for f in re.findall(r'(?:node --experimental-strip-types|bun \.\/|bun )([\w/.-]+\.ts)', sc):
+            if not os.path.exists(os.path.join(REPO, 'server', f)):
+                missing.append(f)
+    check(len(refs) == 15 and not missing,
+          f'4. smoke 鏈 {len(refs)} 套全數存在（{"" if not missing else "missing=" + str(missing)}）')
+
+    # ── 5. soak chain == disk; bench ────────────────────────────────────────
+    soak = re.findall(r'python3 (soak-[\w-]+\.py)', pkg['scripts']['soak'])
+    disk = sorted(f for f in os.listdir(os.path.join(REPO, 'server'))
+                  if f.startswith('soak-') and f.endswith('.py'))
+    check(sorted(soak) == disk and len(soak) == 7,
+          f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk)} 支（{", ".join(sorted(soak))}）')
+    check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
+          and 'bench.py' in pkg['scripts'].get('bench', ''),
+          '5b. bench.py 存在且 npm run bench 指向它')
+
+    # ── 6. server/README Live E2E block <-> disk ────────────────────────────
+    sr = open(SREADME, encoding='utf-8').read()
+    zone = sr[sr.index('## Live E2E'):]
+    zone = zone[:zone.index('```', zone.index('```') + 3) + 4]
+    cmds = re.findall(r'python3 ([\w.-]+\.py)', zone)
+    nps = re.findall(r'npm run ([\w-]+)', zone)
+    missf = [c for c in cmds if not os.path.exists(os.path.join(REPO, 'server', c))]
+    missn = [n for n in nps if n not in pkg['scripts']]
+    check(not missf and not missn,
+          f'6. server/README Live E2E 區塊 {len(cmds)} py＋{len(nps)} npm 引用全數存在'
+          f'{"" if not (missf or missn) else " miss=" + str(missf + missn)}')
+
+    # ── 7. status header triple ──────────────────────────────────────────────
+    m_md = re.search(r'實作狀態（r(\d+)）', md)
+    m_sr = re.search(r'## 狀態（r(\d+)）', sr)
+    m_r = re.search(r'## 現況（r(\d+)）', open(README, encoding='utf-8').read())
+    trips = (m_md.group(1) if m_md else '?', m_sr.group(1) if m_sr else '?',
+             m_r.group(1) if m_r else '?')
+    check(len(set(trips)) == 1 and trips[0] != '?',
+          f'7. 狀態三頭一致 r{trips[0]}（MD/server README/README＝{"/".join(trips)}）')
+
+    print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()

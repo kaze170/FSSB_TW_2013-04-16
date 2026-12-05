@@ -95,7 +95,7 @@ npm run bench                    # 效能基準 bench（r97；~10s 四段全綠�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r99）
+## 狀態（r100）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -191,6 +191,11 @@ npm run bench                    # 效能基準 bench（r97；~10s 四段全綠�
   362/362 全 state=closed（close hook 收尾實證）＋server 存活＋賽後 fresh login；2 連綠；
   server 衛生代碼走查同輪歸檔——onlineByName 斷線註銷＋空房 rooms.delete＋ghost timer 自刪
   皆已在，churn 為淨效應驗證）。
+  r100 總稽核輪（opnames/audit_docs.py NEW 7 程式化檢查：TOC 15 slug 命中／附錄 C 重生成
+  冪等——抓到 r93 build6728 漏重生成＝C.3 sent-op 70→71 漂移並訂正／C.2 755 rows 實數
+  ／smoke 15 套↔檔／soak 7 段↔磁碟／Live E2E 區塊引用／狀態三頭一致；實跑複核 live
+  231 checks 精確命中＋e2e-replay 綠＋test_fsdissect 綠；6340 presence 確認 live 已有
+  斷言）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
