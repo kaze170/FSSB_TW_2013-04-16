@@ -82,6 +82,30 @@ def find_bun():
     return shutil.which('bun') or ('/usr/local/bin/bun' if os.path.exists('/usr/local/bin/bun') else None)
 
 
+def bootstrap():
+    """r103: self-heal the env after a sandbox reset (node_modules/bun are not
+    snapshotted). Installs what is missing; FAIL only if still broken after."""
+    t0 = time.time()
+    did = []
+    ts_dir = os.path.join(SERVER, 'node_modules', 'typescript')
+    if not os.path.isdir(ts_dir):
+        subprocess.run('npm install', shell=True, cwd=SERVER, check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        did.append('npm install')
+    if not find_bun():
+        subprocess.run('npm install -g bun', shell=True, check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        did.append('npm i -g bun')
+    ok = os.path.isdir(ts_dir) and find_bun() is not None
+    dt = time.time() - t0
+    results.append(('bootstrap', ok, dt))
+    if not ok:
+        failures.append('bootstrap')
+    print(f'=== bootstrap {"OK" if ok else "FAIL"} {dt:.1f}s '
+          f'({", ".join(did) if did else "env complete"})', flush=True)
+    return ok
+
+
 def served_block(stages, server_argv, label):
     """start server_argv (env PORT=52200), wait for listen, run stages, stop."""
     log = open(f'/tmp/r101-{label}.log', 'wb')
@@ -114,11 +138,32 @@ def served_block(stages, server_argv, label):
     time.sleep(1.0)                      # free the port before a following block
 
 
+def _summary():
+    print('\n===== VERIFY SUMMARY =====', flush=True)
+    for name, ok, dt in results:
+        print(f'{"OK  " if ok else "FAIL"} {name:<18} {dt:7.1f}s', flush=True)
+    if failures:
+        print(f'VERIFY: {len(failures)} FAIL -> {", ".join(failures)}', flush=True)
+        sys.exit(1)
+    print('VERIFY ALL GREEN', flush=True)
+
+
 def main():
+    if not bootstrap():
+        print('VERIFY ABORTED (bootstrap failed; env not usable)', flush=True)
+        _summary()
+        return
     for name, cmd, tmo in STAGES_SELF:
         if not run_stage(name, cmd, tmo):
             print('VERIFY ABORTED (self-managed stage failed; live block skipped)', flush=True)
             break
+    else:
+        # r103: replay chain under bun (self-managed, optional like live:bun)
+        if find_bun():
+            run_stage('replay:bun', 'SERVER_RUNTIME=bun python3 e2e-replay.py', 120)
+        else:
+            print('=== replay:bun SKIP (bun not found)', flush=True)
+            results.append(('replay:bun', True, 0.0))
 
     if not failures:
         # guard: refuse to start over an occupied port
@@ -143,13 +188,7 @@ def main():
             print('=== live:bun SKIP (bun not found; npm install -g bun to enable)', flush=True)
             results.append(('live:bun', True, 0.0))
 
-    print('\n===== VERIFY SUMMARY =====', flush=True)
-    for name, ok, dt in results:
-        print(f'{"OK  " if ok else "FAIL"} {name:<18} {dt:7.1f}s', flush=True)
-    if failures:
-        print(f'VERIFY: {len(failures)} FAIL -> {", ".join(failures)}', flush=True)
-        sys.exit(1)
-    print('VERIFY ALL GREEN', flush=True)
+    _summary()
 
 
 if __name__ == '__main__':

@@ -75,7 +75,7 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 npm start &                      # 先起 server
 python3 e2e-live.py              # 231 checks；連跑冪等（再跑一次應 0 FAIL）
 PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（231 冪等×2 實證）
-python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等）
+python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
 python3 soak-observer.py         # 觀戰 flood soak（~15s；自管 server——9004×1200 上傳→cap 1000 shift→close flush→file DB/parse_fsre 實證）
@@ -86,7 +86,7 @@ python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo 
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 七段 soak 串跑（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
-npm run verify                   # 一鍵總閘（r101；15 階段 ~6.5 分——typecheck＋smoke node/bun＋audit＋bench＋replay＋自管 soak x4＋verify.py 自起 server：live x2＋alive/p2p/kick soak）
+npm run verify                   # 一鍵總閘（r103；18 階段 ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋自管 soak x4＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -97,7 +97,7 @@ npm run verify                   # 一鍵總閘（r101；15 階段 ~6.5 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r102）
+## 狀態（r103）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -209,6 +209,10 @@ npm run verify                   # 一鍵總閘（r101；15 階段 ~6.5 分—�
   helper——node 段後加 live:bun ×2（27.1s＋27.2s），bun 缺席＝SKIP 非 FAIL（node 為基準
   運行時）；17 階段總 ~7.4 分 VERIFY ALL GREEN；⚠ sandbox 重置→node_modules/bun 消失
   （快照排除）——npm install＋npm i -g bun 重裝即復原，verify 前提含此兩步）。
+  r103 環境自癒＋replay:bun（verify.py 前置 **bootstrap** 階段：node_modules/typescript
+  缺→npm install、bun 缺→npm i -g bun、仍壞才 FAIL——模擬重置實測 **0.9s 自癒**；
+  e2e-replay.py 加 SERVER_RUNTIME env（node 預設／bun）→**replay:bun 全鏈綠 3.6s**；
+  verify 18 階段總 435s VERIFY ALL GREEN）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

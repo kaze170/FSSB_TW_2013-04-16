@@ -96,9 +96,11 @@ def wait_port(port, timeout=15):
 def spawn(env_extra):
     env = {**os.environ, **env_extra}
     log = open(f'/tmp/r85_{"a" if "REPLAY_ROW" not in env_extra else "b"}.log', 'wb')
-    return subprocess.Popen(
-        ['node', '--experimental-strip-types', 'src/index.ts'],
-        cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
+    # r103: SERVER_RUNTIME=bun -> server process under bun (runtime parity check)
+    argv = (['bun', 'src/index.ts'] if os.environ.get('SERVER_RUNTIME') == 'bun'
+            else ['node', '--experimental-strip-types', 'src/index.ts'])
+    return subprocess.Popen(argv,
+                            cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
 
 def stop(proc):
     proc.terminate()
