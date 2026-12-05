@@ -106,7 +106,7 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r116）
+## 狀態（r117）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -320,6 +320,14 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
   boot 15s 不足——sandbox 負載尖峰實錄）→ soak-config 段 **retries=1**（r109 bun 段慣例延伸，STAGES_SELF
   元組支援第 4 元）＋timeout 300s＋free_wait 30s＋soak-restart boot 15→30s；硬化後 verify 24 階段
   ALL GREEN（546s，重載下實證）。
+  r117 TCP 速率閘輪（r114「記錄不修」轉正）：**`config.tcpRateLimitPerSec` = 2000/s/conn**（Router.dispatch
+  入口 WeakMap 滑動窗；`rateWindowMs` 1000 TCP/P2P 共用改名）——單 conn 失控灌入在 handler/DB 前擋下，
+  **僅丟溢不除名不踢**（UDP p2p 240/s 對稱語義）。soak-fuzz **phase R** NEW（自管第二台 ：memory: server
+  52600）：6000 ALIVE/0.08s → echo **1999**（單窗精確閘）＋bulk 服務＋窗後 echo 恢復。回歸：smoke 全
+  PASS／bench echo 1215/s 閘下無損／**verify 24 階段 ALL GREEN（541s）**。教訓：①自管第二台須連
+  **+1/+2 位移一起避**（52476 ≡ fuzz 主 server observer 52474+2——handshake 通因 observer 同握手、
+  1031 不在 observer router）②file db 上 6000 次 ALIVE touch 同步 UPDATE 拖死事件迴圈（rate 探針須
+  :memory:）③soak-fuzz read_frames 濾 ALIVE——echo 斷言用 read_any）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

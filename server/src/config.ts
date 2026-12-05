@@ -38,8 +38,11 @@ export const config = {
   p2pPeerTimeoutMs: 30_000,
   /** r83 P2-13: P2P 每-peer datagram 上限（/s；滑動窗，超過丟棄不除名） */
   p2pRateLimitPerSec: 240,
-  /** r114 盤點 P2: 滑動窗寬（ms）——原散落 p2p.ts allowRate 內 1000 硬編碼 */
-  p2pRateWindowMs: 1_000,
+  /** r117: TCP 每-conn opcode 上限（/s；滑動窗同 rateWindowMs；超過丟棄該幀不踢——UDP 對稱語義）。
+   *  2000 = bench ALIVE ping-pong 實測 ~1429/s 之上、fuzz 實測失控灌入（數萬/s）之下；0 = off */
+  tcpRateLimitPerSec: 2_000,
+  /** r114 盤點 P2: 滑動窗寬（ms）——原散落 p2p.ts allowRate 內 1000 硬編碼；r117 起 TCP/P2P 共用 */
+  rateWindowMs: 1_000,
   /** r85 P2-15: replay 固定間隔（ms）——v1 列／無 time 幀之 fallback 節奏 */
   replayFrameIntervalMs: 50,
   /** r88: replay 時間表驅動模式之單帧間隔上限（ms）——§11 client 自適應節流窗上限 2000 */

@@ -32,8 +32,9 @@ node --experimental-strip-types src/index.ts --help # env 一覽（與 config.ts
 ## 3. 行為常數（非 env；`src/config.ts`／wire RE 定案值）
 
 `kickCloseDelayMs` 50（踢除幀後拆線寬限）·`ringCap` 100（err/anticheat ring）·`recordCap` 1000（比賽/觀戰 buffer）·
-`p2pPeerTimeoutMs` 30000（P2P peer 逾時 sweep，週期 = 值/3）·`p2pRateLimitPerSec` 240＋`p2pRateWindowMs` 1000
-（r114 入 config）·`replayFrameIntervalMs` 50·`replayMaxGapMs` 2000；`alive.ts`：ALIVE 推送 12s／無 client
+`p2pPeerTimeoutMs` 30000（P2P peer 逾時 sweep，週期 = 值/3）·`p2pRateLimitPerSec` 240＋`rateWindowMs` 1000
+（r114 入 config；r117 起 TCP/P2P 共用窗寬）·**`tcpRateLimitPerSec` 2000（r117；0=off——TCP 每-conn opcode
+閘 @Router.dispatch，僅丟溢不踢，UDP 對稱語義）**·`replayFrameIntervalMs` 50·`replayMaxGapMs` 2000；`alive.ts`：ALIVE 推送 12s／無 client
 ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、舊列連 FSRE blob 逐出，r110 實證）。
 調整 = 改碼重啟（凍結設計——RE 定案值不入 env，避免漂移）。
 
@@ -56,6 +57,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-endurance | 52477 | r110 |
 | soak-restart | 52478 | r111.db |
 | soak-config | 52510–52595 | r112-* |
+| soak-fuzz rate 子段（r117 自管第二台） | 52600 | r117-ratel.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
@@ -109,4 +111,5 @@ node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先�
 | 6450 建會無回應 | 不應發生（r114 修 PK 探測） | 若重現＝回歸；router catch 吞錯誤會只留 dbg |
 | client 賽中斷線後席位消失太快 | grace 太短 | 調 `RECONNECT_GRACE_MS`（0 = 立即 sweep） |
 | 大量 7043 踢除 | anticheat 硬不變量 | 查 `anticheat_reports` 表＋`[anticheat]` log 的 kind |
+| 正常操作部分無回應 | TCP 速率閘（2000/s/conn）丟溢 | 查 VERBOSE `[router] rate limited`；調 `tcpRateLimitPerSec`（0=off） |
 | 同帳二登互踢 | 設計（1004 kick 2） | 正常行為（r61 重連族註冊表） |

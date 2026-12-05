@@ -260,6 +260,63 @@ def main():
         A.close()
         B.close()
 
+        # ── R. TCP per-conn rate gate (r117；UDP p2p 240/s 對稱語義) ─────────
+        # 自管第二台 :memory: server（ALIVE echo 可數＋touch 無 fsync——file db 會被
+        # 6000 次同步 UPDATE 拖死事件迴圈，r117 教訓）
+        PORT_R = 52600   # 全表外（52476 = 本腳本主 server observer 52474+2！r117 教訓：自管第二台須連 +1/+2 位移一起避）
+        env_r = {**os.environ, 'PORT': str(PORT_R), 'DB_PATH': ':memory:'}
+        log_r = open('/tmp/r117-ratel.log', 'wb')
+        proc_r = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
+                                  cwd=HERE, env=env_r, stdout=log_r, stderr=subprocess.STDOUT)
+        try:
+            end_r = time.time() + 30
+            while time.time() < end_r:
+                try:
+                    socket.create_connection(('127.0.0.1', PORT_R), timeout=1).close()
+                    break
+                except OSError:
+                    time.sleep(0.3)
+            else:
+                check(False, 'R. rate server up')
+                raise RuntimeError('rate server did not come up')
+            R = login('rFlood', port=PORT_R)
+            N = 6000
+            t0 = time.time()
+            for _ in range(N):
+                R.send(ALIVE)
+            served = 0
+            last = time.time()
+            R.sock.settimeout(0.1)
+            while time.time() - last < 1.0:
+                try:
+                    chunk = R.sock.recv(65536)
+                    if not chunk:
+                        break
+                    R.buf += chunk
+                    last = time.time()
+                except socket.timeout:
+                    pass
+                served += sum(1 for x in R._pump() if x[0] == ALIVE)
+            elapsed = last - t0
+            bound = 2000 * max(1.0, elapsed + 0.4) + 400   # 次秒 drain＝單窗上限 2000（r117 實測 1999）
+            check(served < N and served <= bound,
+                  f'R. 灌入 {N} ALIVE/{elapsed:.2f}s -> echo {served}（< {N} 且 <= 閘上界 {bound:.0f}'
+                  '——per-conn 速率閘生效）')
+            check(served >= 1500, f'R. bulk 仍被服務（{served} >= 1500——閘非全面封鎖）')
+            check(proc_r.poll() is None, 'R. 灌入後 server 存活（丟溢不除名不踢）')
+            time.sleep(1.1)                        # 窗滾動
+            R.send(ALIVE)
+            rr = R.read_any(2.0)     # read_frames 會濾掉 ALIVE（fuzz 相位設計）——echo 斷言須 read_any
+            check(any(x[0] == ALIVE for x in rr), 'R. 窗後 ALIVE echo 恢復')
+            R.close()
+        finally:
+            if proc_r.poll() is None:
+                proc_r.terminate()
+                try:
+                    proc_r.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc_r.kill()
+
         # ── E. wrap-up ───────────────────────────────────────────────────────
         con = sqlite3.connect(DB)
         n = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
