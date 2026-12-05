@@ -22,17 +22,22 @@ Phases:
      6314、mails 測試列 ==1；6316 刪除後歸零（變異 op 僅在完整帧抵達時生效一次）
   F  duplicate-login race：
      F1 既有 X('fragDup') → 新 Y 同帳 → X 收 1004[−18] 後 EOF（50ms 延遲關閉）、Y rc0
-     F2 近同 tick：P、Q 相繼 <1ms 同帳 'fragRace' → P [1004(0),1004(−18)]+EOF、
-        Q rc0（TCP 到達序即處理序）
+     F2 近同 tick：P、Q 相繼 <1ms 同帳 'fragRace' → 恰一 loser [1004(0),1004(−18)]+EOF、
+        另一方 rc0（node 嚴格釘先送者＝舊被踢；bun 同 poll 週期派發序為運行時自由度）
   G  多連線輪轉滴送：3 socket 輪流 1B 交錯 → 3 login 全 rc0（per-session framer 隔離）
   R  ring boundary：加密帧 body 40000B（> ring 32767）一次 sendall → 連線遭 destroy
      （EOF）；server 存活＋fresh login
   H  終態：fresh login＋3001 entry ≥10 帧；dribble 進行中 SIGTERM → exit 0
      （半帧在 ring 中的優雅關機）
 
-Run: python3 soak-frag.py   (re-runnable: fresh DB each run)
+Run: python3 soak-frag.py        # node 變體（r125）
+     python3 soak-frag.py bun    # bun 變體（r126）——bun 的 socket data 事件切分與
+                                 #   node 不同，framer 行為第二運行時釘死；bun 缺失
+                                 #   自 SKIP rc0（沿襲 soak-bun/smoke:bun 慣例）
+     (re-runnable: fresh DB each run)
 """
 import os
+import shutil
 import socket
 import sqlite3
 import struct
@@ -41,10 +46,19 @@ import sys
 import threading
 import time
 
+RUNTIME = sys.argv[1] if len(sys.argv) > 1 else 'node'
+if RUNTIME not in ('node', 'bun'):
+    print(f'usage: soak-frag.py [node|bun]（got {RUNTIME!r}）')
+    sys.exit(2)
+if RUNTIME == 'bun' and not shutil.which('bun'):
+    print('SKIP soak-frag bun（bun 未安裝——node-only 環境保持電池綠）')
+    sys.exit(0)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = 52650
-DB = '/tmp/r125.db'
-LOG = '/tmp/r125-frag.log'
+PORT = 52650 if RUNTIME == 'node' else 52654   # server 另自綁 P2P/observer ＋1/＋2
+
+DB = '/tmp/r125.db' if RUNTIME == 'node' else '/tmp/r126.db'
+LOG = '/tmp/r125-frag.log' if RUNTIME == 'node' else '/tmp/r126-frag-bun.log'
 ALIVE = 20000
 failures = 0
 
@@ -79,6 +93,7 @@ class Client:
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf = b''
         self.cli = None
+        self.eof = False
 
     def handshake(self):
         self.sock.sendall(plain_wire(10))
@@ -125,6 +140,7 @@ class Client:
             try:
                 chunk = self.sock.recv(65536)
                 if not chunk:
+                    self.eof = True
                     break
                 self.buf += chunk
             except socket.timeout:
@@ -133,6 +149,8 @@ class Client:
         return got
 
     def wait_eof(self, timeout=2.0):
+        if self.eof:
+            return True
         self.sock.settimeout(0.05)
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -208,7 +226,7 @@ def login_codes(frames):
 
 def spawn():
     log = open(LOG, 'ab')
-    return subprocess.Popen(['node', 'src/index.ts'], cwd=HERE,
+    return subprocess.Popen([RUNTIME, 'src/index.ts'], cwd=HERE,
                             env={**os.environ, 'PORT': str(PORT), 'DB_PATH': DB},
                             stdout=log, stderr=subprocess.STDOUT)
 
@@ -368,21 +386,33 @@ def main():
               f'F1b. 舊 session X → 1004[−18] 後 EOF（codes={codes} eof={eof}）')
         Y.close()
         time.sleep(0.3)
-        # F2: 近同 tick（<1ms 相繼）——TCP 到達序即處理序：P 先到＝舊、Q 後到＝新
+        # F2: 近同 tick（<1ms 相繼）——dup-login「恰一 loser」協議不變量。
+        #   node：data 事件按到達序派發 → 先送者＝舊被踢（嚴格釘，probe 16/16）。
+        #   bun：雙 socket 同一 poll 週期 readable 時派發順序為運行時自由度
+        #     （r126 probe 實證：gap=0 跨 run 可反轉；≥2ms 16/16 復原正確序）
+        #     → 僅釘不變量：恰一方 [0,-18]+EOF、另一方 [0] 存活。
         P = Client(); P.handshake()
         Q = Client(); Q.handshake()
         P.send(1031, cert_for('fragRace'))
         Q.send(1031, cert_for('fragRace'))
-        fp = read_until(P, lambda g: login_codes(g) and login_codes(g)[-1] == -18,
-                        timeout=1.5)
-        fq = read_login(Q)
-        p_codes = login_codes(fp)
-        p_eof = P.wait_eof(timeout=1.5)
-        q_codes = login_codes(fq)
-        check(p_codes == [0, -18] and p_eof,
-              f'F2a. P（先到）→ [1004(0),1004(−18)]＋EOF（codes={p_codes} eof={p_eof}）')
-        check(q_codes == [0],
-              f'F2b. Q（後到）→ rc0（codes={q_codes}）')
+        t_end = time.time() + 2.0
+        fp = []
+        fq = []
+        while time.time() < t_end and not (P.eof and Q.eof):
+            fp += P.read_frames(0, timeout=0.1)
+            fq += Q.read_frames(0, timeout=0.1)
+        p_codes, q_codes = login_codes(fp), login_codes(fq)
+        p_lose = p_codes == [0, -18] and P.eof
+        q_lose = q_codes == [0, -18] and Q.eof
+        info = (f'P={p_codes}{"EOF" if P.eof else ""} Q={q_codes}{"EOF" if Q.eof else ""}')
+        if RUNTIME == 'node':
+            check(p_lose and q_codes == [0] and not Q.eof,
+                  f'F2. 近同 tick dup-login（node 嚴格：先送者＝舊被踢）{info}')
+        else:
+            check((p_lose and q_codes == [0] and not Q.eof)
+                  or (q_lose and p_codes == [0] and not P.eof),
+                  f'F2. 近同 tick dup-login（恰一 loser 不變量；bun 同 poll 週期'
+                  f'派發序為運行時自由度）{info}')
         P.close(); Q.close()
         time.sleep(0.3)
 
@@ -465,7 +495,7 @@ def main():
         if os.path.exists(DB):
             os.remove(DB)
 
-    print('SOAK FRAG DONE' if failures == 0 else f'{failures} FAIL')
+    print(f'SOAK FRAG DONE ({RUNTIME})' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)
 
 

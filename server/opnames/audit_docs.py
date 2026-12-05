@@ -101,8 +101,10 @@ def main():
     # soak-endurance.py is a documented STANDALONE gate (10 min; npm run
     # soak:endurance) — deliberately not in the fast chain (MD row 155).
     standalone = {'soak-endurance.py'}
-    check(sorted(soak) == [f for f in disk if f not in standalone] and len(soak) == 16,
-          f'5. soak 鏈 {len(soak)} 段 == 磁碟 {len(disk) - len(standalone)} 支'
+    check(sorted(set(soak)) == [f for f in disk if f not in standalone]
+          and len(set(soak)) == 16 and len(soak) == 17,
+          f'5. soak 鏈 {len(soak)} 段（{len(set(soak))} 支；frag x2＝node+bun 雙變體 r126）'
+          f' == 磁碟 {len(disk) - len(standalone)} 支'
           f'（standalone 排除：{", ".join(sorted(standalone))}）')
     check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
           and 'bench.py' in pkg['scripts'].get('bench', ''),
