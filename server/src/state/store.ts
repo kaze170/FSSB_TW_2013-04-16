@@ -49,6 +49,8 @@ export class Store {
     const mailCols = db.prepare("PRAGMA table_info(mails)").all() as { name: string }[];
     if (!mailCols.some((c) => c.name === 'recipient')) {
       db.exec('ALTER TABLE mails ADD COLUMN recipient TEXT');
+    if (!mailCols.some((c) => c.name === 'club_id'))
+      db.exec('ALTER TABLE mails ADD COLUMN club_id INTEGER');   // r93: 公會邀請信
     }
     // r76：clubs.url／clubs.join_type 欄（6450 建會）——同上冪等補欄
     const clubCols = db.prepare("PRAGMA table_info(clubs)").all() as { name: string }[];
@@ -77,9 +79,10 @@ export class Store {
     for (const f of MVP_FRIENDS) fr.run(f.name, f.status, f.online, f.icon, f.level, f.rangeId);
     const rg = ins('INSERT INTO friend_ranges(idx, lo, hi) VALUES (?, ?, ?)');
     for (const r of MVP_RANGES) rg.run(r.idx, r.lo, r.hi);
-    const ml = ins('INSERT INTO mails(id, kind, sender, title, body, gifts_json, gift_fields_json) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const m of MVP_MAILS) ml.run(m.id, m.gift ? 1 : 0, m.from, m.title, m.text,
-      m.gift ? JSON.stringify(m.gift) : null, m.giftFields ? JSON.stringify(m.giftFields) : null);
+    const ml = ins('INSERT INTO mails(id, kind, sender, title, body, gifts_json, gift_fields_json, club_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const m of MVP_MAILS) ml.run(m.id, m.clubId ? 2 : m.gift ? 1 : 0, m.from, m.title, m.text,
+      m.gift ? JSON.stringify(m.gift) : null, m.giftFields ? JSON.stringify(m.giftFields) : null,
+      m.clubId ?? null);
     ins('INSERT INTO clubs(id, name, notice, leader) VALUES (?, ?, ?, ?)')
       .run(MVP_CLUB.clubId, MVP_CLUB.name, MVP_CLUB.notice, MVP_CLUB.leader);
     const cm = ins('INSERT INTO club_members(club_id, char_id, name, grade, level) VALUES (?, ?, ?, ?, ?)');
@@ -124,14 +127,25 @@ export class Store {
 
   mails(): Mail[] {
     return this.db.prepare(
-      'SELECT id, sender, title, body, gifts_json, gift_fields_json, recipient, claimed FROM mails ORDER BY id',
+      'SELECT id, kind, sender, title, body, gifts_json, gift_fields_json, recipient, claimed, club_id FROM mails ORDER BY id',
     ).all().map((r: any) => ({
       id: Number(r.id), from: String(r.sender), title: String(r.title), text: String(r.body),
       ...(r.gifts_json ? { gift: JSON.parse(r.gifts_json) } : {}),
       ...(r.gift_fields_json ? { giftFields: JSON.parse(r.gift_fields_json) } : {}),
       ...(r.recipient ? { to: String(r.recipient) } : {}),
       ...(Number(r.claimed) === 1 ? { claimed: true } : {}),
+      ...(r.kind === 2 && r.club_id != null ? { clubId: Number(r.club_id) } : {}),
     }));
+  }
+
+  /** r93：公會邀請信（kind=2，庫 1384）by id——6727 開信來源；無此信/非公會信 → undefined。 */
+  clubMailById(id: number): { id: number; clubId: number; from: string; title: string; text: string } | undefined {
+    const r: any = this.db.prepare(
+      'SELECT id, club_id, sender, title, body FROM mails WHERE id = ? AND kind = 2',
+    ).get(id & 0xff);
+    if (!r || r.club_id == null) return undefined;
+    return { id: Number(r.id), clubId: Number(r.club_id),
+      from: String(r.sender), title: String(r.title), text: String(r.body) };
   }
 
   /** r75：owner 可見信箱（6301/6302/6773 與 6305/6307/6309/6316 皆以此為準）——

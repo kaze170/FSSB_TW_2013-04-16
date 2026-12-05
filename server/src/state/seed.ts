@@ -69,6 +69,7 @@ export interface Mail {
   giftFields?: number[];   // subkind1 的 [u32×6]（f1..f6；MVP 全 0）
   to?: string;             // r75：收件角色名（NULL/缺 → 全域示範信，所有人可見）
   claimed?: boolean;       // r75：禮物已領（6309 落庫；僅帳本用途——重領允許，client 端按鈕自停用）
+  clubId?: number;         // r93：公會邀請信（kind=2；6727 開信 → 6728 subkind6 載體）
 }
 export const MVP_MAILS: Mail[] = [
   { id: 1, from: 'GM', title: 'Welcome', text: 'Welcome to FreeStyle!' },
@@ -76,6 +77,7 @@ export const MVP_MAILS: Mail[] = [
   { id: 3, from: 'GM', title: 'Gift', text: 'Here is your gift.',
     gift: [{ kind: 20, val: 100 }, { kind: 21, val: 1 }],
     giftFields: [0, 0, 0, 0, 0, 0] },
+  { id: 4, from: 'MyClub', title: 'Club Invite', text: 'Welcome to MyClub!', clubId: 42 },
 ];
 
 // ---------- 公會（clubs + club_members 表；§9.11：grade 1=會長） ----------

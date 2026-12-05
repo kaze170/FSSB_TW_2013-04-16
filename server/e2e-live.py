@@ -432,7 +432,7 @@ def main():
     A.send(6309, (1).to_bytes(4, 'little'))
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], 'A 6309 claim text mail -> no reply')
-    # 6310 compose: A -> Bob (seed 1-3 intact -> id=4; B deletes it below so id is freed per run)
+    # 6310 compose: A -> Bob (seed 1-4 intact -> id=5; B deletes it below so id is freed per run)
     p = bytearray(39 + 8)
     p[0] = 1                                   # kind
     p[1:4] = b'Bob'                            # char15 to
@@ -443,21 +443,33 @@ def main():
     A.send(6310, bytes(p))
     fb = B.read_frames(1, timeout=2)
     check(ops(fb) == [6314] and len(fb[0][1]) == 41 and fb[0][1][1:6] == b'Alice'
-          and fb[0][1][16:21] == b'Hello' and struct.unpack_from('<I', fb[0][1], 37)[0] == 4,
-          'B 6310 -> 6314 [Alice][Hello][id=4] notify 41B')
+          and fb[0][1][16:21] == b'Hello' and struct.unpack_from('<I', fb[0][1], 37)[0] == 5,
+          'B 6310 -> 6314 [Alice][Hello][id=5] notify 41B')
     # Bob opens the composed mail (recipient-only visibility) -> 6306
-    B.send(6307, bytes([4]))
+    B.send(6307, bytes([5]))
     fb = B.read_frames(1, timeout=2)
-    check(ops(fb) == [6306] and fb[0][1][1] == 4 and fb[0][1][4:] == b'hi Bob!!',
+    check(ops(fb) == [6306] and fb[0][1][1] == 5 and fb[0][1][4:] == b'hi Bob!!',
           'B 6307 composed mail -> 6306 content')
     # A (not recipient) cannot open it -> no reply
-    A.send(6307, bytes([4]))
+    A.send(6307, bytes([5]))
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], 'A cannot open B-only mail')
-    # Bob deletes the composed mail (6316 button_del_choice) -> 6317 flag=0 [4]; id freed for next run
-    B.send(6316, bytes([7, 2, 4]))
+    # r93: guild-invite mail (seed id=4, clubId=42) opens via 6727 -> 6728 subkind6
+    A.send(6727, (4).to_bytes(4, 'little'))
+    fa = A.read_frames(1, timeout=2)
+    q = fa[0][1]
+    check(ops(fa) == [6728] and q[0] == 6 and q[1] == 4
+          and struct.unpack_from('<I', q, 2)[0] == 42
+          and q[6] | (q[7] << 8) == len(b'Welcome to MyClub!')
+          and q[8:] == b'Welcome to MyClub!',
+          'A 6727 id=4 -> 6728 [6][4][42][len][Welcome to MyClub!] (subkind6)')
+    A.send(6727, (99).to_bytes(4, 'little'))
+    fa = A.read_frames(0, timeout=0.4)
+    check(fa == [], 'A 6727 unknown id -> no reply')
+    # Bob deletes the composed mail (6316 button_del_choice) -> 6317 flag=0 [5]; id freed for next run
+    B.send(6316, bytes([7, 2, 5]))
     fb = B.read_frames(1, timeout=2)
-    check(ops(fb) == [6317] and fb[0][1][:4] == bytes([2, 0, 1, 4]),
+    check(ops(fb) == [6317] and fb[0][1][:4] == bytes([2, 0, 1, 5]),
           'B 6316 delete id=4 -> 6317 [2][0][1][4]')
     A.send(6316, bytes([7, 2]))
     fa = A.read_frames(0, timeout=0.4)

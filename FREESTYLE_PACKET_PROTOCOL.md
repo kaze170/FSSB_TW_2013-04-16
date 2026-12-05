@@ -2243,7 +2243,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r92）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
+> **實作狀態（r93）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2291,7 +2291,7 @@ server/
     `+ [u32×6][u32 n]{[u32 kind][u32 val]}`）；C→S **6307**（`[u8 id]`）→ 同上單封回應。
     S→C 載體定案（r29）：好友族表 6306→layer36 cmd0、6308→cmd1、6317→cmd2（刪除）、6341→cmd5
     ＝ §9.12 subkind 0/1/2/5（payload 首 byte=subkind，其後為 §9.12 欄位）。
-    C→S **6065**（6773 ACK）/ **6729**（公會邀請信回覆（接受）＝CLUBMAIL_ACCEPT，char16 定寬）已註冊（記錄不回）；subkind6/7 載體＝6728/5202（r41，未發）。
+    C→S **6065**（6773 ACK）/ **6729**（公會邀請信回覆（接受）＝CLUBMAIL_ACCEPT，char16 定寬）已註冊（記錄不回）；subkind6 載體＝6728（r93 已發：seed club mail id=4＋6727→6728）、subkind7 載體＝5202（r75 已發）。
     MVP 假資料於 `handlers/mailbox.ts`（2 文字信+1 禮物信）；subkind3/4/6/7 載體——r40：**subkind3=信箱刷新**
     （6314/6315 觸發：0=訊息庫+1376/1=禮物庫+1380/2=公會信庫+1384，sub0/1 顯示回覆鈕＋自動送 6307 [u8 禮物庫首筆 rec[0]]、
     sub2 顯示 stinvite OK/Cancel）、**subkind4=大型巢狀任務結構**（本地 UI 觸發，非網路直入）、**subkind6=公會邀請信（載體 6728，ClubLobby）／subkind7=領禮結果（載體 5202，lobby 直通＋6221 fire-and-forget）**（r41）；
@@ -2299,6 +2299,10 @@ server/
     公會信開信（**6727**→6728）已做；**6729＝公會邀請信回覆（接受）**（CLUBMAIL_ACCEPT，
     `button_stinvite_ok`，`[char16]` 暫存名——**非「刪除」**，r92 訂正 r91 誤標）已註冊記錄不回
     （r29；char16 定寬解碼＋malformed 守衛——接受後的 S→C 反應無 RE 證據，零發明留實機錄包）。
+    **r93**：**6727→6728 下發已做**——seed 公會邀請信 id=4（clubId=42，mails kind=2＋club_id 欄
+    冪等遷移）；6728 載體＝`[u8 6][u8 id][u32 clubId][u16 len][char text]`（row 1713）；
+    club mail 不入 6301/6773(1) 訊息庫、6305/6307 不可誤開。⚠ 庫 1384 **清單載體未 RE**
+    （6301/6302 之 club 版無對應 C→S 觸發）——真 client 頁籤列表留實機錄包。
 12. ✅ 公會流（§9.11，r30）：C→S **6440**（`[u32 clubId][u8 kind][asciiz name]`）→ 回 **6446 資訊**
     （kind0，54B+公告）＋ **6441 成員名單**（`[u8 n]`+45B/筆＋尾公告）；C→S **6444** → 回 **6443** 搜尋結果
     （26B/筆 len=0）；C→S **6450** 入會 → 回 **6451**（16B result=1）＋ **6009**（39B
@@ -2571,6 +2575,7 @@ interleaved 6000 packets: OK
 | 135 | **fsdissect P2P UDP dissect（r89）** | pcap UDP 路徑（proto 6/17 分流＋min L4 20/8B）→ §10 `[0xD1][§6 inner]` datagram 解剖（0xD2/D3 RESERVED-TAG＋BAD-CKSUM；20005 雙向欄位；§10.2 P2P 轉發表 DSL）＋peers 統計＋CLI --p2p/--list-flows tcp|udp 標記 | fsdissect.py（l3_payloads/udp_payloads/dissect_p2p/p2p_summary/P2P_DSL）＋test_fsdissect §5.5（合成 UDP pcap：ALIVE 雙向/1022 relay/0xD2 保留/壞 checksum/CLI --p2p --json；37→47 斷言 3 連綠） | codec_selftest PASS＋live 229 冪等 |
 | 136 | **fsre2pcap 閉環工具（r90）** | FSRE blob（v1/v2；raw 檔或 --db/--row SQLite）→ 合成完整 TCP session pcap（plain 握手＋幀為 S→C 加密流；v2 幀時間→pcap 時戳、v1 均勻 20ms；≤1400B 分段）→ fsdissect 端到端還原同幀——落庫重播＝wire 捕獲等價閉環 | fsre2pcap.py NEW＋test_fsdissect §7（v2 幀/時戳 10.5/10.7/10.95s 精準、tag ok、v1 相容＋20ms cadence、--db/--row 同幀；47→53 斷言 3 連綠） | codec_selftest PASS＋live 229 冪等 |
 | 137 | **6729 語義訂正（r92）** | 6729＝公會邀請信回覆（接受）＝CLUBMAIL_ACCEPT（row 1701 `button_stinvite_ok`＋附錄 C）——**非「刪除」**（r91 item 11 誤標訂正）；handler char16 定寬解碼＋malformed 守衛；item 11/§9.12 同步 | mailbox.ts（6729 cstr char16＋log accept）＋test-mailbox（16B 定寬＋17B malformed 無回守衛）＋MD（item 11＋§9.12） | typecheck 0＋smoke 15 ×2＋live 229 冪等 |
+| 138 | **公會邀請信 6727→6728 下發（r93）** | seed 公會邀請信 id=4（clubId=42；mails kind=2＋club_id 欄冪等遷移）；6727 [u32 id] → clubMailById → **6728** `[u8 6][u8 id][u32 clubId][u16 len][char text]`（row 1713 subkind6 載體）；club mail 不入 6301/6773(1)、6305/6307/6309/6316 排除（mailById !clubId）；未知 id 不回；⚠ 庫 1384 清單載體未 RE（真 client 頁籤列表留實機） | seed.ts（clubId＋id=4）＋store.ts（遷移/kind=2/clubMailById）＋mailbox.ts（build6728＋6727 handler）＋roomView.ts（6301/6773 filter）＋test-mailbox（6728 佈局＋未知 id＋6307 不誤開）＋test-store（4 rows＋clubMailById）＋e2e-live（6728 段；compose id 4→5） | typecheck 0＋smoke 15 ×2＋**live 231 ×2 冪等**＋soak ×2 |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |

@@ -69,10 +69,10 @@ export function ensureLobbyEntry(s: any, mgr: RoomManager, allSessions?: Set<any
   // 信箱資料（r39/r40 定案）：6301 訊息庫重建 + 6302 禮物庫批次（信箱 UI 讀 state+1376/+1380；
   // r75 起走 mailsFor(owner)——6310 寫信的收件信僅收件人可見）
   const myMails = store.mailsFor((s as any)._userName ?? '');
-  s.send(6301, build6301Mails(myMails.filter((m) => !m.gift)));
+  s.send(6301, build6301Mails(myMails.filter((m) => !m.gift && !m.clubId)));   // r93: kind=2 不入訊息庫
   s.send(6302, build6302Gifts(myMails.filter((m) => !!m.gift)));
   // 特殊服裝店（layer90）清單批次（r40 翻案：原 6741 誤記 → 6773；ingest 後 client 回 6065 ACK）
-  s.send(6773, build6773(1, myMails.filter((m) => !m.gift)));
+  s.send(6773, build6773(1, myMails.filter((m) => !m.gift && !m.clubId)));   // r93: kind=2 不入訊息計數
   s.send(6773, build6773(2, myMails.filter((m) => !!m.gift)));
   const gift = myMails.find((m) => !!m.gift);
   if (gift) s.send(6315, build6315(gift));     // 新禮物通知（41B）

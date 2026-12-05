@@ -24,8 +24,14 @@ function main(): void {
   assert(fr.length === 2 && fr[0].name === 'friend1' && fr[0].status === 1 && fr[0].online === 1
     && fr[1].status === 1 && fr[1].online === 0, `friends=${JSON.stringify(fr)}`);
   assert(st.ranges().length === 2 && st.ranges()[1].lo === 11, 'ranges 2 rows');
-  assert(st.mails().length === 3 && st.mails()[2].gift?.length === 2 && st.mails()[2].giftFields?.length === 6,
-    'mails 3 rows (gift mail #3)');
+  assert(st.mails().length === 4 && st.mails()[2].gift?.length === 2 && st.mails()[2].giftFields?.length === 6,
+    'mails 4 rows (gift mail #3)');
+  assert(st.mails()[3].clubId === 42 && st.mails()[3].from === 'MyClub',
+    'mails: r93 club mail #4 (clubId=42)');
+  assert(!!st.clubMailById(4) && st.clubMailById(4)!.clubId === 42
+    && st.clubMailById(4)!.text === 'Welcome to MyClub!',
+    'clubMailById(4) lookup');
+  assert(st.clubMailById(1) === undefined, 'clubMailById: text mail not a club mail');
   const club = st.club();
   assert(club.clubId === 42 && club.name === 'MyClub' && club.leader === 'Leader1'
     && club.members.length === 3 && club.members[0].grade === 1, `club=${club.name}`);

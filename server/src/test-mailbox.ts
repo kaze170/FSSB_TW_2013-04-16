@@ -13,7 +13,7 @@ import { makeClient, login, assert, finish, type TestClient } from './test-suppo
 // ---------- unit ----------
 function unitTests(): void {
   const text = MVP_MAILS[0], gift = MVP_MAILS[2];
-  assert(build6773(1, MVP_MAILS.filter((m) => !m.gift)).length === 8 + 96,
+  assert(build6773(1, MVP_MAILS.filter((m) => !m.gift && !m.clubId)).length === 8 + 96,
     '6773 type1 2 mails = 104B (12×u32 each)');
   assert(build6773(2, [gift]).length === 8 + 20, '6773 type2 1 mail = 28B (5×u32)');
   {
@@ -185,18 +185,39 @@ async function main(): Promise<void> {
   }
 
 
-  // 6065 / 6727 / 6729 accepted (no response)
+  // 6065 list ACK / 6729 accept — accepted (no response)
   {
     const before = A.got.length;
     A.sendRaw(6065);
-    const gp = new Uint8Array(4);
-    new DataView(gp.buffer).setUint32(0, 9, true);
-    A.sendRaw(6727, gp);
     const nm = new TextEncoder().encode('Alice');
     const nm16 = new Uint8Array(16); nm16.set(nm);          // char16 定寬（真 client 形狀）
     A.sendRaw(6729, nm16);
     A.sendRaw(6729, new Uint8Array(17).fill(0x41));         // malformed >16B → 仍無回
-    assert(A.got.length === before, '6065/6727/6729 = no response (char16 + malformed guard)');
+    assert(A.got.length === before, '6065/6729 = no response (char16 + malformed guard)');
+  }
+  // 6727 公會邀請信開信（r93）: seed id=4（clubId=42）→ 6728 [6][4][42][len][text]；
+  //   未知 id → 不回；club mail 不經 6305/6307 誤開
+  {
+    const before = A.got.length;
+    const p = new Uint8Array(4);
+    new DataView(p.buffer).setUint32(0, 4, true);
+    A.sendRaw(6727, p);
+    const f = A.got[before];
+    assert(!!f && f.opcode === 6728, `A 6727 id=4 -> 6728 (got ${f?.opcode})`);
+    const q = f.payload;
+    const tlen = q[6] | (q[7] << 8);
+    assert(q[0] === 6 && q[1] === 4 && new DataView(q.buffer, q.byteOffset).getUint32(2, true) === 42
+      && tlen === 'Welcome to MyClub!'.length
+      && new TextDecoder().decode(q.slice(8)) === 'Welcome to MyClub!',
+      `6728 layout [6][4][42][len=${tlen}][text]`);
+    const before2 = A.got.length;
+    const p2 = new Uint8Array(4);
+    new DataView(p2.buffer).setUint32(0, 99, true);
+    A.sendRaw(6727, p2);
+    assert(A.got.length === before2, '6727 unknown id -> no reply');
+    const before3 = A.got.length;
+    A.sendRaw(6307, Uint8Array.of(4));                      // 訊息頁籤不可開 club mail
+    assert(A.got.length === before3, 'club mail not openable via 6307');
   }
 
 finish('MAILBOX');

@@ -17,7 +17,8 @@ import { dbg } from '../net/log.ts';
 import { onlineSession } from './auth.ts';
 
 export function mailById(id: number, owner = ''): Mail | undefined {
-  return store.mailsFor(owner).find((m) => m.id === (id & 0xff));
+  // r93：club mail（kind=2，庫 1384）不在訊息/禮物庫——僅 6727→6728 路徑可及
+  return store.mailsFor(owner).find((m) => m.id === (id & 0xff) && !m.clubId);
 }
 
 
@@ -90,6 +91,14 @@ export function build6317(flag: 0 | 1, ids: number[]): Uint8Array {
   const chunks: Uint8Array[] = [u8(2), u8(flag), u8(ids.length)];
   for (const id of ids) chunks.push(u8(id));
   return concat(chunks);
+}
+
+/** 6728 公會邀請信內容（subkind6 載體，r93/r41 定案 row 1713）：[u8 6][u8 id][u32 clubId]
+ *  [u16 len][char text[len]]——ClubLobby 分派器 case 0x1A48 → layer36 slot160(6)；
+ *  啟用 button_stinvite_ok/stinvite_cancle（id→this+253、text→this+674）。 */
+export function build6728(m: { id: number; clubId: number; text: string }): Uint8Array {
+  const t = new TextEncoder().encode(m.text);
+  return concat([u8(6), u8(m.id), u32le(m.clubId), u16le(t.length), t]);
 }
 
 /** 5202 領禮結果（subkind7 載體，r41 定案）：[u32 flag][u32 a]；
@@ -171,10 +180,14 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
     },
     // 6065（空）6773 清單 ACK — 記錄
     6065: (_op, p, s) => log(s, `6065 list ACK ${p.length}B`),
-    // 6727（r75 定案）[u32 id] 公會邀請信頁籤開信（sub_7B3CE0 庫 1384；S→C 載體 6728）— 記錄（MVP 無公會信）
+    // 6727（r75/r93）[u32 id] 公會邀請信頁籤開信（sub_7B3CE0 庫 1384）→ **6728** subkind6
+    //   內容載體（kind=2 club mail；u16 len + char text）——非公會信/未知 id → 不回
     6727: (_op, p, s) => {
       const id = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
-      log(s, `6727 guild-letter open id=${id} user="${(s as any)._userName ?? ''}"`);
+      const m = id >= 0 ? store.clubMailById(id) : undefined;
+      if (!m) { log(s, `6727 open unknown club mail id=${id} — no reply`); return; }
+      log(s, `6727 open club mail id=${m.id} club=${m.clubId} -> 6728`);
+      s.send(6728, build6728(m));
     },
     // 6729（CLUBMAIL_ACCEPT）[char16] 公會邀請信回覆（接受）——r92 訂正：非「刪除」
     // （附錄 C＋row 1701 button_stinvite_ok）；char16 定寬解碼；MVP 記錄不回（接受後的
