@@ -311,6 +311,52 @@ def main():
             s.close()
         finally:
             stop(proc)
+
+        # ── crash recovery round (r118): SIGKILL under live sessions ────────
+        # 非優雅路徑（kill -9）：socket hook 與 shutdown 都不跑——殘留 online 行
+        # 為必然語義；boot sweep（Store ctor r118）於下次啟動清殘留＋資料完整性。
+        proc = start()
+        try:
+            A = login('r4A')
+            A.send(3001)
+            A.read_frames(14, timeout=1.5)
+            hold = login('r4Hold')          # live session 跨 SIGKILL
+            hold.send(3001)
+            hold.read_frames(14, timeout=1.5)
+            A.send(6310, compose_payload('r1B', 'precrash', 'crash-round-mail'))
+            time.sleep(0.5)
+            mid = db_stats()
+            pre_accounts, mail_max_crash, matches_crash = (
+                mid['accounts'], mid['mail_max'], mid['matches'])
+            check(mid['online'] >= 2,
+                  f'crash: 殘留 online=={mid["online"]}（SIGKILL 不收尾＝必然語義）')
+            proc.kill()                     # SIGKILL（r111 graceful 語義之外的現實路徑）
+            proc.wait(timeout=5)
+            check(True, f'crash: SIGKILL 後進程終止（rc={proc.returncode}）')
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        proc = start()                      # 重啟——boot sweep 應清殘留
+        try:
+            post = db_stats()
+            check(post['online'] == 0,
+                  f'recovery: boot sweep 清殘留（online==0，crash 前 {mid["online"]}）')
+            check(post['accounts'] == pre_accounts,
+                  'recovery: accounts 穩定（crash 未損、seed 未重灌）')
+            check(post['matches'] == matches_crash,
+                  f'recovery: FSRE blob {post["matches"]}=={matches_crash} 跨 crash 持久')
+            A = login('r4A')
+            A.send(6310, compose_payload('r1B', 'postcrash', 'post-crash-mail'))
+            time.sleep(0.5)
+            post2 = db_stats()
+            check(post2['mail_max'] == mail_max_crash + 1
+                  and post2['mail_rows'] == post2['mail_max'],
+                  f'recovery: mail id 續接（max {post2["mail_max"]} == '
+                  f'{mail_max_crash}+1；rows==max 無 PK 碰撞）')
+            A.close()
+        finally:
+            stop(proc)
     finally:
         if os.path.exists(DB):
             os.remove(DB)

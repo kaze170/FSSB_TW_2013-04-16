@@ -67,8 +67,8 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 - **SIGTERM/SIGINT → graceful shutdown**（r71/r111/r114）：alive 停推 → server/observer listener close →
   p2p stop → **逐 live session `closeSession` 落庫** → store.close → `exit(0)`。重入守衛（r114）——
   雙訊號安全。保證：**零 stale state='online' rows**（`soak-restart.py` 三輪 SIGTERM 實證，含 held session）。
-- **部署 runbook**：`kill -TERM <pid>` → 等 exit 0 → 換 code → start。**勿 `kill -9`**（跳過收尾→stale 行＋
-  FSRE buffer 可能未落）。
+- **部署 runbook**：`kill -TERM <pid>` → 等 exit 0 → 換 code → start。`kill -9`（crash 等價）＝跳過收尾——
+  sessions 殘留 online 行，**下次啟動 boot sweep 自動標 closed**（r118），資料（accounts/mails/match blob）不受影響。
 - **備份**：`DB_PATH` 檔案庫 = 停機後複製（MVP 無 WAL/backup API）。`:memory:` 無法備份——要持久必設 DB_PATH。
 - 每輪 verify 的 `soak-restart` 段即關機路徑回歸閘。
 
@@ -107,7 +107,7 @@ node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先�
 |---|---|---|
 | 啟動即 `EADDRINUSE` crash | 前進程遲釋/仍活著 | 確認無殘留進程；等數秒重試（TIME_WAIT）；或換 PORT |
 | `[p2p] bind failed ... exit(1)` | P2P_PORT 被佔 | 釋放或指定別埠（r112 fail fast＝正常防線） |
-| sessions 有 state='online' 殘留 | 不應發生（r111 修復） | 若重現＝回歸，查 close hook/shutdown 路徑 |
+| sessions 有 state='online' 殘留 | graceful 路徑不應發生（r111）；crash（SIGKILL）後必有殘留＝語義 | crash 殘留由**下次啟動 boot sweep 自動清**（r118）；graceful 後仍殘留＝回歸，查 close hook/shutdown |
 | 6450 建會無回應 | 不應發生（r114 修 PK 探測） | 若重現＝回歸；router catch 吞錯誤會只留 dbg |
 | client 賽中斷線後席位消失太快 | grace 太短 | 調 `RECONNECT_GRACE_MS`（0 = 立即 sweep） |
 | 大量 7043 踢除 | anticheat 硬不變量 | 查 `anticheat_reports` 表＋`[anticheat]` log 的 kind |

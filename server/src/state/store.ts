@@ -15,7 +15,13 @@ import {
 export class Store {
   private db: DatabaseSync;
 
-  constructor(db: DatabaseSync) { this.db = db; }
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    // r118 crash recovery：boot sweep——檔案庫裡任何 state='online' 行必屬前個已死
+    // 進程（SIGKILL/crash 殘留；優雅關機由 r111 shutdown 路徑收尾）。開機即標 closed，
+    // 免稽核污染累積。:memory:（空庫）自然 no-op。
+    this.db.prepare("UPDATE sessions SET state = 'closed' WHERE state = 'online'").run();
+  }
 
   /** 建 :memory: db、跑 schema.sql、灌種子——MVP 預設入口。 */
   static openInMemory(): Store {
