@@ -44,6 +44,7 @@ STAGES_SELF = [
     ('soak-ghost', 'python3 soak-ghost.py', 120),
     ('soak-concurrency', 'python3 soak-concurrency.py', 180),
     ('soak-memory', 'python3 soak-memory.py', 300),
+    ('soak-fuzz', 'python3 soak-fuzz.py', 120),
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),

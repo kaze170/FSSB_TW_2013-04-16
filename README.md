@@ -30,14 +30,15 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r105）
+## 現況（r106）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
   客端分派器對照，C→S router 註冊 98（r75 import 程式計數：97 具名 key＝room 34/misc 15/tournament 24/auth 6/guild 5/mailbox 8/friend 5＋ALIVE echo；plain 握手 10/12 在 TcpSession 內部）。殘餘語義僅剩 §15.1 低信心清單（均已證實無害或需實機值）。
 - **server**：zero-dependency TypeScript（node:net＋node:sqlite）；db schema v3＋store 演練走通
   （r104 總盤點：修 insertMail 滿盒 P0 崩潰向量＋router dispatch 守衛——mail id＝1..255 最小空位；
-  r105：P2P host 同語義健壯性——UDP error handler＋datagram try/catch，滿盒回歸釘入 soak-memory M2）
+  r105：P2P host 同語義健壯性——UDP error handler＋datagram try/catch，滿盒回歸釘入 soak-memory M2；
+  r106：fuzz-lite——92 handler ×4 畸形 payload＋垃圾加密幀全存活，賽後比賽流無損）
   （seed＝種子載入器）；比賽結束落 match_results（FSRE 容器）；重連族（同帶二登 kick 1004 −18）；
   ALIVE echo＋12s 推送＋120s 踢除（真時鐘 soak 驗證 131s/124s EOF）；防作弊落地
   （r80：7071 挑戰 arm → 7072 80B 驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH

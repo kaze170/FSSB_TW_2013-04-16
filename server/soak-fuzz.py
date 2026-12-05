@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""r106 fuzz-lite soak — every registered C→S handler fed malformed payloads.
+
+Self-managed server (PORT 52474, file DB /tmp/r106.db, log /tmp/r106.log), ~30s.
+
+The handler opcode list (97) is imported from opnames/generate_appendix_c.py —
+the same programmatic source the docs audit uses, so the fuzz list can never
+drift from the router. Exclusions (would self-destruct the fuzz session, and
+are covered by dedicated suites):
+  12   handshake ack (plain state only)
+  1003/1023/1031  auth cert family (duplicate login kick of self)
+  7072 anticheat reply (UNSOLICITED -> 7043 kick + destroy)
+
+Shapes per op: empty / 1B 0x00 / 8B 0xFF / 40B ramp — router guard (r104) must
+contain any handler throw; nothing may kill the process.
+
+Phases:
+  F. fuzz 93 ops x 4 shapes -> server alive; fuzz session still answers ALIVE.
+  G. garbage encrypted frames on a fresh session -> server alive; new login ok.
+  H. post-fuzz health: 2 fresh clients full match flow (create/join/ready/
+     6022/9100x2/19-frame bundle/8499/8064x2) -> no persistent state corruption.
+  E. DB queryable; server alive; fresh login healthy.
+
+Run: python3 soak-fuzz.py   (re-runnable: fresh DB each run)
+"""
+import importlib.util
+import os
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT = 52474
+DB = '/tmp/r106.db'
+LOG = '/tmp/r106.log'
+ALIVE = 20000
+EXCLUDE = {12, 1003, 1023, 1031, 7072}
+failures = 0
+
+sys.path.insert(0, os.path.join(HERE, '..', 'reference'))
+from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa: E402
+
+
+def check(cond, msg):
+    global failures
+    print(('ok: ' if cond else 'FAIL: ') + msg, flush=True)
+    if not cond:
+        failures += 1
+    return bool(cond)
+
+
+def ops(frames):
+    return [f[0] for f in frames]
+
+
+class Client:
+    def __init__(self, port=None):
+        self.sock = socket.create_connection(('127.0.0.1', port or PORT), timeout=5)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.buf = b''
+        self.cli = None
+
+    def handshake(self):
+        self.sock.sendall(plain_wire(10))
+        while len(self.buf) < 24:
+            self.buf += self.sock.recv(4096)
+        skey, ckey = keys_from_handshake(self.buf[8:24])
+        self.buf = b''
+        self.cli = Endpoint(skey, ckey, False)
+        self.cli.enabled = True
+        self.sock.sendall(plain_wire(12))
+
+    def send(self, opcode, payload=b''):
+        self.sock.sendall(self.cli.encode(opcode, payload))
+
+    def send_raw(self, blob):
+        self.sock.sendall(blob)
+
+    def _pump(self):
+        out = []
+        while len(self.buf) >= 8:
+            head = self.buf[:8]
+            w = self.cli.recv.w
+            ln = ((head[2] | (head[4] << 8)) ^ w) & 0xFFFF
+            if len(self.buf) < 8 + ln:
+                break
+            frame, self.buf = self.buf[:8 + ln], self.buf[8 + ln:]
+            out.append(self.cli.decode(frame))
+        return out
+
+    def read_frames(self, want, timeout=2.0):
+        self.sock.settimeout(0.05)
+        deadline = time.time() + timeout
+        got = []
+        while time.time() < deadline and (want <= 0 or len(got) < want):
+            try:
+                self.buf += self.sock.recv(65536)
+            except socket.timeout:
+                continue
+            for f in self._pump():
+                if f[0] == ALIVE:
+                    continue
+                got.append(f)
+        return got
+
+    def read_any(self, timeout=0.8):
+        """drain WITHOUT the ALIVE filter (echo assertions need it)"""
+        self.sock.settimeout(0.05)
+        deadline = time.time() + timeout
+        got = []
+        while time.time() < deadline:
+            try:
+                self.buf += self.sock.recv(65536)
+            except socket.timeout:
+                continue
+            got.extend(self._pump())
+        return got
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def login(name, port=None):
+    c = Client(port)
+    c.handshake()
+    cert = bytearray(172)
+    cert[70:70 + len(name)] = name.encode()
+    c.send(1031, bytes(cert))
+    f = c.read_frames(2, timeout=2)
+    assert ops(f) == [1004, 1497], f'login {name}: {ops(f)}'
+    return c
+
+
+def handler_ops():
+    spec = importlib.util.spec_from_file_location(
+        'gen', os.path.join(HERE, 'opnames', 'generate_appendix_c.py'))
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    return sorted(op for op in g.handlers if op not in EXCLUDE and op != ALIVE)
+
+
+def main():
+    if os.path.exists(DB):
+        os.remove(DB)
+    env = {**os.environ, 'PORT': str(PORT), 'DB_PATH': DB}
+    log = open(LOG, 'wb')
+    proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
+                            cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        end = time.time() + 15
+        while time.time() < end:
+            try:
+                socket.create_connection(('127.0.0.1', PORT), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.3)
+        else:
+            check(False, 'server up')
+            return
+
+        # ── F. fuzz every handler x 4 shapes ─────────────────────────────────
+        oplist = handler_ops()
+        if not check(len(oplist) == 92, f'F. fuzz op list {len(oplist)} == 92 (97 − 5 excluded)'):
+            return
+        fuz = login('fuzzHost')
+        shapes = [b'', b'\x00', b'\xff' * 8, bytes(range(40))]
+        sent = 0
+        for op in oplist:
+            for sh in shapes:
+                fuz.send(op, sh)
+                sent += 1
+            if sent % 80 < 4:
+                fuz.read_frames(0, timeout=0.12)   # drain periodically
+        fuz.send(ALIVE)                             # session must still be alive
+        time.sleep(0.8)
+        back = fuz.read_any(0.8)                    # keeps ALIVE (echo assertion)
+        check(proc.poll() is None,
+              f'F. {sent} 個畸形 payload（{len(oplist)} op × 4 形狀）後 server 存活'
+              '（r104 router 守衛總驗證）')
+        alive_back = [f for f in back if f[0] == ALIVE]
+        check(len(alive_back) >= 1, f'F. fuzz session ALIVE echo 回應（{len(alive_back)}）——session 未被拆')
+        fuz.send(6069)                              # leave any fuzz-created room
+        fuz.read_frames(0, timeout=0.2)
+        fuz.close()
+
+        # ── G. garbage encrypted frames ──────────────────────────────────────
+        g = login('gHost')                          # fresh handshake
+        blob = bytes((i * 37 + 11) & 0xFF for i in range(300))
+        for n in (8, 12, 20, 64, 128, 68):          # frame-ish sizes
+            g.send_raw(blob[:n])
+        g.send_raw(blob)                            # one big burst
+        time.sleep(0.6)
+        g.close()
+        check(proc.poll() is None, 'G. 垃圾加密幀（frame-ish sizes＋300B burst）後 server 存活')
+        h = login('postG')
+        check(True, 'G. 垃圾幀後 fresh login 正常（1004/1497）')
+        h.send(3001)
+        h.read_frames(0, timeout=0.6)
+        h.close()
+
+        # ── H. post-fuzz health: full match on fresh clients ─────────────────
+        A = login('hA')
+        A.send(3001)
+        A.read_frames(0, timeout=0.8)
+        p = bytearray(75)
+        p[58:62] = (4).to_bytes(4, 'little')
+        p[62:66] = b'\xff\xff\xff\xff'
+        A.send(3005, bytes(p))
+        f = A.read_frames(0, timeout=0.5)
+        recs = [x for x in f if x[0] == 3002]
+        key = struct.unpack_from('<I', recs[-1][1], 8)[0]
+        check(4010 in ops(f) and recs, f'H. fuzz 後 3005 create 正常（roomKey={key}）')
+        B = login('hB')
+        B.send(3001)
+        B.read_frames(0, timeout=0.8)
+        pj = bytearray(20)
+        pj[8:12] = key.to_bytes(4, 'little')
+        pj[12:20] = b'\xff' * 8
+        B.send(3007, bytes(pj))
+        B.read_frames(0, timeout=0.5)
+        A.read_frames(0, timeout=0.3)               # A sees join refresh — flush it
+        A.send(15301)
+        A.read_frames(0, timeout=0.3)
+        B.send(15301)
+        B.read_frames(0, timeout=0.3)
+        A.read_frames(0, timeout=0.3)               # flush ready kind2 refresh
+        B.read_frames(0, timeout=0.3)
+        A.send(6022)
+        ra = A.read_frames(0, timeout=1.5)
+        rb = B.read_frames(0, timeout=1.5)
+        r6301a = [x for x in ra if x[0] == 6301]
+        r6301b = [x for x in rb if x[0] == 6301]
+        check(len(r6301a) == 1 and len(r6301b) == 1
+              and len(r6301a[0][1]) == 1 + 42 * 2 and r6301a[0][1][0] == 2,
+              f'H. 6022 -> 6301 roster N=2（狀態無損；got A={ops(ra)} B={ops(rb)}）')
+        A.send(9100)
+        B.send(9100)
+        ba = A.read_frames(11, timeout=4)
+        bb = B.read_frames(11, timeout=4)
+        exp = [8304, 7071] + [6140, 9135, 9141, 9142] * 2 + [8072]
+        check(ops(ba) == exp and ops(bb) == exp,
+              f'H. playing bundle 11 帧 ×2（got A={ops(ba)[:6]}…）')
+        rep = bytearray(43)
+        rep[0:4] = (1).to_bytes(4, 'little')
+        rep[8:12] = (3).to_bytes(4, 'little')
+        rep[12:16] = (2).to_bytes(4, 'little')
+        rep[16:21] = b'hA\x00\x00\x00'
+        rep[35:39] = (21).to_bytes(4, 'little')
+        rep[39:43] = (14).to_bytes(4, 'little')
+        A.send(8499, bytes(rep))
+        ea = A.read_frames(1, timeout=3)
+        eb = B.read_frames(1, timeout=3)
+        check(ops(ea) == [8064] and ops(eb) == [8064], 'H. 8499 -> 8064 ×2（比賽完走）')
+        A.close()
+        B.close()
+
+        # ── E. wrap-up ───────────────────────────────────────────────────────
+        con = sqlite3.connect(DB)
+        n = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
+        con.close()
+        check(1 <= n <= 255, f'E. DB 可查詢、mails rows={n}（fuzz 6310 副產物，範圍內）')
+        check(proc.poll() is None, 'E. server 全程存活（no crash）')
+        check(login('zzEnd'), 'E. 賽後 fresh login 健康')
+        try:
+            rss = int([l for l in open(f'/proc/{proc.pid}/status')
+                       if l.startswith('VmRSS')][0].split()[1])
+            print(f'info: server RSS {rss / 1024:.1f} MB', flush=True)
+        except OSError:
+            pass
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        if os.path.exists(DB):
+            os.remove(DB)
+
+    print('SOAK FUZZ DONE' if failures == 0 else f'{failures} FAIL')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()
