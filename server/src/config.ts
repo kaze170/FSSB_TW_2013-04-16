@@ -1,0 +1,30 @@
+// 集中 config（r82 整理輪；r71 P0-4 延續）：env 單一來源＋行為常數命名——零散落硬編碼。
+// env 項用 getter（呼叫時讀）：離線測試可執行期覆寫（如 RECONNECT_GRACE_MS）；常數項凍結。
+
+const env = (k: string): string | undefined => process.env[k];
+
+export const config = {
+  // ── env 單一來源（--help 列出；server 啟動前設定） ──────────────────────────
+  /** 主 TCP 埠（§13） */
+  get port(): number { return Number(env('PORT') ?? 52200); },
+  /** P2P UDP 埠（§10） */
+  get p2pPort(): number { return Number(env('P2P_PORT') ?? this.port + 1); },
+  /** 觀戰 TCP 埠（§11） */
+  get observerPort(): number { return Number(env('OBSERVER_PORT') ?? this.port + 2); },
+  /** SQLite 檔案 db 路徑（空＝:memory:；檔案庫僅空庫灌種子） */
+  get dbPath(): string { return env('DB_PATH') ?? ''; },
+  /** 逐包 debug log（net/log.ts；VERBOSE=1/true） */
+  get verbose(): boolean { return env('VERBOSE') === '1' || env('VERBOSE') === 'true'; },
+  /** r81 rejoin grace（ms）——ghost 逾時除名；測試可執行期覆寫 */
+  get reconnectGraceMs(): number { return Number(env('RECONNECT_GRACE_MS') ?? 60_000); },
+  /** r80 mirror 重算比對開關（ANTICHEAT_STRICT=0 放寬——實機對接先放寬再校準） */
+  get anticheatStrict(): boolean { return env('ANTICHEAT_STRICT') !== '0'; },
+
+  // ── 行為常數（wire/RE 定案值；非 env） ─────────────────────────────────────
+  /** 踢除幀後拆線寬限（auth 同帶二登 kick／anticheat 違規同值）——client 需可讀幀再斷 */
+  kickCloseDelayMs: 50,
+  /** 錯誤/違規回報 ring cap（err_reports／anticheat_reports；in-memory 與 DB 同值） */
+  ringCap: 100,
+  /** 比賽幀錄製／觀戰 replay buffer cap（r64/r51 同值） */
+  recordCap: 1000,
+};

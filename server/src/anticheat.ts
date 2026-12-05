@@ -13,6 +13,7 @@
 //     payload = [u32 code][char15 name] = 19B。
 
 import { dbg, warn } from './net/log.ts';
+import { config } from './config.ts';
 import { store } from './state/store.ts';
 import type { TcpSession } from './transport/tcpSession.ts';
 import type { RoomManager } from './state/rooms.ts';
@@ -68,7 +69,7 @@ export interface Verdict {
 /** 7072 驗證（順序＝由硬到軟）：LEN → UNSOLICITED → DUPLICATE → HASH_DOMAIN → HASH_MISMATCH(strict)。
  *  LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN 為零誤殺硬不變量；HASH_MISMATCH 僅 strict 模式
  *  （ANTICHEAT_STRICT != '0'，預設開）以 mirror 重算比對。 */
-export function verify7072(s: TcpSession, p: Uint8Array, strict = process.env.ANTICHEAT_STRICT !== '0'): Verdict {
+export function verify7072(s: TcpSession, p: Uint8Array, strict = config.anticheatStrict): Verdict {
   if (p.length !== ANTICHEAT_LEN) {
     return { ok: false, kind: 'LEN', detail: `len=${p.length} (expect ${ANTICHEAT_LEN})` };
   }
@@ -106,7 +107,7 @@ export function anticheatKick(mgr: RoomManager, s: TcpSession, kind: ViolationKi
   store.recordAnticheat(name, kind, detail);
   warn(`[anticheat] violation kind=${kind} user="${name}" ${detail} -> 7043 kick`);
   try { s.send(OP_HACK_KICK, build7043(name)); } catch { /* 已死連線略 */ }
-  setTimeout(() => { try { s.terminate(); } catch { /* ignore */ } }, 50);
+  setTimeout(() => { try { s.terminate(); } catch { /* ignore */ } }, config.kickCloseDelayMs);
 }
 
 /** 正常回報稽核 log（r80：語義級欄位 stats/f32 低信心——僅記錄不比對）。 */

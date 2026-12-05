@@ -10,7 +10,9 @@ import { Router } from './handlers/router.ts';
 import { AliveManager } from './net/alive.ts';
 import { RoomManager } from './state/rooms.ts';
 import { store } from './state/store.ts';
-import { roomHandlers, handleDisconnect } from './handlers/lobby.ts';
+import { roomHandlers } from './handlers/lobby.ts';
+import { handleDisconnect } from './handlers/rejoin.ts';
+import { config } from './config.ts';
 import { dropAuthSession } from './handlers/auth.ts';
 import { miscHandlers } from './handlers/misc.ts';
 import { tournamentHandlers } from './handlers/tournament.ts';
@@ -23,15 +25,14 @@ if (process.argv.includes('--help')) {
     '  P2P_PORT       P2P UDP port    (default PORT+1)\n' +
     '  OBSERVER_PORT  observer TCP    (default PORT+2)\n' +
     '  DB_PATH        SQLite file db  (default: :memory:; file db seeds only when empty)\n' +
-    '  VERBOSE=1      per-packet debug logs (default: lifecycle/audit only)');
+    '  VERBOSE=1      per-packet debug logs (default: lifecycle/audit only)\n' +
+    '  RECONNECT_GRACE_MS  r81 ghost grace (default 60000; 0 = sweep on next tick)\n' +
+    '  ANTICHEAT_STRICT=0  r80 hash-mirror recompute off (default on)');
   process.exit(0);
 }
-const PORT = Number(process.env.PORT ?? 52200);
-const P2P_PORT = Number(process.env.P2P_PORT ?? PORT + 1);
-const OBS_PORT = Number(process.env.OBSERVER_PORT ?? PORT + 2);
+const { port: PORT, p2pPort: P2P_PORT, observerPort: OBS_PORT, dbPath: DB_PATH } = config;
 
 const sessions = new Set<any>();
-const DB_PATH = process.env.DB_PATH ?? '';
 const alive = new AliveManager(sessions, (s) => (s as any).destroy(), (m) => info(`[alive] ${m}`));
 alive.start();
 

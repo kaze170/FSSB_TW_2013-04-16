@@ -9,6 +9,7 @@ import {
   LOGIN_RECONNECT_KICK,
 } from './login.ts';
 import { store } from '../state/store.ts';
+import { config } from '../config.ts';
 import { dbg, info } from '../net/log.ts';
 import { u32le } from '../codec/wire.ts';
 
@@ -43,7 +44,7 @@ function handleLoginCert(op: number, payload: Uint8Array, s: any): void {
   if (old && old !== s) {
     info(`[auth] duplicate login "${userName}" -> old session 1004(${LOGIN_RECONNECT_KICK}) + close`);
     try { old.send(1004, buildLoginError(LOGIN_RECONNECT_KICK)); } catch { /* 舊 session 已死則略 */ }
-    setTimeout(() => { try { (old as any).destroy?.(); } catch { /* ignore */ } }, 50);
+    setTimeout(() => { try { (old as any).destroy?.(); } catch { /* ignore */ } }, config.kickCloseDelayMs);
   }
   onlineByName.set(userName, s);
   (s as any)._userName = userName; // r25: lobby/room 顯示名

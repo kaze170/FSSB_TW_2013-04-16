@@ -1,5 +1,6 @@
 // Room/lobby state (spec §9.3.0/9.3.1; MVP in-memory model).
 import type { TcpSession } from '../transport/tcpSession.ts';
+import { config } from '../config.ts';
 
 export interface RoomMember {
   name: string;
@@ -303,7 +304,7 @@ export class RoomManager {
       const rec = this.matchRecord.get(room);
       if (rec) {
         rec.push({ op: opcode, payload: payload ?? new Uint8Array(0) });
-        if (rec.length > 1000) rec.shift();          // cap：與觀戰 buffer 同 1000
+        if (rec.length > config.recordCap) rec.shift();   // cap：與觀戰 buffer 同（config.recordCap）
       }
     }
     for (const sess of room.sessions) {

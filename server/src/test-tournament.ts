@@ -8,7 +8,8 @@ import { TcpFramer } from './codec/frame.ts';
 import { TcpSession, HANDSHAKE_S2C } from './transport/tcpSession.ts';
 import { Router } from './handlers/router.ts';
 import { RoomManager } from './state/rooms.ts';
-import { roomHandlers, handleLeave } from './handlers/lobby.ts';
+import { roomHandlers } from './handlers/lobby.ts';
+import { handleLeave } from './handlers/roomView.ts';
 import { miscHandlers } from './handlers/misc.ts';
 import { tournamentHandlers, build8367, build8370, build8390, build8392, build8394, build8398, build8399, build8400, build8407 } from './handlers/tournament.ts';
 

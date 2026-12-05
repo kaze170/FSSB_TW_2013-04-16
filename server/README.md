@@ -25,8 +25,11 @@ server/
     codec/frame.ts          RingBuffer(0x8000)＋TcpFramer（8B header、peekLen 驅動）
     codec/inner.ts          CPacketComposer/Decomposer 5-byte 內層格式（§6）
     transport/tcpSession.ts PLAIN → SENT_HELLO(1497) → ENCRYPTED 狀態機（§4）
+    config.ts               集中 config（r82：env 單一來源 getter＋行為常數命名——零散落硬編碼）
     handlers/               router.ts＋各族 handler：auth/login/lobby(房間)/friend/mailbox/
-                            guild/misc/tournament/minigame/event/gamesync（builder room.ts）
+                            guild/misc/tournament/minigame/event/gamesync（builder room.ts）；
+                            roomView.ts（join/refresh/leave 廣播＋entry bundle 層，r82 拆出）＋
+                            rejoin.ts（r81 ghost/rejoin 流，r82 拆出）
     state/rooms.ts          房間/比賽狀態機（broadcast 在 playing 時 tap onMatchFrame）
     state/seed.ts           假資料群常數（種子載入器；型別定義）
     state/store.ts          node:sqlite 薄 repository（schema v3＋v4→灌種子→handlers 讀寫真表）
@@ -37,7 +40,7 @@ server/
     index.ts                node:net 接線（三 listener）
     integration.ts          in-memory client ↔ TcpSession 全握手/邊界/並發測試
   test-support.ts           offline suite 共用骨架（makeClient/login/assert/finish；r74 集中）
-  e2e-live.py               跨語言 live E2E（python 參考 codec，195 checks）
+  e2e-live.py               跨語言 live E2E（python 參考 codec，228 checks）
   db/schema.sql             SQLite schema v3＋v4 friend_edges（r73，由 state/store.ts 建表＋灌種子＋查詢）
 ```
 
@@ -64,7 +67,7 @@ npm run test-observer   # r51 觀戰：握手＋9000→9008＋9005 鏡像＋9004
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 195 checks；連跑冪等（再跑一次應 0 FAIL）
+python3 e2e-live.py              # 228 checks；連跑冪等（再跑一次應 0 FAIL）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 npm run soak                     # 上兩者串跑（~3 分鐘總入口）
@@ -115,7 +118,13 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   （r80 翻案：byte_11B13CC!=1 即無條件踢除）——live 221 checks）；
   r81 重連完整流 P2-12（TCP close 分流：比賽中斷線＝ghost 席位/ready/loaded 保留比賽繼續不 76＋
   3001/3003 入口同名 rejoin restore bundle（join bundle＋8304/7071 arm＋gamesync unicast）＋
-  grace RECONNECT_GRACE_MS 逾時 sweep→原離場語義；−19 觸發點留實機——live 228 checks）。
+  grace RECONNECT_GRACE_MS 逾時 sweep→原離場語義；−19 觸發點留實機——live 228 checks）；
+  r82 整理輪（行為不變）：src/config.ts 集中 env getter（PORT/P2P_PORT/OBSERVER_PORT/DB_PATH/
+  VERBOSE/RECONNECT_GRACE_MS/ANTICHEAT_STRICT）＋行為常數命名（kickCloseDelayMs/ringCap/recordCap
+  ——auth·anticheat 50ms、ring 100×3、record/observer 1000×2 全收斂）；handlers 拆分 lobby.ts
+  690→412 行：roomView.ts（view/bundle 層 241 行：sendGameSync/To·ensureLobbyEntry·join/refresh/
+  leave 廣播·8006/7019/6077/5555/6135 builders）＋rejoin.ts（70 行）——單向依賴無循環、
+  測試 import 同步；typecheck 0＋smoke 14×2＋live 228×2 冪等＋soak ×2 全綠）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

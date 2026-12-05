@@ -8,7 +8,8 @@ import { TcpFramer } from './codec/frame.ts';
 import { TcpSession } from './transport/tcpSession.ts';
 import { Router } from './handlers/router.ts';
 import { RoomManager } from './state/rooms.ts';
-import { roomHandlers, build8006 } from './handlers/lobby.ts';
+import { roomHandlers } from './handlers/lobby.ts';
+import { build8006 } from './handlers/roomView.ts';
 import { build8713, build5203 } from './handlers/event.ts';
 
 let failures = 0;

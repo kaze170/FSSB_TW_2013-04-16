@@ -3,6 +3,8 @@
 // server 主動週期）；120s 未收 20000 且距上次自送 >10s → client 主動斷線
 // （"SYS_CHECK_ALIVE TCPClientDisconnected!"）。MVP 維持 12s 主動推送（額外保險，
 // client 對任何收到的 20000 都刷新）＋120s 未收到 client 20000 踢除（server 側防呆）。
+import { config } from '../config.ts';
+
 export const ALIVE_OPCODE = 20000;
 export const ALIVE_SEND_PERIOD_MS = 12_000;
 export const ALIVE_TIMEOUT_MS = 120_000;
@@ -49,7 +51,7 @@ export interface ErrReportEntry { op: number; sent: number; wsaErr: number; at: 
 export const errReportLog: ErrReportEntry[] = [];
 export function recordErrReport(op: number, sent: number, wsaErr: number): void {
   errReportLog.push({ op, sent, wsaErr, at: Date.now() });
-  if (errReportLog.length > 100) errReportLog.shift();
+  if (errReportLog.length > config.ringCap) errReportLog.shift();
 }
 
 export function parseErrReport(payload: Uint8Array): { op: number; sent: number; wsaErr: number } | null {

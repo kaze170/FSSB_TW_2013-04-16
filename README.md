@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r81）
+## 現況（r82）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -39,9 +39,12 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   （seed＝種子載入器）；比賽結束落 match_results（FSRE 容器）；重連族（同帶二登 kick 1004 −18）；
   ALIVE echo＋12s 推送＋120s 踢除（真時鐘 soak 驗證 131s/124s EOF）；防作弊落地
   （r80：7071 挑戰 arm → 7072 80B 驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH
-  strict mirror 重算比對 → anticheat_reports 落盤 schema v5＋7043 [-3][name] 踢除＋拆線）。；重連完整流
-  （r81：比賽中斷線＝ghost 席位保留比賽繼續＋3001 同名 rejoin restore bundle；grace 逾時 sweep）。
-- **測試板**：14 套 offline suites＋codec selftest＋live E2E 195 checks（冪等×2）＋兩支 soak
+  strict mirror 重算比對 → anticheat_reports 落盤 schema v5＋7043 [-3][name] 踢除＋拆線）；
+  重連完整流（r81：比賽中斷線＝ghost 席位保留比賽繼續＋3001 同名 rejoin restore bundle；
+  grace 逾時 sweep）；r82 整理輪（行為不變）：config 集中（src/config.ts env getter＋行為常數
+  命名，零散落硬編碼）＋handlers 分層（lobby 690→412 行；roomView view/bundle 層＋rejoin
+  重連流拆出，單向依賴無循環）。
+- **測試板**：14 套 offline suites＋codec selftest＋live E2E 228 checks（冪等×2）＋兩支 soak
   （`npm run soak`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
   低信心欄位群、真 db 值、db 整合檢核）。

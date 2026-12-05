@@ -9,7 +9,8 @@ import {
   build6030, build4010, build3002, build5002, build6110Lobby, build6110Room,
   build6199, build4006,
 } from './handlers/room.ts';
-import { build6077, build5555, build6135, handleDisconnect } from './handlers/lobby.ts';
+import { build6077, build5555, build6135 } from './handlers/roomView.ts';
+import { handleDisconnect } from './handlers/rejoin.ts';
 import { packFlags, expectedHashes } from './anticheat.ts';
 import { store } from './state/store.ts';
 import {

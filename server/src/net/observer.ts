@@ -14,6 +14,7 @@
 //        → broadcast9005(op, payload) wraps a match frame as the inner packet;
 //          RoomManager taps playing-state broadcasts into this (r51).
 
+import { config } from '../config.ts';
 import { createServer, type Socket } from 'node:net';
 import { TcpSession, type PacketHandler } from '../transport/tcpSession.ts';
 import { InnerComposer, innerDecompose } from '../codec/inner.ts';
@@ -119,7 +120,7 @@ export class ObserverHost {
               const chunk: ReplayChunk = { type, time, op: d.packetNum, payload: d.payload };
               const buf = this.replay.get(s) ?? [];
               buf.push(chunk);
-              if (buf.length > 1000) buf.shift();      // cap: replay buffer 1000 chunks
+              if (buf.length > config.recordCap) buf.shift();   // cap: replay buffer（config.recordCap）
               this.replay.set(s, buf);
               this.log(`9004 upload type=${type} time=${time} inner op=${d.packetNum} (${d.payload.length}B) [buf=${buf.length}]`);
               return;

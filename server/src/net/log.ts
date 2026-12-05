@@ -4,7 +4,9 @@
 //   dbg(msg)    逐包/逐幀噪音——VERBOSE=1（或 true）才輸出
 //   warn/error  恒輸出（stderr）
 
-const VERBOSE = process.env.VERBOSE === '1' || process.env.VERBOSE === 'true';
+import { config } from '../config.ts';
+
+const VERBOSE = config.verbose;
 
 /** 逐包/逐幀記錄（VERBOSE=1 才輸出）。 */
 export function dbg(msg: string): void { if (VERBOSE) console.log(msg); }

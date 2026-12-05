@@ -2,6 +2,7 @@
 // seed.ts（九個 MVP_* 常數）＝種子載入器——open() 建 schema → 空庫 INSERT 種子 →
 // handlers 全部經 store 讀寫真表（「唯一替換點」：真 db 落地只需換 seedAll() 來源）。
 // 寫入面（r71 accounts/characters/sessions＋r64 match_results＋r73 friend_edges＋r74 err_reports）。
+import { config } from '../config.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -331,7 +332,7 @@ export class Store {
     this.db.prepare('INSERT INTO err_reports(at, op, sent, wsa_err) VALUES (?, ?, ?, ?)')
       .run(Date.now(), op, sent, wsaErr);
     this.db.prepare(
-      'DELETE FROM err_reports WHERE rowid NOT IN (SELECT rowid FROM err_reports ORDER BY rowid DESC LIMIT 100)',
+      `DELETE FROM err_reports WHERE rowid NOT IN (SELECT rowid FROM err_reports ORDER BY rowid DESC LIMIT ${config.ringCap})`,
     ).run();
   }
 
@@ -347,7 +348,7 @@ export class Store {
     this.db.prepare('INSERT INTO anticheat_reports(at, user, kind, detail) VALUES (?, ?, ?, ?)')
       .run(Date.now(), user, kind, detail);
     this.db.prepare(
-      'DELETE FROM anticheat_reports WHERE rowid NOT IN (SELECT rowid FROM anticheat_reports ORDER BY rowid DESC LIMIT 100)',
+      `DELETE FROM anticheat_reports WHERE rowid NOT IN (SELECT rowid FROM anticheat_reports ORDER BY rowid DESC LIMIT ${config.ringCap})`,
     ).run();
   }
 
@@ -419,4 +420,4 @@ export class Store {
 
 /** MVP 共用單例（handler 直接 import；測試用 Store.openInMemory() 自建）。
  *  r71 P0-1：設 DB_PATH → 檔案 db（空庫自動灌種子）；未設 → :memory:（測試/冒煙預設，零副作用）。 */
-export const store = process.env.DB_PATH ? Store.open(process.env.DB_PATH) : Store.openInMemory();
+export const store = config.dbPath ? Store.open(config.dbPath) : Store.openInMemory();
