@@ -111,6 +111,11 @@ function shutdown(): void {
   try { server.close(); } catch { /* not listening */ }
   try { observer.stop(); } catch { /* noop */ }
   try { p2p.stop(); } catch { /* noop */ }
+  // r111: socket 'close' hooks never fire on process.exit——持連 session 的 DB row
+  // 若不在此收尾將永遠 state='online'（重啟後 stale 行）。逐 session 落庫後再關 db。
+  for (const s of sessions) {
+    try { if ((s as any)._sessionId) store.closeSession((s as any)._sessionId); } catch { /* noop */ }
+  }
   try { store.close(); } catch { /* noop */ }
   process.exit(0);
 }
