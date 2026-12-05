@@ -109,9 +109,13 @@ def inner(op, payload):
     body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
     return bytes([sum(body) & 0xFF]) + body
 
-def wait_port(port, timeout=45):   # r122: 15s 在負載尖峰不足（對齊 restart/fuzz 45s）
+def wait_port(port, proc=None, timeout=45):   # r122: 15s 在負載尖峰不足（對齊 restart/fuzz 45s）
+    # r126 續2: proc 速斃偵測——server 已死（如 EADDRINUSE crash）即刻 FAIL，
+    # 不空耗滿 timeout（r126 電池 bench EADDRINUSE 45s 盲等實錄）
     end = time.time() + timeout
     while time.time() < end:
+        if proc is not None and proc.poll() is not None:
+            return False
         try:
             socket.create_connection(('127.0.0.1', port), timeout=1).close()
             return True
@@ -127,7 +131,7 @@ def main():
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        assert wait_port(PORT), 'server up'
+        assert wait_port(PORT, proc), 'server up'
 
         # ── 1. login throughput ─────────────────────────────────────────────
         times = []

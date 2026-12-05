@@ -39,7 +39,8 @@ STAGES_SELF = [
     ('smoke', 'npm run smoke', 120),
     ('smoke:bun', 'npm run smoke:bun', 120),
     ('audit', 'python3 opnames/audit_docs.py', 60),
-    ('bench', 'python3 bench.py --check', 180),   # r122: --check = perf 回歸閘（邊界 x2.5-4x 防回歸不追尖峰）
+    ('bench', 'python3 bench.py --check', 180, 1),   # r122: --check = perf 回歸閘（邊界 x2.5-4x 防回歸不追尖峰）
+    #   r126 續2: retries=1——電池負載下自管 server 一次性 EADDRINUSE 暫態實錄（同 fuzz/restart/config 慣例）
     ('replay', 'python3 e2e-replay.py', 120),
     ('fsdissect', 'python3 ../reference/test_fsdissect.py', 120),
     ('soak-observer', 'python3 soak-observer.py', 120),
