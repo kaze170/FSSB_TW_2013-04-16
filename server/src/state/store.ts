@@ -80,7 +80,7 @@ export class Store {
     const rg = ins('INSERT INTO friend_ranges(idx, lo, hi) VALUES (?, ?, ?)');
     for (const r of MVP_RANGES) rg.run(r.idx, r.lo, r.hi);
     const ml = ins('INSERT INTO mails(id, kind, sender, title, body, gifts_json, gift_fields_json, club_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const m of MVP_MAILS) ml.run(m.id, m.clubId ? 2 : m.gift ? 1 : 0, m.from, m.title, m.text,
+    for (const m of MVP_MAILS) ml.run(m.id, m.clubId ? 6 : m.gift ? 1 : 0, m.from, m.title, m.text,
       m.gift ? JSON.stringify(m.gift) : null, m.giftFields ? JSON.stringify(m.giftFields) : null,
       m.clubId ?? null);
     ins('INSERT INTO clubs(id, name, notice, leader) VALUES (?, ?, ?, ?)')
@@ -134,14 +134,14 @@ export class Store {
       ...(r.gift_fields_json ? { giftFields: JSON.parse(r.gift_fields_json) } : {}),
       ...(r.recipient ? { to: String(r.recipient) } : {}),
       ...(Number(r.claimed) === 1 ? { claimed: true } : {}),
-      ...(r.kind === 2 && r.club_id != null ? { clubId: Number(r.club_id) } : {}),
+      ...(r.kind === 6 && r.club_id != null ? { clubId: Number(r.club_id) } : {}),
     }));
   }
 
   /** r93：公會邀請信（kind=2，庫 1384）by id——6727 開信來源；無此信/非公會信 → undefined。 */
   clubMailById(id: number): { id: number; clubId: number; from: string; title: string; text: string } | undefined {
     const r: any = this.db.prepare(
-      'SELECT id, club_id, sender, title, body FROM mails WHERE id = ? AND kind = 2',
+      'SELECT id, club_id, sender, title, body FROM mails WHERE id = ? AND kind = 6',
     ).get(id & 0xff);
     if (!r || r.club_id == null) return undefined;
     return { id: Number(r.id), clubId: Number(r.club_id),

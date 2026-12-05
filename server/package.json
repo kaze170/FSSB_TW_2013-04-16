@@ -22,7 +22,7 @@
     "test-store": "node --experimental-strip-types test-store.ts",
     "test-replay": "node --experimental-strip-types src/test-replay.ts",
     "smoke": "npm run selftest && npm run integration && npm run test-login && npm run test-room && npm run test-friend && npm run test-mailbox && npm run test-guild && npm run test-pairing && npm run test-event && npm run test-misc && npm run test-tournament && npm run test-p2p && npm run test-observer && npm run test-replay && npm run test-store",
-    "soak": "python3 soak-alive.py && python3 soak-alive-kick.py",
+    "soak": "python3 soak-alive.py && python3 soak-alive-kick.py && python3 soak-p2p.py",
     "start:bun": "bun src/index.ts",
     "smoke:bun": "bun ./selftest.ts && bun ./src/integration.ts && bun ./src/test-room.ts && bun ./src/test-friend.ts && bun ./src/test-mailbox.ts && bun ./src/test-guild.ts && bun ./src/test-pairing.ts && bun ./src/test-event.ts && bun ./src/test-misc.ts && bun ./src/test-tournament.ts && bun ./src/test-p2p.ts && bun ./src/test-observer.ts && bun ./test-login.ts && bun src/test-replay.ts && bun ./test-store.ts",
     "typecheck": "tsc --noEmit"
