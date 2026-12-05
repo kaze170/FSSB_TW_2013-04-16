@@ -58,6 +58,11 @@ OVR = {
     76: "S→C 比賽中強制結束（r38：離場路徑；client 重編碼 8280 T_MSG_NET_045 異常）",
     3002: "S→C 房列表單房條目（playerCount=members.size——r79：觀戰者不計入）",
     6047: "S→C 開賽拒絕（T_MSG_MATCH_012 系統訊息；非房主/未全 ready/非 idle）",
+    7071: "S→C 空挑戰（8304 後廣播＋arm 全房 sessions）→ 客端 sub_A2A940 收集自我記錄回 7072 80B（r80 P1-11 驗證落地）",
+    7072: "C→S 80B 防作弊統計回報＝[14×u32 rec+52..104][f32 *(rec+40)+1224][5×u32 packFlags hash：h3=+672..703/h4=+704..735/h0=+736..767/h1=+768..799/h2=+800..819(20B)]；r80 驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH",
+    7043: "S→C [u32 -3][char15 name]＝防作弊踢除（r80 翻案：byte_11B13CC!=1 → 踢除流程無條件 +957=1；+4740!=16 僅閘 T_MSG_HACK_001 顯示）→ 50ms 拆線",
+    7052: "同 7043（共用 sub_A2D2A0：HACK_KICK 家族 B 入口；r80 落地採 7043 載體）",
+    7063: "同 7043（共用 sub_A2D2A0：HACK_KICK 家族 C 入口；r80 落地採 7043 載體）",
 }
 
 # ── C.1：子 opcode／旗標枚舉族 ─────────────────────────────────────────────────
@@ -125,23 +130,39 @@ def desc_of(op: int) -> str:
 def collect_sent_ops() -> set:
     """從 server 原始碼動態收集所有發送的 opcode（斷言 ⑤）。
 
-    呼叫形態：send(OP,…)／sendTo(target,OP,…)／broadcast(target,OP,…)／broadcast(OP,…)，
-    target 可含一層括號（如 mgr.roomOf(s)!）。掃 src/**/*.ts（排除 test-*.ts）。
+    呼叫形態：send(OP,…)／sendTo(target,OP,…)／broadcast(target,OP,…)／broadcast(OP,…)／
+    send(cond ? A : B)；OP 亦接受 OP_* 常數（先掃同檔/他檔 `const OP_X = 1234` 宣告再解析）。
+    掃 src/**/*.ts（排除 test-*.ts）。
     """
-    pats = [
+    lit_pats = [
         re.compile(r"\b(?:send|broadcast)\(\s*(\d{2,5})[,)]"),
         re.compile(r"\b(?:send|sendTo|broadcast)\(\s*(?:[^(),]|\([^()]*\))+,\s*(\d{2,5})[,)]"),
         re.compile(r"\bsend\([^()?,]*\?\s*(\d{2,5})\s*:\s*(\d{2,5})"),  # send(cond ? A : B)
     ]
-    out = set()
+    const_pat = re.compile(r"\b(OP_[A-Z_]+)\s*=\s*(\d{2,5})")
+    id_pats = [
+        re.compile(r"\b(?:send|broadcast)\(\s*(OP_[A-Z_]+)[,)]"),
+        re.compile(r"\b(?:send|sendTo|broadcast)\(\s*(?:[^(),]|\([^()]*\))+,\s*(OP_[A-Z_]+)[,)]"),
+    ]
+    out: set = set()
+    consts: dict = {}
+    sources: list = []
     for f in (ROOT / "server/src").rglob("*.ts"):
         if f.name.startswith("test-"):
             continue
         src = f.read_text()
-        for p in pats:
+        sources.append(src)
+        for name, val in const_pat.findall(src):
+            consts[name] = int(val)
+        for p in lit_pats:
             for m in p.findall(src):
                 g = m if isinstance(m, tuple) else (m,)
                 out |= {int(x) for x in g if x}
+    for src in sources:
+        for p in id_pats:
+            for name in p.findall(src):
+                if name in consts:
+                    out.add(consts[name])
     return out
 
 

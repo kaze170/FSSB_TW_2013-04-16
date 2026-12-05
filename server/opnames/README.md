@@ -4,7 +4,7 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `curated.py` | `CUR` dict：opcode → (名稱, 通道 T/P/O)。**752 op 唯一命名權威**（692 MD row-key 聯集＋server builders 補充：6110/6314/6317/76/3002/6047 等）。 |
+| `curated.py` | `CUR` dict：opcode → (名稱, 通道 T/P/O)。**755 op 唯一命名權威**（692 MD row-key 聯集＋server builders 補充：6110/6314/6317/76/3002/6047 等）。 |
 | `opreg.json` | MD 全文表格解析出的 692 個 row-key（附錄 C 聯集來源；op → [name, …]）。 |
 | `opbest.json` | 各 op 在 MD 表列的「最佳簡述」快取（§9/§10/§11/附錄 B；核心 op 由產生器內 `OVR` 覆寫）。 |
 | `mods.json` | 97 個 server 具名 handler 的 op → 模組歸屬（room 35 / misc 14 / tournament 24 / auth 6 / friend 5 / mailbox 8 / guild 5；由 router 組合導出）。 |
@@ -12,7 +12,7 @@
 
 ```bash
 python3 server/opnames/generate_appendix_c.py
-# → OK: appendix C regenerated — 752 rows / 752 ops / 34 families / 66 sent-ops named
+# → OK: appendix C regenerated — 755 rows / 755 ops / 34 families / 66 sent-ops named
 ```
 
 更名流程：改 `curated.py`（或 `OVR` 簡述）→ 跑產生器 → 斷言全過即寫入 MD。新增 handler 時同步 `mods.json`；新 op 先補 `curated.py` 否則斷言 ⑤ 攔下。

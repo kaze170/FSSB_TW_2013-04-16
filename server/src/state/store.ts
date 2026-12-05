@@ -41,6 +41,9 @@ export class Store {
       PRIMARY KEY(owner, peer))`);
     db.exec(`CREATE TABLE IF NOT EXISTS err_reports(
       at INTEGER NOT NULL, op INTEGER NOT NULL, sent INTEGER NOT NULL, wsa_err INTEGER NOT NULL)`);
+    // r80：schema v5 anticheat_reports（7072 驗證違規落盤——P1-11 errReportLog 路徑）
+    db.exec(`CREATE TABLE IF NOT EXISTS anticheat_reports(
+      at INTEGER NOT NULL, user TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)`);
     // r75：mails.recipient 欄（6310 寫信收件人）——舊庫 ALTER 補欄（冪等：有欄即跳過）
     const mailCols = db.prepare("PRAGMA table_info(mails)").all() as { name: string }[];
     if (!mailCols.some((c) => c.name === 'recipient')) {
@@ -336,6 +339,22 @@ export class Store {
     return this.db.prepare('SELECT at, op, sent, wsa_err FROM err_reports ORDER BY rowid')
       .all().map((r: any) => ({
         at: Number(r.at), op: Number(r.op), sent: Number(r.sent), wsaErr: Number(r.wsa_err),
+      }));
+  }
+
+  /** r80 P1-11：7072 驗證違規落盤（anticheat_reports；cap 100 保留最新，同 err_reports）。 */
+  recordAnticheat(user: string, kind: string, detail: string): void {
+    this.db.prepare('INSERT INTO anticheat_reports(at, user, kind, detail) VALUES (?, ?, ?, ?)')
+      .run(Date.now(), user, kind, detail);
+    this.db.prepare(
+      'DELETE FROM anticheat_reports WHERE rowid NOT IN (SELECT rowid FROM anticheat_reports ORDER BY rowid DESC LIMIT 100)',
+    ).run();
+  }
+
+  anticheatReports(): { at: number; user: string; kind: string; detail: string }[] {
+    return this.db.prepare('SELECT at, user, kind, detail FROM anticheat_reports ORDER BY rowid')
+      .all().map((r: any) => ({
+        at: Number(r.at), user: String(r.user), kind: String(r.kind), detail: String(r.detail),
       }));
   }
 

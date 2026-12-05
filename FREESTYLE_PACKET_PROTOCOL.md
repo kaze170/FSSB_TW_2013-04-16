@@ -1724,15 +1724,23 @@ C→S **6061**＝開背包（`button_myitem`）、**6141**＝快速背包（`but
 | **6383** | `sub_A2F4D0`（room）/ `sub_A68290`（game，固定 layer62） | `[u32 code]` | 0x1C040→HS_023、0x1C041→HS_024、0x1C042→HS_025（cmd2）、0xE904000C/0xE904000E→HS_036（cmd4）；每例皆 `byte_11B13CC=1` |
 | **6390** | `sub_A2F650` | `[char15 name][u32 code]` | 114752→HS_023、114753→HS_024、114754→（無）、其他→HS_026（layer19） |
 | **6392** | `sub_A2F910` | `[char15 name]`（strlen>0） | layer19 popup T_MSG_HS_013（cmd13）＝偵測通知 |
-| **7043/7052/7063** | 共用 `sub_A2D2A0` | `[u32 code][char15 name]` = 19B | gate `byte_11B13CC!=1` 且 state+4740!=16；code==-3→T_MSG_HACK_001（帶 name）、否則 T_MSG_MATCH_002；this+957=1、+240f/+251f=0（踢除流程啟動） |
+| **7043/7052/7063** | 共用 `sub_A2D2A0` | `[u32 code][char15 name]` = 19B | **r80 翻案（逐行 sub_A2D2A0）**：gate 僅 `byte_11B13CC!=1`（HackShield 關閉=0 時**照常處理**——原「恆 0 即不觸發踢除」誤記）；`state+4740!=16` 僅閘**訊息顯示**（code==-3→T_MSG_HACK_001 帶 name、否則 T_MSG_MATCH_002）；**踢除流程無條件啟動**（+957=1、+240f/+251f=0，不受 +4740 分支影響）。即 HS off 的真 client 收 7043 一定走踢除——server 端防作弊踢除載體（r80 P1-11 落地） |
 
 **其他殘餘**：
 
 | opcode | handler | payload | 用途 |
 |---|---|---|---|
 | **7019** | `sub_A2DBC0` | `[u32 a][u32 b]` | **座位/隊伍槽位對（r68 機制定案）**：自我記錄（`sub_5807F0`）+32 決定 a/b 哪個是「我的目的地」（v11/v15 互換）→ `sub_A2DE50` gate（state+4760==1 特例座標）→ layer vt+80→`sub_5D75F0` 移動 avatar；音效 25/26（`sub_5DEF40`，依 v18 與 +32 選）；gate：state+4740 & 0x10（觀戰）忽略。**MVP 假設成立**：8499 half==1 廣播 [0][1]＝team 0/1 兩槽位，各客端自行選邊——中場換邊語義正確 |
-| **7071** | `sub_A2A940` | 空 | **防作弊統計挑戰**：收集自我記錄 14×u32(+52..+104)＋f32(profile+1224)＋**5×u32 雜湊**（`sub_5BA950`＝32-byte 旗標→1 u32 打包；rec+672 idx3/4、rec+736 idx0/1/2，送出序 h3/h4/h0/h1/h2）→ **C→S 7072** = **80B**（r32 逐行更正，原記 76B/4× 誤。MVP：8304 後廣播 7071、7072 驗收無回覆） |
+| **7071** | `sub_A2A940` | 空 | **防作弊統計挑戰**（r80 逐行定案＋落地，見下節）：客端收 7071 → 回 **C→S 7072 = 80B** = `[14×u32 rec+52+4i (i=0..13)][f32 *(rec+40)+1224][h3][h4][h0][h1][h2]`（5×u32 雜湊＝`sub_5BA950` 旗標打包；送出序 h3/h4/h0/h1/h2）。MVP：8304 後廣播 7071 並 **arm 全房 sessions** → 7072 驗證（r80） |
 | **8014** | `sub_A3DF30` | `[u32][u32]` | `sub_5BCB70(state,1,v5,v6)`（旗標傳遞） |
+
+**7071/7072/7043 防作弊鏈逐行定案（r80 P1-11）**：
+
+- **`sub_5BA950` 打包演算法**（逐行）：`packFlags(a1, blk)`——blk 0/3 → `a1[0..31]`、blk 1/4 → `a1[32..63]`、blk 2 → `a1[64..83]`（**僅 20B**）；bit i 成立 iff `byte == 1`（**僅 ==1**；0 或其他值皆不設位）。case 0/3、case 1/4 為 decompile 共體——基底差異由呼叫端帶入（v5=`rec+672` 帶 blk3/4、v7=`rec+736` 帶 blk0/1/2）。
+- **7072 五 hash 對應窗**：h3=`rec+672..703`、h4=`rec+704..735`、h0=`rec+736..767`、h1=`rec+768..799`、**h2=`rec+800..819`（20B → 僅 bit0..19 可能）**。記錄重置 `sub_584AF0` 精確歸零兩旗標區（`for j<64: +672[j]=0`、`for k<84: +736[k]=0`）——與 hash 窗完全吻合（交叉證據）。
+- **記錄生命週期**：`sub_579380`（"GetCharacter already exist"）——記錄＝**每角色持續**（存在即重用；0x3C8=968B；依模式掛 CLogicCharacterPractice/PlayGround/VSLobby 邏輯物件），非每場重置。⇒ 嚴格「hash 應全 0」比對對跨場累積的真 client 會誤殺（server mirror 基線假設僅適用 MVP 測試客端；實機對接先 `ANTICHEAT_STRICT=0`）。
+- **server 驗證序**（`src/anticheat.ts`；7071 廣播時 arm 全房 sessions）：`LEN`(≠80B) → `UNSOLICITED`(未 armed) → `DUPLICATE`(同輪已答) → `HASH_DOMAIN`(h2 ≥ 2^20＝演算法不可能——`sub_5BA950` blk2 只讀 20B) → `HASH_MISMATCH`(strict 模式：5×hash 對 server mirror 148B 旗標以 `packFlags` **重算比對**；mirror 基線全 0、可由未來權威輸入更新)。LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN 為零誤殺硬不變量。
+- **違規收束**：`anticheat_reports` 落盤（schema v5；cap 100）→ **7043 `[-3][name15]`**（T_MSG_HACK_001＋client 踢除流程 +957=1）→ 50ms 後拆線。stats 14×u32／f32(profile+1224) 語義低信心——僅稽核記錄不比對。
 | **8017** | `sub_A3DEF0` | 空 | state+7304=1 |
 | **8431** | `sub_601100` | — | GroupBattle 表重算（`sub_8F5760`/`sub_6011D0(+44)`）＋layer2 slot160(10032) |
 | **8432** | `sub_A3DA70` | `[u32][u32]` | `sub_8F58F0(sub_44AF40(),_,v20)` 查表 → T_MSG_GROUPBATTLE_029 彈窗 |
@@ -2223,7 +2231,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r79）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
+> **實作狀態（r80）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2304,6 +2312,12 @@ server/
     → 廣播其他 peer，排除發送者）；足球權威 **6702**（重置持球序）→**6703**（gate +192>0/+264/+100）→
     **6704**（投票門檻 MVP=2）→**6705**（守門 log）。⚠ **ENet/RakNet 握手、可靠重傳未模擬**——wire 應用層
     語義已驗證（test-p2p＋e2e UDP 段），真 client 連入需 ENet shim（留待實機錄製）。
+18. ✅ **防作弊落地（§9.13 r80）**：`src/anticheat.ts`（packFlags/expectedHashes/verify7072/armChallenge/
+    anticheatKick）。9100/9102 → 8304 後廣播 **7071** 並 **arm 全房 sessions** → C→S **7072** 80B 驗證鏈：
+    LEN→UNSOLICITED→DUPLICATE→HASH_DOMAIN→HASH_MISMATCH（strict mirror 重算比對，`ANTICHEAT_STRICT=0` 放寬）
+    → 違規走 **anticheat_reports** 落盤（schema v5）＋**7043 `[-3][name15]`** 踢除＋50ms 拆線。
+    stats/f32 僅稽核（語義低信心）。test-room §16（packFlags 向量＋DUPLICATE/HASH_MISMATCH/UNSOLICITED/LEN
+    整合）＋e2e r80 段（Eve UNSOLICITED/LEN live 踢除）。
 
 ### 13.5 效能/架構注意
 
@@ -2462,6 +2476,7 @@ interleaved 6000 packets: OK
 | 123 | **P1-9 密語路由（r77）** | §9.5 翻案：**C→S 聊天/密語主通道＝5001**（sub_5E8D70 @0x005E8D70，11 呼叫端全查；密語 kind3＝[u32 3][char15 target][u32 textLen][asciiz text]，UI＝"//名字 訊息" @sub_652190 0x00303965；kind 0=大廳/2=公會/12=隊伍無 name 欄）；6330/6343/6345 降級副訊號（guard receiver==0&&flag==0 不送——r26「6330=一般文字」誤讀）；lobby.ts 5001 真 handler（kind3 → onlineByName 精準投遞 5002 kind3 [sender][text]，離線靜默、發送者無回幀；kind0/2/12 → 5002 kind1/2/4 廣播）＋misc.ts 5001 佔位退役（r73 跨檔覆蓋教訓重演——misc 註冊序覆蓋 room handler） | **RE 鏈**：button_chat_whisper → sub_648BE0 輸入框預填 "//name" → byte_11B13F0 記憶對象；"//" 解析 strncpy(Str+2, first_space) 後 sub_5E8D70(3, text, name)。§15.5 #4「文字路由待實機」**結案**。offline test-room＋live 206 ok ×2（node+bun）＋smoke 14 ×2＋typecheck 0＋soak ×2 |
 | 124 | **Opcode 全命名總表（r78）** | 附錄 C 新增：C.1 子 opcode／旗標枚舉 34 族（5002 kind/6300 type/6331 subkind/6009 錯誤表/6451/6457/6446/6450/5202/6317/6310/6316/信箱 UI 子分派 0–7/6017/6110/5314/5051/5504/6741/8306/6383/40001/8713/32118/1497/1004/8370/8400/20005/3007/15301）＋C.2 全量命名 749 op（FAMILY_VERB_NOUN；通道 TCP/P2P/OBS 同號異通道標記；〔定案〕97 handler／〔語義〕其餘）＋C.3 覆蓋統計；§9.10 5001 舊「斜線指令」行訂正為 r77 語義 | **交叉確認**（產生器斷言＋腳本複查）：MD row-key 聯集 692 op 100% 命名、97 handlers⊆C.2 且模組歸屬由 router 組合導出、名稱唯一（0 撞名）、枚舉載體 op 皆存在、TOC 15=15、語義抽樣對照 server 代碼（6316/6450/5001/6335/6457 全符合） |
 | 125 | **P1-10 房間狀態機邊界（r79）** | §9.3.2 訂正：6022/6046＝**空 payload**（sub_812240 a1 分流定案，原「[u32 0]」誤記）；6020 UI 閘＝開賽鎖 room+1853 非 ready——**ready 成員可換隊且 ready 持續**＋server 鏡像客端目標隊人數閘（capacity/2）；**觀戰者隔離落地**（3007 spectate=1 只進 sessions 不進 members——原實作污染名冊/ready 閘/載入閘；觀戰者 6020/15301/9100 no-op、離場靜默） | rooms.ts joinRoom/changeTeam＋lobby.ts 3007/handleLeave；test-room（ready 換隊＋人數閘 capacity 6 房＋觀戰者隔離＋靜默離場）；e2e-live（r79 段＋6022 空 payload 化＋reconnect 檢查容忍前導 ALIVE echo） | **live 216 checks** ×2（node+bun）＋offline 14 套 ×2＋typecheck 0＋soak ×2；live 同 server 跨 run 冪等（roomKey 動態解析） |
+| 126 | **P1-11 防作弊落地（r80）** | RE 逐行定案：`sub_5BA950`＝blk0/3→a1[0..31]、blk1/4→a1[32..63]、blk2→a1[64..83]（**僅 20B**）、bit i iff byte==1；7072 五 hash 窗＝rec+672..703/704..735/736..767/768..799/**800..819(20B)**（`sub_584AF0` 歸零兩旗標區交叉吻合）；記錄＝**每角色持續**（`sub_579380` GetCharacter 重用，非每場）；**7043 r80 翻案**：`byte_11B13CC!=1` → 踢除流程**無條件啟動**（+4740!=16 僅閘訊息顯示） | `src/anticheat.ts` 新模組（packFlags/verify7072/arm/kick）；lobby.ts 9100/9102 arm＋7072 驗證重寫；store schema v5 `anticheat_reports`＋r74 型 API；test-room §16（向量＋四違規整合＋7043/拆線/落盤）；e2e r80 段（Eve UNSOLICITED/LEN live） | typecheck 0＋offline 14 套 ×2（node+bun）＋**live 221 checks** ×2 冪等＋soak ×2（gaps 12.04/12.01s；KICK EOF 125.2s） |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
@@ -3865,14 +3880,17 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 7032 | 0x1B78 | TCP | **SYS7_CMD_L** | 〔語義〕 | — | 0x00009A7C40, 0x0000A2C6F0 |
 | 7034 | 0x1B7A | TCP | **SYS7_CMD_M** | 〔語義〕 | — | 0x00009A7B40, 0x0000A2C4B0 |
 | 7036 | 0x1B7C | TCP | **SYS7_CMD_N** | 〔語義〕 | — | 0x0000A2C5F0 |
+| 7043 | 0x1B83 | TCP | **HACK_KICK_A** | 〔語義〕 | — | S→C [u32 -3][char15 name]＝防作弊踢除（r80 翻案：byte_11B13CC!=1 → 踢除流程無條件 +957=1；+4740!=16 僅閘 T_MSG_HACK_001 顯示）→ 50ms 拆線 |
 | 7051 | 0x1B8B | TCP | **SYS7_CMD_O** | 〔語義〕 | — | 0x0000A2B660, 0x0000A48BD0 |
+| 7052 | 0x1B8C | TCP | **HACK_KICK_B** | 〔語義〕 | — | 同 7043（共用 sub_A2D2A0：HACK_KICK 家族 B 入口；r80 落地採 7043 載體） |
+| 7063 | 0x1B97 | TCP | **HACK_KICK_C** | 〔語義〕 | — | 同 7043（共用 sub_A2D2A0：HACK_KICK 家族 C 入口；r80 落地採 7043 載體） |
 | 7064 | 0x1B98 | TCP | **SYS7_CMD_P** | 〔語義〕 | — | 0x0000A31370 |
 | 7065 | 0x1B99 | TCP | **SYS7_CMD_Q** | 〔語義〕 | — | 0x0000A31450 |
 | 7067 | 0x1B9B | TCP | **SYS7_CMD_R** | 〔語義〕 | — | 0x0000A48CA0 |
 | 7069 | 0x1B9D | TCP | **SYS7_CMD_S** | 〔語義〕 | — | 0x0000A2BDE0, 0x0000A6BE80 |
 | 7070 | 0x1B9E | TCP | **SYS7_CMD_T** | 〔語義〕 | — | 0x0000A2C000 |
-| 7071 | 0x1B9F | TCP | **SYS7_RECALC_A** | 〔語義〕 | — | **防作弊統計挑戰**：收集自我記錄 14×u32(+52..+104)＋f32(profile+1224)＋**5×u32… |
-| 7072 | 0x1BA0 | TCP | **SYS7_RECALC_B** | 〔定案〕 | room | 0x0000A2A940 |
+| 7071 | 0x1B9F | TCP | **ANTICHEAT_STATS_CHALLENGE** | 〔語義〕 | — | S→C 空挑戰（8304 後廣播＋arm 全房 sessions）→ 客端 sub_A2A940 收集自我記錄回 7072 80B（r80 P1-11 驗證落地） |
+| 7072 | 0x1BA0 | TCP | **ANTICHEAT_STATS_REPORT** | 〔定案〕 | room | C→S 80B 防作弊統計回報＝[14×u32 rec+52..104][f32 *(rec+40)+1224][5×u32 packFlags hash：h3=+672..703/h4=+704..735/h0=+736..767/h1=+768..799/h2=+800..819(20B)]；r80 驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH |
 | 7073 | 0x1BA1 | TCP | **SYS7_CMD_U** | 〔語義〕 | — | → layer5 cmd69 |
 | 7074 | 0x1BA2 | TCP | **SYS7_CMD_V** | 〔語義〕 | — | 0x000069FDA0 |
 | 7075 | 0x1BA3 | TCP | **SYS7_CMD_W** | 〔語義〕 | — | !=0 且 sub_A38A50 → sub_A15430 （刷新） |
@@ -4204,8 +4222,8 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 
 ### C.3 覆蓋統計
 
-- 表列 row-key opcode 聯集：**684**＋CUR 補充（server S→C builders 等，如 6110/6314/6317/76/3002/6047）＝**752** 個 opcode 全數命名——覆蓋率 **100%**（產生器斷言）。
-- server 具名 handler：**97**＋router ALIVE echo＝98——全數〔定案〕命名並標註所屬模組；server 全部發送 opcode（69 個）亦 100% 命名。
-- C.2 行數：**752**；C.1 枚舉家族：**34**（r79 增補 3007 spectate 隔離註記）。
+- 表列 row-key opcode 聯集：**684**＋CUR 補充（server S→C builders 等，如 6110/6314/6317/76/3002/6047）＝**755** 個 opcode 全數命名——覆蓋率 **100%**（產生器斷言）。
+- server 具名 handler：**97**＋router ALIVE echo＝98——全數〔定案〕命名並標註所屬模組；server 全部發送 opcode（70 個）亦 100% 命名。
+- C.2 行數：**755**；C.1 枚舉家族：**34**（r79 增補 3007 spectate 隔離註記）。
 - 交叉確認（r78 產生器斷言＋r79 重生成）：①MD 聯集⊆C.2 ②97 handlers⊆C.2 ③名稱唯一 ④C.1 枚舉載體 op 皆存在於 C.2 ⑤模組歸屬由 router 組合程式導出（35 room/14 misc/24 tournament/6 auth/5 friend/8 mailbox/5 guild）⑥server 發送 opcode⊆C.2。
 

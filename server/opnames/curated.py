@@ -221,7 +221,7 @@ CUR = {
  7032:('SYS7_CMD_L','T'), 7034:('SYS7_CMD_M','T'), 7036:('SYS7_CMD_N','T'),
  7051:('SYS7_CMD_O','T'), 7064:('SYS7_CMD_P','T'), 7065:('SYS7_CMD_Q','T'),
  7067:('SYS7_CMD_R','T'), 7069:('SYS7_CMD_S','T'), 7070:('SYS7_CMD_T','T'),
- 7071:('SYS7_RECALC_A','T'), 7072:('SYS7_RECALC_B','T'), 7073:('SYS7_CMD_U','T'),
+ 7071:('ANTICHEAT_STATS_CHALLENGE','T'), 7072:('ANTICHEAT_STATS_REPORT','T'), 7073:('SYS7_CMD_U','T'),
  7074:('SYS7_CMD_V','T'), 7075:('SYS7_CMD_W','T'), 7076:('SYS7_CMD_X','T'),
  7083:('SYS7_CMD_Y','T'), 7085:('SYS7_CMD_Z','T'), 7087:('SYS7_CMD_AA','T'),
  7091:('SYS7_CMD_AB','T'), 7093:('SYS7_CMD_AC','T'), 7096:('SYS7_CMD_AD','T'),
@@ -313,3 +313,8 @@ CUR.update({ 6046:('MATCH_START_CANCEL','T'), })
 
 # r79: server 實際發送但 MD 表列未列名者
 CUR.update({ 76:('MATCH_FORCED_END','T'), 3002:('ROOM_LIST_ENTRY','T'), 6047:('MATCH_START_DENIED','T') })
+
+# r80: 防作弊族——7043 server 發送端落地（P1-11）；7052/7063 同 handler 家族（A.2 命名）
+CUR.update({
+  7043:('HACK_KICK_A','T'), 7052:('HACK_KICK_B','T'), 7063:('HACK_KICK_C','T'),
+})

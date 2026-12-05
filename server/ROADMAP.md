@@ -22,7 +22,7 @@
 | ~~8~~ | **公會持久化** ✅ r76 | RE 訂正：6450＝**建會**（原猜測「入會申請」）→ clubs+club_members 落庫（建會者 grade1）＋6452 退會落庫（空會自刪）＋6440/6456 → myClub(owner) 真會視角＋6444 搜尋名稱帶入；**seed 展示會不可寫**（myClubId 排除 MIN(id)） | guild.ts/store.ts |
 | ~~9~~ | **密語路由** ✅ r77 | RE 翻案：主通道＝**C→S 5001**（kind3 密語 [u32 3][char15 target][u32 len][asciiz text]；6330/6343/6345＝副訊號降級）→ onlineByName 精準投遞 5002 kind3 [sender][text]（離線靜默、發送者無回幀）＋kind0/2/12 廣播 kind1/2/4；misc.ts 5001 佔位退役 | lobby.ts/misc.ts |
 | ~~10~~ | **房間狀態機邊界** ✅ r79 | RE 定案：6022/6046＝**空 payload**（sub_812240 a1 分流）；6020 UI 閘＝開賽鎖 room+1853 **非 ready**——ready 成員可換隊且 ready 持續＋server 鏡像目標隊人數閘（capacity/2＝客端 sub_834A00<3）；**觀戰者隔離**（3007 spectate=1 只進 sessions——名冊/ready 閘/載入閘全 members 權威，觀戰者 ops no-op、離場靜默） | rooms.ts/lobby.ts |
-| 11 | **7071/7072 防作弊落地** | 80B 統計＋5×hash 接收後**重算比對**（`sub_5BA950` 打包演算法已文檔）→ 不符走 errReportLog/踢除路徑 |
+| ~~11~~ | **7071/7072 防作弊落地** ✅ r80 | `src/anticheat.ts`：`sub_5BA950` 逐位鏡像 packFlags＋7072 80B 驗證鏈（LEN→UNSOLICITED→DUPLICATE→HASH_DOMAIN→HASH_MISMATCH strict mirror 重算比對；`ANTICHEAT_STRICT=0` 放寬）→ 違規走 anticheat_reports 落盤（schema v5）＋**7043 [-3][name15]** 踢除（r80 翻案：byte_11B13CC!=1 即無條件踢除）＋50ms 拆線；7071 廣播 arm 全房 sessions。stats/f32 僅稽核（語義低信心）；記錄＝每角色持續（`sub_579380`）——實機對接先放寬再校準 mirror |
 
 ## P2 服務品質
 

@@ -615,17 +615,14 @@ def main():
           and _s.unpack_from('<H', fa[10][1], 16)[0] == 0, 'A 8072 Team0 v16=0')
     check(fb[10][1][0:5] == b'Team0' and _s.unpack_from('<H', fb[10][1], 16)[0] == 0,
           'B 8072 Team0 v16=0 (both team0)')
-    # B replies 7072 (80B = 14xu32 stats + f32 + 5xu32 hash) -> accepted silently
+    # B replies 7072 (80B = 14xu32 stats + f32 + 5xu32 hash) -> r80 P1-11 verify:
+    # stats/f32 audit-only; hashes must match mirror (baseline zeros) -> silent accept
     p72 = bytearray(80)
     p72[0:4] = (7).to_bytes(4, 'little')
     struct.pack_into('<f', p72, 56, 1.5)
-    p72[60:64] = (0xDEADBEEF).to_bytes(4, 'little')
     B.send(7072, bytes(p72))
     fa = A.read_frames(0, timeout=0.4); fb = B.read_frames(0, timeout=0.4)
-    check(fa == [] and fb == [], '7072 accepted silently (no response)')
-    B.send(7072, b'\x00' * 10)                  # wrong length -> ignored
-    fa = A.read_frames(0, timeout=0.4)
-    check(fa == [], '7072 wrong length ignored')
+    check(fa == [] and fb == [], '7072 valid (hash=mirror zeros) accepted silently')
     # host report 8499 (43B) -> 8064 to both, match back to idle
     rep = bytearray(43)
     rep[0:4] = (1).to_bytes(4, 'little')
@@ -974,6 +971,32 @@ def main():
     check(5002 in ops(fa2), 'A2 chat works after re-login')
     A.read_frames(0, timeout=0.6); B.read_frames(0, timeout=0.6)     # drain A2 chat copies
     A2.sock.close()
+
+    # r80 P1-11: anticheat 7072 verification live — LEN + UNSOLICITED violations -> 7043 [-3][name] + close
+    # (HASH_MISMATCH / HASH_DOMAIN covered offline in test-room §16; mirror baseline = zeros)
+    def anticheck_kick(cl, label, name, payload):
+        cl.send(7072, payload)
+        fe = cl.read_frames(1, timeout=2, drop_alive=False)
+        kick = fe[-1] if fe and fe[-1][0] == 7043 else None
+        check(kick is not None and len(kick[1]) == 19
+              and struct.unpack_from('<i', kick[1], 0)[0] == -3
+              and kick[1][4:4 + len(name)] == name.encode(),
+              f'{label} 7072 violation -> 7043 [-3][{name}] 19B ({ops(fe)})')
+        try:
+            eof = cl.sock.recv(1)   # server closes ~50ms after the kick frame
+            check(eof == b'', f'{label} socket closed after anticheat kick (recv={eof!r})')
+        except socket.timeout:
+            check(False, f'{label} socket closed after anticheat kick (timeout, still open)')
+
+    E = login('E', 'Eve')
+    E.send(3001)
+    E.read_frames(14, timeout=2)              # lobby entry (never armed -> UNSOLICITED)
+    anticheck_kick(E, 'Eve', 'Eve', bytes(80))
+    E2 = login('E2', 'Eve')                   # re-login -> LEN violation (first-line check)
+    E2.send(3001)
+    E2.read_frames(14, timeout=2)
+    anticheck_kick(E2, 'Eve2', 'Eve', b'\x00' * 10)
+    E2.sock.close()
 
     A.sock.close(); B.sock.close()
     if failures:

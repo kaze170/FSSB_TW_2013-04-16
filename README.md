@@ -30,14 +30,16 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r79）
+## 現況（r80）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
-  房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 34 個 S→C opcode 全數有
+  房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
   客端分派器對照，C→S router 註冊 98（r75 import 程式計數：97 具名 key＝room 34/misc 15/tournament 24/auth 6/guild 5/mailbox 8/friend 5＋ALIVE echo；plain 握手 10/12 在 TcpSession 內部）。殘餘語義僅剩 §15.1 低信心清單（均已證實無害或需實機值）。
 - **server**：zero-dependency TypeScript（node:net＋node:sqlite）；db schema v3＋store 演練走通
   （seed＝種子載入器）；比賽結束落 match_results（FSRE 容器）；重連族（同帶二登 kick 1004 −18）；
-  ALIVE echo＋12s 推送＋120s 踢除（真時鐘 soak 驗證 131s/124s EOF）。
+  ALIVE echo＋12s 推送＋120s 踢除（真時鐘 soak 驗證 131s/124s EOF）；防作弊落地
+  （r80：7071 挑戰 arm → 7072 80B 驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH
+  strict mirror 重算比對 → anticheat_reports 落盤 schema v5＋7043 [-3][name] 踢除＋拆線）。
 - **測試板**：14 套 offline suites＋codec selftest＋live E2E 195 checks（冪等×2）＋兩支 soak
   （`npm run soak`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、

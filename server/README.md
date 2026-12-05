@@ -78,7 +78,7 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r79）
+## 狀態（r80）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -108,7 +108,11 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   5002 kind3；kind0/2/12 廣播——r26「6330=一般文字」經 RE 訂正為副訊號）；
   r78 opcode 全命名總表（MD 附錄 C：749 op＋34 子 opcode 枚舉族，100% 覆蓋斷言）；
   r79 房間狀態機邊界（6022/6046 空 payload＋6020 ready 可換隊且持續＋目標隊人數閘＋
-  觀戰者 sessions-only 隔離——live 216 checks）。
+  觀戰者 sessions-only 隔離——live 216 checks）；
+  r80 防作弊落地 P1-11（src/anticheat.ts：packFlags＝sub_5BA950 逐位鏡像＋7072 80B
+  驗證鏈 LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN/HASH_MISMATCH strict mirror 重算比對
+  〔ANTICHEAT_STRICT=0 放寬〕＋anticheat_reports 落盤 schema v5＋7043 [-3][name] 踢除
+  （r80 翻案：byte_11B13CC!=1 即無條件踢除）——live 221 checks）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

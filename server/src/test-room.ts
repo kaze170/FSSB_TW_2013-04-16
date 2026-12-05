@@ -10,6 +10,8 @@ import {
   build6199, build4006,
 } from './handlers/room.ts';
 import { build6077, build5555, build6135 } from './handlers/lobby.ts';
+import { packFlags, expectedHashes } from './anticheat.ts';
+import { store } from './state/store.ts';
 import {
   makeClient, login, assert, finish, type TestClient,
 } from './test-support.ts';
@@ -277,7 +279,7 @@ async function main(): Promise<void> {
   }
 
   // 6.5 r79 觀戰者隔離：E 3007 spectate=1 → 進 sessions 不進 members
-  let E: any = null;
+  let E: TestClient | null = null;
   {
     E = makeClient(router, { register: allSessions });
     login(E, 'Eve');
@@ -350,7 +352,7 @@ async function main(): Promise<void> {
 
   // 10.1 r79 換隊人數閘：capacity 6 房 perTeam=3（server 鏡像客端 sub_834A00<3）
   {
-    const Ps: any[] = [];
+    const Ps: TestClient[] = [];
     for (let i = 0; i < 4; i++) {
       const P = makeClient(router, { register: allSessions });
       login(P, `P${i}`);
@@ -520,17 +522,15 @@ async function main(): Promise<void> {
     assert(B.got[bBefore + 11].payload.length === 18
       && new DataView(B.got[bBefore + 11].payload.buffer, B.got[bBefore + 11].payload.byteOffset, 18).getUint16(16, true) === 0,
       'B 8072 18B v16=0 (team0)');
-    // 7072 統計回應（80B，r32 定案）→ 無回覆；長度不符亦無回覆
+    // 7072 統計回應（80B，r32 定案；r80 P1-11 驗證）：stats/f32 僅稽核記錄，
+    // 5×hash 須符 mirror 重算（基線全 0）→ 全 0 hash 通過、無回覆；長度不符＝LEN 違規（§16）
     {
       const cBefore = A.got.length;
       const p72 = new Uint8Array(80);
       new DataView(p72.buffer).setUint32(0, 7, true);
       new DataView(p72.buffer).setFloat32(56, 1.5, true);
-      new DataView(p72.buffer).setUint32(60, 0xdeadbeef, true);
       B.sendRaw(7072, p72);
-      assert(A.got.length === cBefore, '7072 no response to A');
-      B.sendRaw(7072, new Uint8Array(10));
-      assert(A.got.length === cBefore, '7072 short no response');
+      assert(A.got.length === cBefore, '7072 valid (hash=mirror zeros) no response');
     }
     // host 回報 8499（43B）→ 8064 廣播 + 回 idle
     const rep = new Uint8Array(43);
@@ -788,6 +788,108 @@ async function main(): Promise<void> {
     assert(B.got.length === bBefore + 1, '15.2 leaver gets roomlist only');
     A.sendRaw(6069);
     assert(mgr.rooms.size === 0, '15.3 dissolve');
+  }
+
+  // 16. r80 P1-11 防作弊落地：packFlags 單元向量＋7072 驗證（DUPLICATE/HASH_MISMATCH/UNSOLICITED/LEN）
+  //     → anticheat_reports 落盤＋7043 [-3][name15]（sub_A2D2A0 踢除流程）＋50ms 拆線
+  {
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const name15 = (n: string) => [...new TextEncoder().encode(n.slice(0, 15))];
+    // 16.0 sub_5BA950 逐位鏡像向量：bit i 成立 iff byte==1（非 1 值不設位）；區塊窗
+    // blk0/3→base0（32B）、blk1/4→base32、blk2→base64（僅 20B）；sub_A2A940 基底 v5=+672 blk3/4、v7=+736 blk0/1/2
+    {
+      const z = new Uint8Array(148);
+      assert(JSON.stringify(expectedHashes(z)) === JSON.stringify([0, 0, 0, 0, 0]), '16.0 zero flags -> 0×5');
+      const f = new Uint8Array(148);
+      f[0] = 1; f[31] = 1;              // h3 = rec+672..703 → bit0, bit31（a1[i]→bit i）
+      f[32] = 1;                        // h4 = rec+704..735 bit 0
+      f[64] = 1; f[95] = 1;             // h0 = rec+736..767 → bit0, bit31
+      f[96] = 1;                        // h1 = rec+768..799 bit 0
+      f[128] = 1; f[147] = 1;           // h2 = rec+800..819 → bit0, bit19（20B 窗）
+      f[5] = 2;                         // 非 1 值不設位
+      const [h3, h4, h0, h1, h2] = expectedHashes(f);
+      assert(h3 === ((1 | (1 << 31) >>> 0) >>> 0) && h4 === 1
+        && h0 === ((1 | (1 << 31) >>> 0) >>> 0) && h1 === 1
+        && h2 === ((1 | 1 << 19) >>> 0), `16.0 packFlags vectors ${h3}/${h4}/${h0}/${h1}/${h2}`);
+      assert((h2 & 0xFFF00000) === 0, '16.0 h2 domain ≤ 20 bits');
+      assert(packFlags(f.subarray(64), 2) === h2, '16.0 h2 = pack(rec+736, blk2) 基底對齊');
+      assert(packFlags(f.subarray(0), 3) === packFlags(f.subarray(0), 0), '16.0 blk0/3 同窗（decompile 共體）');
+    }
+    // 16.1 建房＋B 入場 ready → 6022（空 payload）→ 9100×2 → playing（7071 廣播 → A/B armed）
+    const p75 = new Uint8Array(75);
+    new DataView(p75.buffer).setUint32(58, 4, true);
+    A.sendRaw(3005, p75);
+    const key = [...mgr.rooms.values()][0].roomKey;
+    {
+      const join20 = new Uint8Array(20);
+      new DataView(join20.buffer).setUint32(8, key, true);
+      join20.fill(0xff, 12, 20);
+      B.sendRaw(3007, join20);
+      A.got.length -= 2; B.got.length -= 7;
+    }
+    B.sendRaw(15301);
+    A.got.length -= 1; B.got.length -= 1;   // kind2 refresh
+    A.sendRaw(6022);
+    A.got.length -= 1; B.got.length -= 1;   // 6301
+    A.sendRaw(9100); B.sendRaw(9100);
+    A.got.length -= 11; B.got.length -= 11; // playing bundle（8304/7071/6140,9135,9141,9142×2/8072）
+    const room = mgr.rooms.get(key)!;
+    assert(room.matchState === 'playing', '16.1 playing (7071 armed A/B)');
+    const reports = () => store.anticheatReports();
+    const n0 = reports().length;
+    // 16.2 合規回報：80B 全 0 hash＝mirror 基線 → 通過、無回覆
+    const cBefore = A.got.length;
+    B.sendRaw(7072, new Uint8Array(80));
+    assert(A.got.length === cBefore, '16.2 valid 7072 silent');
+    // 16.3 DUPLICATE：同輪挑戰第二筆 → 7043 [-3][Bob]＋拆線＋落盤
+    B.sendRaw(7072, new Uint8Array(80));
+    {
+      const bf = B.got.at(-1)!;
+      const nm = name15('Bob');
+      assert(bf.opcode === 7043 && bf.payload.length === 19
+        && new DataView(bf.payload.buffer, bf.payload.byteOffset, 19).getInt32(0, true) === -3
+        && [...bf.payload.slice(4, 7)].every((b, i) => b === nm[i]), '16.3 B 7043 [-3][Bob] 19B');
+    }
+    await sleep(100);
+    assert(log.includes('B destroyed'), '16.3 B destroyed (50ms)');
+    assert(reports().at(-1)?.kind === 'DUPLICATE' && reports().at(-1)?.user === 'Bob', '16.3 report DUPLICATE/Bob');
+    // 16.4 HASH_MISMATCH：A armed 未答；h3 填非鏡像值（h2 合法）→ mirror 重算比對不符 → 踢除
+    {
+      const p = new Uint8Array(80);
+      new DataView(p.buffer).setUint32(60, 0xdeadbeef, true);
+      A.sendRaw(7072, p);
+    }
+    {
+      const af = A.got.at(-1)!;
+      const nm = name15('Alice');
+      assert(af.opcode === 7043 && [...af.payload.slice(4, 9)].every((b, i) => b === nm[i]), '16.4 A 7043 [-3][Alice]');
+    }
+    await sleep(100);
+    assert(log.includes('A destroyed'), '16.4 A destroyed');
+    assert(reports().at(-1)?.kind === 'HASH_MISMATCH' && reports().at(-1)?.user === 'Alice', '16.4 report HASH_MISMATCH/Alice');
+    // 16.5 UNSOLICITED：全新 session（從未 armed）合規形 80B → 踢除
+    const C = makeClient(router, { name: 'C', log });
+    login(C, 'Cindy');
+    C.sendRaw(3001); C.got.length -= 14;
+    C.sendRaw(7072, new Uint8Array(80));
+    {
+      const cf = C.got.at(-1)!;
+      const nm = name15('Cindy');
+      assert(cf.opcode === 7043 && [...cf.payload.slice(4, 9)].every((b, i) => b === nm[i]), '16.5 C 7043 [-3][Cindy]');
+    }
+    await sleep(100);
+    assert(log.includes('C destroyed'), '16.5 C destroyed');
+    assert(reports().at(-1)?.kind === 'UNSOLICITED' && reports().at(-1)?.user === 'Cindy', '16.5 report UNSOLICITED/Cindy');
+    // 16.6 LEN：10B → 第一線檢查（UNSOLICITED 之前）→ 踢除
+    const D = makeClient(router, { name: 'D', log });
+    login(D, 'Dave');
+    D.sendRaw(3001); D.got.length -= 14;
+    D.sendRaw(7072, new Uint8Array(10));
+    assert(D.got.at(-1)!.opcode === 7043 && D.got.at(-1)!.payload.length === 19, '16.6 D 7043 (LEN) 19B');
+    await sleep(100);
+    assert(log.includes('D destroyed'), '16.6 D destroyed');
+    assert(reports().at(-1)?.kind === 'LEN' && reports().at(-1)?.user === 'Dave', '16.6 report LEN/Dave');
+    assert(reports().length - n0 === 4, `16.7 4 violations logged (got ${reports().length - n0})`);
   }
 
 finish('ROOM');

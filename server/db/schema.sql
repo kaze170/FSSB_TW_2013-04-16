@@ -103,5 +103,11 @@ CREATE TABLE IF NOT EXISTS err_reports(   -- r74 P0-5：32118 錯誤回報落盤
   sent INTEGER NOT NULL,         -- client 計數的已送 bytes（u32）
   wsa_err INTEGER NOT NULL       -- client WSAError 代碼（u32）
 );
+CREATE TABLE IF NOT EXISTS anticheat_reports(  -- r80 P1-11：7072 驗證違規落盤（cap 100）
+  at INTEGER NOT NULL,           -- 違規時間（ms epoch）
+  user TEXT NOT NULL,            -- 違規者角色名
+  kind TEXT NOT NULL,            -- LEN / UNSOLICITED / DUPLICATE / HASH_DOMAIN / HASH_MISMATCH
+  detail TEXT NOT NULL           -- 人讀細節（長度、hash 對照等）
+);
 CREATE INDEX idx_members_room ON room_members(room_id);
 CREATE INDEX idx_results_time ON match_results(played_at);

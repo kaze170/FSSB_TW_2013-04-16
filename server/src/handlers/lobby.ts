@@ -15,6 +15,7 @@ import { onlineSession } from './auth.ts';
 import { build6773, build6301Mails, build6302Gifts, build6315 } from './mailbox.ts';
 import { build8713, build5203 } from './event.ts';
 import { store } from '../state/store.ts';
+import { armChallenge, verify7072, anticheatKick, audit7072 } from '../anticheat.ts';
 import {
   build6140, build9135, build9141, build9142, build8072,
 } from './gamesync.ts';
@@ -364,7 +365,6 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
         mgr.takeMatchRecord(room);                // r64: 取消不落庫——棄錄防 map 殘留
       }
     },
-    // 9100（空）載入完成 → 全員載入後廣播 8304 三 key（→ playing）
     9100: (_op, _p, s) => {
       const { all, room } = mgr.memberLoaded(s);
       if (room && all) {
@@ -372,6 +372,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
         dbg(`[match] all loaded key=${room.roomKey} -> playing (keys ${k1}/${k2}/${k3})`);
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
         mgr.broadcast(room, 7071);              // 防作弊統計挑戰（r32 item 14；client 回 7072 80B）
+        for (const sess of room.sessions) armChallenge(sess);   // r80 P1-11：arm 全房 sessions
         sendGameSync(mgr, room);               // 進場同步（r33 item 15）
       }
     },
@@ -382,6 +383,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
         const [k1, k2, k3] = room.matchKeys;
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
         mgr.broadcast(room, 7071);
+        for (const sess of room.sessions) armChallenge(sess);   // r80 P1-11
         sendGameSync(mgr, room);
       }
     },
@@ -419,20 +421,17 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
           frames: mgr.takeMatchRecord(room) });
       }
     },
-    // 7072 防作弊統計回應（r32 逐行定案 sub_A2A940 送端：14×u32 stats(rec+52..) + f32(+1224)
-    // + 5×u32 hash（sub_5BA950 位元打包：+672 idx3/4、+736 idx0/1/2））= 80B；server 驗收無回覆
+    // 7072 防作弊統計回應（r32 定案 sub_A2A940 送端 80B）→ r80 P1-11 驗證落地：
+    // LEN → UNSOLICITED → DUPLICATE → HASH_DOMAIN → HASH_MISMATCH(strict mirror 重算比對)；
+    // 違規 → anticheat_reports 落盤 + 7043 [-3][name15]（sub_A2D2A0 踢除流程）+ 拆線；通過 → 無回覆
     7072: (_op, p, s) => {
       const name = mgr.metaOf(s).userName;
-      if (p.length !== 80) {
-        dbg(`[anticheat] 7072 rejected len=${p.length} from ${name} (expect 80B)`);
+      const v = verify7072(s, p);
+      if (!v.ok) {
+        anticheatKick(mgr, s, v.kind!, `${v.detail} (len=${p.length})`);
         return;
       }
-      const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
-      const stats0 = dv.getUint32(0, true);
-      const f = dv.getFloat32(56, true);
-      const h3 = dv.getUint32(60, true), h4 = dv.getUint32(64, true);
-      const h0 = dv.getUint32(68, true), h1 = dv.getUint32(72, true), h2 = dv.getUint32(76, true);
-      dbg(`[anticheat] 7072 accepted 80B stats0=${stats0} f=${f} h=${h3}/${h4}/${h0}/${h1}/${h2} from ${name}`);
+      audit7072(p, name ?? '(anon)');
     },
     // 結算 ACK 族（§9.4）：8502/8504 空、8506 [u32]、8508 [char15][u32×3]=27B — 僅記錄
     8502: (_op, p, s) => dbg(`[match] 8502 pcbang-bonus ack ${p.length}B from ${mgr.metaOf(s).userName}`),
