@@ -316,6 +316,10 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
   〔r114 內文移併〕／訊號與生命週期＋部署 runbook＋備份／DB 容量政策／觀察性 log 契約＋踢除語義／測試閘門表＋
   暫態對策／疑難排解 8 條）；**audit check 8 機器同步**（OPERATIONS env 表 == config.ts env 9 項，漂移即
   FAIL——C.3 模式延伸到 ops 文檔）；server README 埠表改指回。
+  **r116 續（負載暫態硬化收尾）**：verify 實跑中自管段輪替暫態（soak-config 82.2s／soak-restart
+  boot 15s 不足——sandbox 負載尖峰實錄）→ soak-config 段 **retries=1**（r109 bun 段慣例延伸，STAGES_SELF
+  元組支援第 4 元）＋timeout 300s＋free_wait 30s＋soak-restart boot 15→30s；硬化後 verify 24 階段
+  ALL GREEN（546s，重載下實證）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
