@@ -45,7 +45,7 @@ STAGES_SELF = [
     ('soak-ghost', 'python3 soak-ghost.py', 120),
     ('soak-concurrency', 'python3 soak-concurrency.py', 180),
     ('soak-memory', 'python3 soak-memory.py', 300),
-    ('soak-fuzz', 'python3 soak-fuzz.py', 120, 1),   # r119: 重載暫態（F/G 爆發段）——retries=1 慣例
+    ('soak-fuzz', 'python3 soak-fuzz.py', 300, 1),   # r119 retries=1；r121 timeout 300（boot 尖峰雙重暫態實錄）
     ('soak-scale', 'python3 soak-scale.py', 180),
     ('soak-restart', 'python3 soak-restart.py', 300, 1),   # r120: 負載暫態（boot 尖峰）——retries=1 慣例
     ('soak-config', 'python3 soak-config.py', 300, 1),   # r116: 負載暫態（13 自管 server）——retries=1 慣例同 bun 段

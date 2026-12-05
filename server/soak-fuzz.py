@@ -153,7 +153,7 @@ def main():
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        end = time.time() + 15
+        end = time.time() + 45   # r121: 15s 在負載尖峰不足（雙重暫態實錄；對齊 soak-restart 45s）
         while time.time() < end:
             try:
                 socket.create_connection(('127.0.0.1', PORT), timeout=1).close()
