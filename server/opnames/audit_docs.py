@@ -129,6 +129,15 @@ def main():
     check(len(set(trips)) == 1 and trips[0] != '?',
           f'7. 狀態三頭一致 r{trips[0]}（MD/server README/README＝{"/".join(trips)}）')
 
+    # 8. OPERATIONS.md env 表 == config.ts env 單一來源（r116 機器同步；漂移即 FAIL）
+    cfg_src = open(os.path.join(REPO, 'server', 'src', 'config.ts'), encoding='utf-8').read()
+    envs_cfg = sorted(set(re.findall(r"env\('([A-Z0-9_]+)'\)", cfg_src)))
+    ops = open(os.path.join(REPO, 'server', 'OPERATIONS.md'), encoding='utf-8').read()
+    envs_doc = sorted(set(re.findall(r"^\| `([A-Z0-9_]+)`", ops, re.M)))
+    check(envs_cfg == envs_doc and len(envs_cfg) == 9,
+          f'8. OPERATIONS.md env 表 {len(envs_doc)} 項 == config.ts env {len(envs_cfg)} 項'
+          f'（{", ".join(envs_cfg)}）')
+
     print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)
 

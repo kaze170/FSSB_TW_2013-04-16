@@ -1,0 +1,112 @@
+# Freestyle MVP Server — 運維手冊（OPERATIONS）
+
+> r116 彙編：運維知識單一來源（env/埠/訊號/DB/觀察性/測試閘門）。env 表與 `src/config.ts`
+> 由 `opnames/audit_docs.py` check 8 機器同步（漂移即 FAIL）。快速理論與協定見
+> `../FREESTYLE_PACKET_PROTOCOL.md`；開發面見 `README.md`。
+
+## 1. 快速開始
+
+```bash
+cd server && npm install          # 僅 devDeps（typescript）；runtime 零依賴（node:sqlite 內建）
+npm start                         # :memory: db，0.0.0.0:52200（+P2P 52201/observer 52202）
+DB_PATH=/var/lib/fsb/main.db PORT=52200 npm start   # 持久化部署形態
+node --experimental-strip-types src/index.ts --help # env 一覽（與 config.ts 同源）
+```
+
+需求：Node ≥ 22.5（`node:sqlite` DatabaseSync）。無 build 步驟——strip-types 直跑。
+
+## 2. 環境變數（audit check 8 同步表）
+
+| env | 預設 | 語義 |
+|---|---|---|
+| `PORT` | 52200 | 主 TCP（§13）。非法值/被佔 → **fail fast exit 1**（r112 X1-X3） |
+| `P2P_PORT` | PORT+1 | P2P **UDP**（§10）。bind 碰撞 → fail fast（r112；TCP/UDP 不同命名空間，與主埠同號**不**碰撞） |
+| `OBSERVER_PORT` | PORT+2 | 觀戰 TCP（§11）。碰撞 → crash（EADDRINUSE unhandled——部署前確認空閒） |
+| `DB_PATH` | `''`（:memory:） | SQLite 檔案路徑。**檔案庫僅空庫灌種子**（既有庫不動；r112 C3） |
+| `VERBOSE` | off | `=1`/`=true` 開逐包 debug（**strict parse** 非 truthy——`VERBOSE=junk` 即 off，r112 C5/C6） |
+| `RECONNECT_GRACE_MS` | 60000 | r81 ghost 寬限（賽中斷線保留席位多久）；`0` = next-tick sweep（r114 C10 實證） |
+| `ANTICHEAT_STRICT` | on（≠`'0'`） | `=0` 放寬**僅 HASH_MISMATCH**；UNSOLICITED 等零誤殺硬不變量**不受閘**（r112 C8 語義釘死） |
+| `REPLAY_ROW` | 空＝不自動 | 啟動時重播 match_results 列 id 為 9005 序（r85 壓測/偵錯） |
+| `REPLAY_LOOP` | off | `=1` 重播循環；停機是唯一出口 |
+
+## 3. 行為常數（非 env；`src/config.ts`／wire RE 定案值）
+
+`kickCloseDelayMs` 50（踢除幀後拆線寬限）·`ringCap` 100（err/anticheat ring）·`recordCap` 1000（比賽/觀戰 buffer）·
+`p2pPeerTimeoutMs` 30000（P2P peer 逾時 sweep，週期 = 值/3）·`p2pRateLimitPerSec` 240＋`p2pRateWindowMs` 1000
+（r114 入 config）·`replayFrameIntervalMs` 50·`replayMaxGapMs` 2000；`alive.ts`：ALIVE 推送 12s／無 client
+ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、舊列連 FSRE blob 逐出，r110 實證）。
+調整 = 改碼重啟（凍結設計——RE 定案值不入 env，避免漂移）。
+
+## 4. 埠分配（權威表）
+
+**Server 預設**：PORT 52200 / P2P(UDP) 52201 / observer 52202（+1/+2 自動位移）。
+
+**測試腳本專用**（併行手動跑前先對照；verify.py served_block 自管不衝突）：
+
+| 腳本 | PORT | /tmp 檔 |
+|---|---|---|
+| e2e-live / soak-alive / soak-alive-kick / soak-p2p（手動） | 52200（live） | — |
+| bench.py | 52450 | — |
+| soak-observer | 52410 | — |
+| soak-ghost | 52420 | — |
+| soak-concurrency | 52470 | r98.db/r98.log |
+| soak-memory | 52472 | r99 |
+| soak-fuzz | 52474 | r106 |
+| soak-scale | 52475 | — |
+| soak-endurance | 52477 | r110 |
+| soak-restart | 52478 | r111.db |
+| soak-config | 52510–52595 | r112-* |
+| soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
+
+/tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
+
+## 5. 訊號與生命週期
+
+- **SIGTERM/SIGINT → graceful shutdown**（r71/r111/r114）：alive 停推 → server/observer listener close →
+  p2p stop → **逐 live session `closeSession` 落庫** → store.close → `exit(0)`。重入守衛（r114）——
+  雙訊號安全。保證：**零 stale state='online' rows**（`soak-restart.py` 三輪 SIGTERM 實證，含 held session）。
+- **部署 runbook**：`kill -TERM <pid>` → 等 exit 0 → 換 code → start。**勿 `kill -9`**（跳過收尾→stale 行＋
+  FSRE buffer 可能未落）。
+- **備份**：`DB_PATH` 檔案庫 = 停機後複製（MVP 無 WAL/backup API）。`:memory:` 無法備份——要持久必設 DB_PATH。
+- 每輪 verify 的 `soak-restart` 段即關機路徑回歸閘。
+
+## 6. 資料庫
+
+- schema v5、18 表（`db/schema.sql`＋store 內 v4/v5 `CREATE TABLE IF NOT EXISTS`：friend_edges/err_reports/anticheat_reports）。
+- 種子（`src/state/seed.ts` 單一來源，r82）：空庫灌入（seed 帳號/角色/好友/公會 42/頻道/事件旗標等）；**既有檔案庫零寫入**。
+- 容量政策：mails id=1..255 最小空位（滿盒 -1）；clubs id 線性探測 43..3999（r114 修 PK 碰撞）；match_results 保留最新 50。
+- sessions 表 = 斷線回溯（close 時 `state='closed'`）；稽核式樣：`SELECT COUNT(*) FROM sessions WHERE state!='closed'` 應為 0。
+
+## 7. 觀察性
+
+- 預設（quiet）：lifecycle/audit——`[server]`、`[store]`、`[alive]`、`[auth]`、`[rejoin]`、match/store 摘要。
+- `VERBOSE=1` 增：`[session ip:port]` 逐包、`[router]` dispatch/no-handler、`[p2p]` datagram 契約行
+  （peer join／rate limited／6702-6705 狀態機——`soak-p2p-deep.py` 即以此為斷言面）、`[anticheat]` 違規。
+- 錯誤面：32118 錯誤回報 → `err_reports`（ring 100 鏡像）；7072 違規 → `anticheat_reports`（ring 100）＋
+  7043 踢除。**踢除語義**：LEN/UNSOLICITED/DUPLICATE/HASH_DOMAIN 為零誤殺硬不變量（strict=0 仍踢）；
+  HASH_MISMATCH 僅 strict 模式（r80/r112）。
+
+## 8. 測試閘門（部署前/後建議）
+
+| 閘 | 命令 | 耗時 | 覆蓋 |
+|---|---|---|---|
+| 單元+煙囪 | `npm run smoke` | ~11s | 15 檔（store/handlers/p2p/observer/replay…） |
+| soak 十二段 | `npm run soak` | ~6min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| bench | `npm run bench` | ~1min | 吞吐四段（login p50 / ALIVE RTT / 6310 / P2P relay） |
+| 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
+| 一鍵總閘 | `npm run verify` | ~9min | 24 階段全電池（served_block 自動起停 server；bun 段 retries=1） |
+
+暫態對策（內建）：`wait_port` 25s／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
+node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。
+
+## 9. 疑難排解
+
+| 症狀 | 原因 | 對策 |
+|---|---|---|
+| 啟動即 `EADDRINUSE` crash | 前進程遲釋/仍活著 | 確認無殘留進程；等數秒重試（TIME_WAIT）；或換 PORT |
+| `[p2p] bind failed ... exit(1)` | P2P_PORT 被佔 | 釋放或指定別埠（r112 fail fast＝正常防線） |
+| sessions 有 state='online' 殘留 | 不應發生（r111 修復） | 若重現＝回歸，查 close hook/shutdown 路徑 |
+| 6450 建會無回應 | 不應發生（r114 修 PK 探測） | 若重現＝回歸；router catch 吞錯誤會只留 dbg |
+| client 賽中斷線後席位消失太快 | grace 太短 | 調 `RECONNECT_GRACE_MS`（0 = 立即 sweep） |
+| 大量 7043 踢除 | anticheat 硬不變量 | 查 `anticheat_reports` 表＋`[anticheat]` log 的 kind |
+| 同帳二登互踢 | 設計（1004 kick 2） | 正常行為（r61 重連族註冊表） |

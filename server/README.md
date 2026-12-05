@@ -93,10 +93,7 @@ python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo 
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 十二段 soak 串跑（前段 alive/kick/p2p 需 live server；段 4 起自管——verify.py 已自動 served_block 編排）（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
-**測試埠分配表（r114 盤點決議——併行手動跑前先對照）**：e2e-live/alive/kick/p2p(手動) 52200·
-bench 52450·observer 52410·ghost 52420·concurrency 52470(/tmp/r98)·memory 52472·fuzz 52474(/tmp/r106)·
-scale 52475·endurance 52477(/tmp/r110)·restart 52478(/tmp/r111)·config 52510-52595(/tmp/r112-*)·
-deep 52586(/tmp/r113)。/tmp 檔案命名 = 當輪 r 號。
+**測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
 npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
 ```
@@ -109,7 +106,7 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r115）
+## 狀態（r116）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -315,6 +312,10 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
   （`AliveManager<S extends {send; lastAliveAt}>`——S 結構推斷，integration fake sessions 仍相容）；13 檔簽名
   `Set<any>`/`s: any` → `TcpSession`（lobby/roomView/rejoin/tournament/router/auth）；殘餘 as any = store.ts
   sqlite row 合法轉型。回歸：tsc 0／smoke 全套件 PASS／soak-restart 綠／verify **24 階段 ALL GREEN**（531s）。
+  r116 運維手冊輪（docs 維度收尾）：**`OPERATIONS.md` NEW**（單一來源——env 同步表／行為常數／**埠分配權威表**
+  〔r114 內文移併〕／訊號與生命週期＋部署 runbook＋備份／DB 容量政策／觀察性 log 契約＋踢除語義／測試閘門表＋
+  暫態對策／疑難排解 8 條）；**audit check 8 機器同步**（OPERATIONS env 表 == config.ts env 9 項，漂移即
+  FAIL——C.3 模式延伸到 ops 文檔）；server README 埠表改指回。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
