@@ -7,7 +7,7 @@
 從未被考驗。r124 教訓：新時序軸挖靜態掃描看不見的缺陷。
 （TCP 單一位元組流 ⇒ 同連線無幀交錯可言；跨連線交錯由 G 輪轉滴送涵蓋。）
 
-Self-managed server (file DB /tmp/r125.db, PORT 52650). ~17s.
+Self-managed server (node: /tmp/r125.db PORT 52650; bun: /tmp/r126.db PORT 52654). ~17s.
 
 Phases:
   A  byte-at-a-time：hello 1B×8 → 1497；ack 12 1B×8；cert 1031 1B×180 → [1004(0),1497]

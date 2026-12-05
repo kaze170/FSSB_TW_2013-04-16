@@ -94,7 +94,7 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 十七段 soak 串跑（frag x2＝node＋bun 雙變體）（前段 alive/kick/p2p 需 live server；段 4 起自管——verify.py 已自動 served_block 編排）（~8.5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
+npm run soak                     # 十七段 soak 串跑（frag x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~8.5 分鐘總入口）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r127）
+## 狀態（r128）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -392,6 +392,11 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
   mid-encrypted-frame（部分帧在 ring 中遇 EOF）／churn ×50／sessions 一致性 open==0——
   `sock.on('error')` 吞＋`close` 清理鏈（sessions.delete＋dropAuthSession＋closeSession＋ghost 分流）
   首次實證；伺服器零修改＝行為釘死輪，bun 變體免費獲得同覆蓋。
+  r128 再盤點輪（r121 後第六輪）：九批次掃描——計數鏈三方對帳（鏈 17/verify 29/自管 x14）✓、
+  埠表↔腳本雙向 ✓、frag 硬編碼↔src ✓、as any 基線（store 6＋test 7 均合法）✓、MD row 完整 ✓、
+  verify 全階段 tmo ✓、stray 零 ✓；**修 OPERATIONS §8 三處陳舊**（soak 十三段→十七段／verify
+  25→29 階段／wait_port 25s→15-45s 依段別）＋本 README soak 行括號去重＋frag docstring 標註
+  bun 變體 db/port。ROADMAP 零漂移。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
