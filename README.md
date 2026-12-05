@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r126）
+## 現況（r127）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -74,7 +74,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   負載下 crash＋恢復完整性／r124 bun＋busy_timeout——
   第二運行時 soak＋SQLITE_BUSY 靜默失落修復／r125 frag——TCP 位元組時序 torture
   （逐位元組／分塊／coalesced／pipelined／dup-login race／ring 邊界／半帧中 SIGTERM——行為釘死輪）／
-  r126 frag:bun——同電池第二運行時＋dup-login 恰一 loser 不變量定案（bun 同 poll 週期派發序自由度））＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
+  r126 frag:bun——同電池第二運行時＋dup-login 恰一 loser 不變量定案（bun 同 poll 週期派發序自由度）／
+  r127 socket 遽拆——RST→close 清理鏈實證（sessions row 落 closed）＋幀中斷線／churn ×50 行為釘死）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r126：29 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x14＋live node/bun ×2＋alive/p2p/kick；

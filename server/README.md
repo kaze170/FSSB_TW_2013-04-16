@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r126）
+## 狀態（r127）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -387,6 +387,11 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
   跨 run 非確定；≥2ms 16/16 復原正確序）——**非 server 邏輯 bug**：「恰一 loser [0,-18]+EOF、winner [0]」
   不變量全 run 成立；斷言收斂 node 嚴格釘先送者＝舊被踢／bun 釘協議不變量。soak **十七段**（16 支＋
   frag:bun 變體）／verify **29 階段** ALL GREEN。
+  r127 socket 遽拆輪：soak-frag 擴充 **I 階段**——RST（SO_LINGER 0）→`close` 事件照常觸發→
+  sessions row 落 closed（probe 先行定案）／mid-plain-frame／hello 後即關（EPIPE 路徑）／
+  mid-encrypted-frame（部分帧在 ring 中遇 EOF）／churn ×50／sessions 一致性 open==0——
+  `sock.on('error')` 吞＋`close` 清理鏈（sessions.delete＋dropAuthSession＋closeSession＋ghost 分流）
+  首次實證；伺服器零修改＝行為釘死輪，bun 變體免費獲得同覆蓋。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

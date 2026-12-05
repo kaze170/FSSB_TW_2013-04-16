@@ -7,7 +7,7 @@
 從未被考驗。r124 教訓：新時序軸挖靜態掃描看不見的缺陷。
 （TCP 單一位元組流 ⇒ 同連線無幀交錯可言；跨連線交錯由 G 輪轉滴送涵蓋。）
 
-Self-managed server (file DB /tmp/r125.db, PORT 52650). ~12s.
+Self-managed server (file DB /tmp/r125.db, PORT 52650). ~17s.
 
 Phases:
   A  byte-at-a-time：hello 1B×8 → 1497；ack 12 1B×8；cert 1031 1B×180 → [1004(0),1497]
@@ -27,6 +27,12 @@ Phases:
   G  多連線輪轉滴送：3 socket 輪流 1B 交錯 → 3 login 全 rc0（per-session framer 隔離）
   R  ring boundary：加密帧 body 40000B（> ring 32767）一次 sendall → 連線遭 destroy
      （EOF）；server 存活＋fresh login
+  I  socket 遽然拆除（r127；probe 定案：RST → close 事件照常觸發 → closeSession）：
+     I1 RST after login（SO_LINGER 0）→ sessions row 落 'closed'＋server 存活
+     I2 close mid-plain-frame（3/8 hello）＋close after hello 未讀 1497（server 寫死 socket）
+     I3 close mid-encrypted-frame（cert 100/180——部分帧在 ring 中遇 EOF destroy）
+     I4 churn ×50（25 無資料即關＋25 握手後即關）→ server 存活
+     I5 sessions 一致性：state != 'closed' == 0（全部拆除客端皆走完 close 清理）
   H  終態：fresh login＋3001 entry ≥10 帧；dribble 進行中 SIGTERM → exit 0
      （半帧在 ring 中的優雅關機）
 
@@ -453,6 +459,52 @@ def main():
               f'R2. destroy 後 server 存活：fresh login＋entry（{len(no_alive(f))} 帧）')
         Z.close()
         time.sleep(0.3)
+
+        # ── I. socket 遽然拆除（RST／幀中斷線／churn）─────────────────────────
+        RI = login('fragRst')
+        RI.send(3001)
+        RI.read_frames(0, timeout=0.6)
+        open_rows = db_q("SELECT COUNT(*) FROM sessions WHERE state != 'closed'")[0][0]
+        check(open_rows >= 1,
+              f'I1a. login 後 sessions row online（open={open_rows}）')
+        RI.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                           struct.pack('ii', 1, 0))
+        RI.close()   # SO_LINGER 0 + close = RST（非優雅拆除）
+        time.sleep(0.8)
+        open_rows = db_q("SELECT COUNT(*) FROM sessions WHERE state != 'closed'")[0][0]
+        alive = proc.poll() is None
+        check(open_rows == 0 and alive,
+              f'I1b. RST → close 事件照常觸發：sessions row 落 closed（open={open_rows}）'
+              f'＋server 存活（alive={alive}；probe r127 定案）')
+        # I2: close mid-plain-frame ＋ close after hello（server 寫死 socket）
+        t2 = socket.create_connection(('127.0.0.1', PORT), timeout=5)
+        t2.sendall(plain_wire(10)[:3])   # partial hello
+        t2.close()
+        t3 = socket.create_connection(('127.0.0.1', PORT), timeout=5)
+        t3.sendall(plain_wire(10))       # full hello，不讀 1497 即關（EPIPE 路徑）
+        t3.close()
+        time.sleep(0.3)
+        check(proc.poll() is None, 'I2. mid-plain-frame／hello 後即關 → server 存活')
+        # I3: close mid-encrypted-frame（cert 100/180——部分帧在 ring 中遇 EOF）
+        T4 = Client()
+        T4.handshake()
+        cf4 = T4.cli.encode(1031, cert_for('fragT4'))
+        T4.send_raw(cf4[:100])
+        T4.close()
+        time.sleep(0.3)
+        check(proc.poll() is None, 'I3. mid-encrypted-frame close → server 存活')
+        # I4: churn ×50（25 無資料即關＋25 握手後即關）
+        for i in range(50):
+            cc = Client() if i % 2 else socket.create_connection(('127.0.0.1', PORT), timeout=5)
+            if i % 2:
+                cc.handshake()
+            cc.close()
+        time.sleep(0.5)
+        check(proc.poll() is None, 'I4. churn x50（25 裸連＋25 握手後即關）→ server 存活')
+        # I5: sessions 一致性（全部拆除客端皆走完 close 清理）
+        open_rows = db_q("SELECT COUNT(*) FROM sessions WHERE state != 'closed'")[0][0]
+        check(open_rows == 0,
+              f'I5. sessions 一致性：state != closed == 0（open={open_rows}）')
 
         # ── H. 終態：fresh login；dribble 進行中 SIGTERM ─────────────────────
         H = login('fragH')
