@@ -94,8 +94,7 @@ export class ObserverHost {
       (m) => this.log(`session ${sock.remoteAddress}:${sock.remotePort}: ${m}`),
       () => (this.randQueue.length ? (this.randQueue.shift() as number) : (Math.random() * 0x100000000) >>> 0),
     );
-    (session as any).destroy = () => sock.destroy();
-    this.sessions.add(session);
+    this.sessions.add(session);   // r115: 冗餘 destroy 覆寫刪除（constructor 已注入同一 sock.destroy）
     sock.on('data', (buf: Buffer) => session.onData(new Uint8Array(buf)));
     sock.on('error', () => {});
     sock.on('close', () => {

@@ -15,6 +15,14 @@ export class TcpSession {
   endpoint: Endpoint | null = null;   // server-side codec (mirrored state)
   state: 'PLAIN' | 'SENT_HELLO' | 'ENCRYPTED' = 'PLAIN';
   lastAliveAt = Date.now();
+  // r115: app 動態欄位收斂（原 8 檔 ~35 處 (s as any) 散佈）。MVP 語義下 app 狀態
+  // 與 transport session 同生同滅（r111 shutdown 逐 session 收尾），併入此類而非
+  // 另立 wrapper（SessionCtx extends 等價但多一層轉換；真 db 拆分時再議）。
+  _sessionId?: string;      // auth login 落庫 sessions.id（`${user}#ts#rand`；close/shutdown/alive touch）
+  _userName?: string;       // r25 lobby/room 顯示名＋按名查找（auth 設定）
+  _ip = '';                 // 連線來源（auth upsertAccount last_ip）
+  _lobbyEntered = false;    // r98 終身旗標（5002/6340 廣播過濾；斷線不清）
+  _playerSeq?: number;      // lobby 進場序（未登入旁路連線暫名 player${seq}；ensureName）
   private framer: TcpFramer;
   private rand: () => number;
   private write: (data: Uint8Array) => void;

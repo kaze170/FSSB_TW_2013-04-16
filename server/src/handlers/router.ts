@@ -1,6 +1,6 @@
 // opcode router + default logging (spec §13.1 handlers/)
 
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { authHandlers } from './auth.ts';
 import { friendHandlers } from './friend.ts';
 import { mailboxHandlers } from './mailbox.ts';
@@ -23,7 +23,7 @@ export class Router {
     return this;
   }
   /** r71 P0-2: ALIVE echo 旁路 hook（index.ts 接 store.touchSession——sessions.last_alive_at） */
-  onAliveTouch: ((s: any) => void) | null = null;
+  onAliveTouch: ((s: TcpSession) => void) | null = null;
   constructor() {
     // ALIVE echo (§5.2): client sends 20000 every 20s; server mirrors immediately.
     this.on(ALIVE_OPCODE, (_op, _payload, s) => { this.onAliveTouch?.(s); s.send(ALIVE_OPCODE); });

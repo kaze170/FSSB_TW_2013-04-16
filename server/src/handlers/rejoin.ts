@@ -5,6 +5,7 @@
 
 import { dbg } from '../net/log.ts';
 import { config } from '../config.ts';
+import type { TcpSession } from '../transport/tcpSession.ts';
 import { RoomManager } from '../state/rooms.ts';
 import { armChallenge } from '../anticheat.ts';
 import { build8304 } from './room.ts';
@@ -18,7 +19,7 @@ const ghostTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** TCP close 分流（index.ts 呼叫，取代直接 handleLeave）：比賽中成員＝ghost——僅拆 session 連結，
  *  席位/loaded/ready 保留、**比賽繼續不廣播 76**；idle/loading＝原離場語義；觀戰者＝靜默。 */
-export function handleDisconnect(mgr: RoomManager, allSessions: Iterable<any>, s: any): void {
+export function handleDisconnect(mgr: RoomManager, allSessions: Iterable<TcpSession>, s: TcpSession): void {
   const room = mgr.roomOf(s);
   const name = mgr.metaOf(s).userName;
   if (!room || !name) return;                     // 未登入/未入房：無房面行為

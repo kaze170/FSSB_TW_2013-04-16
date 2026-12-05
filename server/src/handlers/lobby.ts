@@ -1,7 +1,7 @@
 // Room C→S dispatch (§9.3.0) — lobby/room handlers (r82 整理輪：view/bundle 層拆至
 // roomView.ts、r81 重連流拆至 rejoin.ts；本檔只留 builder-級分派與比賽流狀態機)。
 
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { cstr, u32le } from '../codec/wire.ts';
 import { dbg } from '../net/log.ts';
 import { RoomManager, type Room } from '../state/rooms.ts';
@@ -26,8 +26,8 @@ import {
 // ---------- C→S handlers (§9.3.0) ----------
 
 
-export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<number, PacketHandler> {
-  function ensureName(s: any): boolean {
+export function roomHandlers(mgr: RoomManager, allSessions: Set<TcpSession>): Record<number, PacketHandler> {
+  function ensureName(s: TcpSession): boolean {
     if (!mgr.metaOf(s).userName) {
       // 登入（auth）已寫 _userName；未登入的旁路連線（observer/測試）用 playerSeq 暫名
       mgr.setUserName(s, s._userName ?? `player${s._playerSeq ?? ''}`);
@@ -263,7 +263,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       const room = mgr.roomOf(s);
       const pkt = build5002(kind, 0, name, 0, text);
       if (room) mgr.broadcast(room, 5002, pkt);
-      else for (const o of allSessions) if ((o as any)._lobbyEntered) mgr.sendTo(o, 5002, pkt);
+      else for (const o of allSessions) if (o._lobbyEntered) mgr.sendTo(o, 5002, pkt);
     },
     // 9232（空）加入小遊戲 → 問答示範鏈廣播房內（r34 item 16；真 server 由遊戲模式驅動，MVP 以 9232 觸發）
     9232: (_op, _p, s) => {
@@ -313,7 +313,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       const roomKind = dv.getUint32(0, true);
       const name = cstr(p, 4, 15);
       dbg(`[invite] 4003 kind=${roomKind} inviter="${inviter}" -> "${name}"`);
-      const target = [...allSessions].find((x) => (x as any)._userName === name);
+      const target = [...allSessions].find((x) => x._userName === name);
       if (target) mgr.sendTo(target, 6039, u32le(0));
     },
     // 4005 房內玩家列表邀請（[char15 name]）→ 同 4003（6039 彈窗）
@@ -323,7 +323,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       if (!inviter || p.length < 15) return;
       const name = cstr(p, 0, 15);
       dbg(`[invite] 4005 inviter="${inviter}" -> "${name}"`);
-      const target = [...allSessions].find((x) => (x as any)._userName === name);
+      const target = [...allSessions].find((x) => x._userName === name);
       if (target) mgr.sendTo(target, 6039, u32le(0));
     },
     // 4001 大廳好友視窗邀請（[u32 targetIdx][u32 0]=8B）/ 4017 遊戲內邀請（[char16 name]）— MVP 僅記錄
@@ -382,7 +382,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       const pkt = build5002(scKind, 0, sender, 0, text);
       const room = mgr.roomOf(s);
       if (room) mgr.broadcast(room, 5002, pkt);
-      else for (const o of allSessions) if ((o as any)._lobbyEntered) mgr.sendTo(o, 5002, pkt);
+      else for (const o of allSessions) if (o._lobbyEntered) mgr.sendTo(o, 5002, pkt);
     },
     // 6343 公會聊天（r35 逐行定案 sub_45B170 kind2：[char15 text][u8 (a2[0]!=0) if v5==1]=15/16B）
     // → 5002 kind2 廣播（kind 語義 MVP 假設；真 guild channel 未實作）
@@ -395,7 +395,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       const room = mgr.roomOf(s);
       const pkt = build5002(2, 0, name, 0, text);
       if (room) mgr.broadcast(room, 5002, pkt);
-      else for (const o of allSessions) if ((o as any)._lobbyEntered) mgr.sendTo(o, 5002, pkt);
+      else for (const o of allSessions) if (o._lobbyEntered) mgr.sendTo(o, 5002, pkt);
     },
     // 6345 密語（sub_45B170 kind4：[char15][u8 if v5==1]=15/16B；r68：S→C kind3 顯示=T_INFO_DATA_025+
     // T_MSG_MATCH_036 已雙端驗證；C→S 15B 來源分流——room 側=6331 確認存的對象名、大廳側=輸入事件+9 文字）

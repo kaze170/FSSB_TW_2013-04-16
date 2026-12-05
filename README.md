@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r114）
+## 現況（r115）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -62,7 +62,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   `npm run soak:endurance` standalone／r111 重啟韌性——SIGTERM 零 stale online／r112 config 矩陣——
   13 實例＋anticheat 硬不變量釘死＋bind 碰撞 fail-fast／r113 P2P deep soak——
   relay fan-out byte-exact＋football 狀態機 log 契約＋真 30s sweep／r114 盤點——
-  club 回繞 PK 碰撞＋shutdown 重入修復＋埠表＋SessionCtx 候選）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100
+  club 回繞 PK 碰撞＋shutdown 重入修復＋埠表／r115 型別債收斂——
+  ~35 處 as any 歸零（TcpSession 顯式欄位＋冗餘 destroy 刪除））＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100
   `server/opnames/audit_docs.py` 7 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭）
   ＋**一鍵總閘 `npm run verify`**（r109：21 階段全電池——bootstrap 環境自癒＋smoke
   node/bun＋replay node/bun＋fsdissect 53 斷言＋live node/bun ×2＋soak ×5＋alive/p2p/kick；

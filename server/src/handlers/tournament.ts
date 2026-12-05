@@ -16,7 +16,7 @@
 // NOTE: C→S→S→C pairing below is an MVP demo chain (all response opcodes are
 // client-bound per A.5); real-server sequencing needs 実機 capture.
 
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { cstr, concat, strField, u32le } from '../codec/wire.ts';
 import { dbg } from '../net/log.ts';
 
@@ -92,7 +92,7 @@ export const build8421 = new Uint8Array(0);
 
 // ---------- C→S handlers（23 op；payload 逐欄 Capstone 定案） ----------
 
-export function tournamentHandlers(getName: (s: any) => string): Record<number, PacketHandler> {
+export function tournamentHandlers(getName: (s: TcpSession) => string): Record<number, PacketHandler> {
   const log = (tag: string, msg: string) => dbg(`[${tag}] ${msg}`);
   const dv = (p: Uint8Array, off: number) => new DataView(p.buffer, p.byteOffset + off).getUint32(0, true);
   const teamOf = (key: number) => teams.find(t => t.key === key);

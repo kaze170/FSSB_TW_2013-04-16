@@ -3,6 +3,7 @@
 
 import { u32le } from '../codec/wire.ts';
 import { dbg } from '../net/log.ts';
+import type { TcpSession } from '../transport/tcpSession.ts';
 import { RoomManager, type Room, type RoomMember } from '../state/rooms.ts';
 import { store } from '../state/store.ts';
 import {
@@ -34,7 +35,7 @@ export function sendGameSync(mgr: RoomManager, room: Room): void {
 }
 
 /** r81 P2-12: 進場同步的 rejoin unicast 變體——同內容只送給剛接回的 session（其餘成員狀態不變）。 */
-export function sendGameSyncTo(mgr: RoomManager, s: any, room: Room): void {
+export function sendGameSyncTo(mgr: RoomManager, s: TcpSession, room: Room): void {
   const entries = [...room.members.entries()];
   for (const [i, [mName]] of entries.entries()) {
     mgr.sendTo(s, 6140, build6140(i, i + 1, mName));
@@ -49,11 +50,11 @@ export function sendGameSyncTo(mgr: RoomManager, s: any, room: Room): void {
 
 // ---------- lobby entry bundle（一次） ----------
 
-export function selfStateOf(mgr: RoomManager, s: any) {
+export function selfStateOf(mgr: RoomManager, s: TcpSession) {
   return { name: mgr.metaOf(s).userName ?? '', ...store.profile() };
 }
 
-export function ensureLobbyEntry(s: any, mgr: RoomManager, allSessions?: Set<any>): void {
+export function ensureLobbyEntry(s: TcpSession, mgr: RoomManager, allSessions?: Set<TcpSession>): void {
   if (s._lobbyEntered) return;
   s._lobbyEntered = true;
   s.send(5057);                        // T_EVENT_LOGIN_01 進入頻道完成
@@ -65,10 +66,10 @@ export function ensureLobbyEntry(s: any, mgr: RoomManager, allSessions?: Set<any
   s.send(8713, build8713(store.channels()));
   s.send(5203, build5203(store.flags()));
   s.send(15014, build15014([]));   // 公告清單（r34 item 16；MVP 空 n=0）
-  s.send(6300, build6300(store.friendListOf((s as any)._userName ?? '')));   // 好友批次名單（§13.4 item 10；r73 owner 維度）
+  s.send(6300, build6300(store.friendListOf(s._userName ?? '')));   // 好友批次名單（§13.4 item 10；r73 owner 維度）
   // 信箱資料（r39/r40 定案）：6301 訊息庫重建 + 6302 禮物庫批次（信箱 UI 讀 state+1376/+1380；
   // r75 起走 mailsFor(owner)——6310 寫信的收件信僅收件人可見）
-  const myMails = store.mailsFor((s as any)._userName ?? '');
+  const myMails = store.mailsFor(s._userName ?? '');
   s.send(6301, build6301Mails(myMails.filter((m) => !m.gift && !m.clubId)));   // r93: kind=2 不入訊息庫
   s.send(6302, build6302Gifts(myMails.filter((m) => !!m.gift)));
   // 特殊服裝店（layer90）清單批次（r40 翻案：原 6741 誤記 → 6773；ingest 後 client 回 6065 ACK）
@@ -80,7 +81,7 @@ export function ensureLobbyEntry(s: any, mgr: RoomManager, allSessions?: Set<any
   if (allSessions) {
     const pkt = build6340(store.friends()[0]);
     for (const o of allSessions) {
-      if (o !== s && (o as any)._lobbyEntered) mgr.sendTo(o, 6340, pkt);
+      if (o !== s && o._lobbyEntered) mgr.sendTo(o, 6340, pkt);
     }
   }
 }
@@ -102,7 +103,7 @@ export function roomListRecord(r: Room): Parameters<typeof build3002>[0] {
   };
 }
 
-export function sendRoomListEntry(mgr: RoomManager, s: any, r: Room): void {
+export function sendRoomListEntry(mgr: RoomManager, s: TcpSession, r: Room): void {
   mgr.sendTo(s, 3002, build3002(roomListRecord(r)));
 }
 

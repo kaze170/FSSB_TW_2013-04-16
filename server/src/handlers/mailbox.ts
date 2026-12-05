@@ -9,7 +9,7 @@
 // CInterfaceLayer_SpecialClothesShop +2800/+2812 list，隨後 C→S 6065 空 ACK；6741 客端無綁定）。
 // 信箱 UI 資料源 = 6301（訊息庫 state+1376 重建）/6302（禮物庫 state+1380 批次）（r39/r40）。
 // 新禮物推播 = 6315（41B → layer36 cmd3(sub=1) 刷新禮物庫＋自動 6307 開首信）。
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import type { Mail } from '../state/seed.ts';
 import { store } from '../state/store.ts';
 import { concat, cstr, strField, u16le, u8, u32le } from '../codec/wire.ts';
@@ -125,7 +125,7 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
     //   [u8 2][u8 flag][u8 n]+ids（flag：0=訊息庫 1376／1=禮物庫 1380，取首筆刪除信的種類；
     //   全數未知/不可見 → n=0 不回）。r42「逐 id 回內容」為誤讀，wire 解析不變。
     6316: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const ids = [...p.subarray(Math.min(p.length, 2))].map((x) => x & 0xff);
       if (ids.length === 0) { log(s, `6316 delete empty sel user="${me}"`); return; }
       let flag: 0 | 1 = 0;
@@ -142,17 +142,17 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
     },
     // 6307 [u8 id] 禮物/當前頁籤開信 → 6306/6308 內容
     6307: (_op, p, s) => {
-      openMail(s, p.length >= 1 ? p[0] & 0xff : -1, (s as any)._userName ?? '');
+      openMail(s, p.length >= 1 ? p[0] & 0xff : -1, s._userName ?? '');
     },
     // 6305（r75 定案）[u32 id] 訊息頁籤開信（sub_7B3720 庫 1376 記錄首 dword=id）→ 6306/6308
     6305: (_op, p, s) => {
       const id = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
-      openMail(s, id, (s as any)._userName ?? '');
+      openMail(s, id, s._userName ?? '');
     },
     // 6309（r75 定案）[u32 id] 領禮（button_receive_gift）→ claimed 落庫＋5202 [0][id]；
     //   非禮物信/未知 id → 不回（5202 flag!=0 為 client 靜默忽略路徑）
     6309: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const id = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
       const m = id >= 0 ? mailById(id, me) : undefined;
       if (!m || !m.gift) { log(s, `6309 claim rejected id=${id} user="${me}" (no gift mail)`); return; }
@@ -164,7 +164,7 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
     //   [u8 kind][char15 to][char21 title][u16 len][char text[len]]
     //   → mails 落庫（sender=_userName）；收件人在線 → 推 6314 新信通知（41B）
     6310: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       if (p.length < 39) { log(s, `6310 short ${p.length}B — ignored`); return; }
       const to = cstr(p, 1, 15);
       const title = cstr(p, 16, 21);

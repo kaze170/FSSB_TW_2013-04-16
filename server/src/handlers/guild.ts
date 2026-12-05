@@ -1,7 +1,7 @@
 // Guild (Club) family (spec §9.11) + MVP club model. §13.4 item 12.
 // S→C: 6441 member list / 6443 second list / 6446 info / 6451 join result /
 //      6453 kick-dissolve notice / 6457 state change / 6009 join response (39B).
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import type { ClubMember, ClubSearch } from '../state/seed.ts';
 import { store } from '../state/store.ts';
 import { concat, cstr, strField, u8, u32le } from '../codec/wire.ts';
@@ -77,7 +77,7 @@ export function build6009(result: number, name: string, clubId: number, oword = 
 export function guildHandlers(): Record<number, PacketHandler> {
   function log(msg: string): void { dbg(`[guild] ${msg}`); }
   /** 我的公會視角回應（6440/6456 共用）：6446 info + 6441 名單。 */
-  function sendMyClub(s: any, me: string): void {
+  function sendMyClub(s: TcpSession, me: string): void {
     const club = store.myClub(me);
     s.send(6446, build6446(0, club.clubId, club.name, club.memberCount, club.leader, club.notice));
     s.send(6441, build6441(club.members, club.notice));
@@ -87,7 +87,7 @@ export function guildHandlers(): Record<number, PacketHandler> {
     //   [u32 clubId=*(this+63)][u8 kind]（0=層初始化、1=滾輪上頁、2=滾輪下頁）[asciiz name=當前搜尋字串]
     //   → 6446 info + 6441 名單（owner 有會用真會；未入會回退 seed 展示會）
     6440: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const clubId = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
       const kind = p.length >= 5 ? p[4] : -1;
       const name = p.length >= 6 ? cstr(p, 5) : '';
@@ -105,7 +105,7 @@ export function guildHandlers(): Record<number, PacketHandler> {
     //   [char17 name][u8 jointype（1=公開/2=審核）][u8 len][asciiz url][u8 len][asciiz intro]
     //   → clubs+club_members 落庫（建會者=會長 grade1）→ 6451(clubName, result=1) + 6009(1, clubName, newId)
     6450: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const name = p.length >= 17 ? cstr(p, 0, 17) : '';
       if (!me || !name) { log(`6450 create rejected user="${me}" name="${name}"`); return; }
       const jointype = p.length >= 18 ? p[17] : 0;
@@ -121,15 +121,15 @@ export function guildHandlers(): Record<number, PacketHandler> {
     },
     // 6452（空）退會（r76 落庫）→ 移除成員列；最後一名離開連會刪除 → 6457 kind0（T_MSG_CLUB_075 離開）
     6452: (_op, _p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const r = store.leaveClub(me);
       log(`6452 leave user="${me}" -> removed=${r.removed} clubDeleted=${r.clubDeleted} -> 6457 kind=0`);
       s.send(6457, build6457(0));
     },
     // 6456（r76 定案，送出端 sub_639C80/sub_7338A0）＝我的公會資訊刷新（空 payload）→ 6446 + 6441
     6456: (_op, _p, s) => {
-      log(`6456 refresh user="${(s as any)._userName ?? ''}" -> 6446 + 6441`);
-      sendMyClub(s, (s as any)._userName ?? '');
+      log(`6456 refresh user="${s._userName ?? ''}" -> 6446 + 6441`);
+      sendMyClub(s, s._userName ?? '');
     },
   };
 }

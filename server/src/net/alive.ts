@@ -9,15 +9,15 @@ export const ALIVE_OPCODE = 20000;
 export const ALIVE_SEND_PERIOD_MS = 12_000;
 export const ALIVE_TIMEOUT_MS = 120_000;
 
-export class AliveManager {
+export class AliveManager<S extends { send: (op: number, payload?: Uint8Array) => void; lastAliveAt: number }> {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private sessions: Set<{ send: (op: number, payload?: Uint8Array) => void; lastAliveAt: number }>;
-  private kick: (s: any) => void;
+  private sessions: Set<S>;
+  private kick: (s: S) => void;
   private log: (msg: string) => void;
   private now: () => number;
   constructor(
-    sessions: Set<{ send: (op: number, payload?: Uint8Array) => void; lastAliveAt: number }>,
-    kick: (s: any) => void,
+    sessions: Set<S>,
+    kick: (s: S) => void,
     log: (msg: string) => void = () => {},
     now: () => number = Date.now,   // 注入時鐘供測試（integration 7.8）
   ) {

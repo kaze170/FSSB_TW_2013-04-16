@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r114）
+## 狀態（r115）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -308,6 +308,13 @@ npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫�
   無 user-input 插值（唯一模板 = MATCH_CAP 常數）／observer·INNER_CAPACITY·RING·ALIVE period 皆
   named 常數／seed 集中單模組（r82 目標達成）／SIGINT 已接／guild channel 未實作與 router no-handler
   佔位皆既有文檔化決策。verify **24 階段**綠（530s））。
+  r115 型別債收斂輪（r114 首選候選）：**~35 處 `(s as any)` → 0**——app 動態欄位進 TcpSession 顯式欄位
+  （`_sessionId?: string`〔`user#ts#rand`〕／`_userName?`／`_ip=''`／`_lobbyEntered=false`／`_playerSeq?`〔盤點掃描
+  漏網，收斂時 tsc 抓出〕）；**冗餘 destroy 覆寫刪除**（index/observer 的 `(session as any).destroy = () =>
+  sock.destroy()` 與 constructor 注入完全相同＝死碼；alive kick 改公開 `terminate()`）；**AliveManager 泛型化**
+  （`AliveManager<S extends {send; lastAliveAt}>`——S 結構推斷，integration fake sessions 仍相容）；13 檔簽名
+  `Set<any>`/`s: any` → `TcpSession`（lobby/roomView/rejoin/tournament/router/auth）；殘餘 as any = store.ts
+  sqlite row 合法轉型。回歸：tsc 0／smoke 全套件 PASS／soak-restart 綠／verify **24 階段 ALL GREEN**（531s）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

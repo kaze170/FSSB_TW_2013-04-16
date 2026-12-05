@@ -16,7 +16,7 @@
 //   6348 = 刪除 ACK（發送方）：[char15] → 自好友清單移除 + T_MSG_FRIEND_032
 //   6336 = 被刪除通知（對端）：[char15] → 自好友清單移除 + T_MSG_FRIEND_005
 //   6350 = 解除黑名單通知：[char15] → 自黑名單移除 + T_MSG_FRIEND_034（MVP 由重加好友隱式達成，不主動送）
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { concat, strField, u8, u32le, cstr } from '../codec/wire.ts';
 import type { FriendInfo } from '../state/seed.ts';
 import { store } from '../state/store.ts';
@@ -112,7 +112,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
     // 6067 [u32 src][u32 a][u32 b] = 12B 社群視窗開啟 ACK → 8322 區間表 + 6302 禮物庫批次
     6067: (_op, p, s) => {
       const src = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       dbg(`[friend] 6067 window-open ack src=${src} user="${me}" -> 8322 + 6302gifts`);
       s.send(8322, build8322(store.ranges()));
       s.send(6302, build6302Gifts(store.mails().filter((m) => !!m.gift)));
@@ -120,7 +120,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
 
     // 6385 0B 名單重整請求（sub_624070 等 5 處）→ 6300 名單 + 8322 區間表 + 6302 禮物庫
     6385: (_op, _p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       dbg(`[friend] 6385 refresh user="${me}" -> 6300(${store.friendListOf(me).length}) + 8322 + 6302gifts`);
       s.send(6300, build6300(store.friendListOf(me)));
       s.send(8322, build8322(store.ranges()));
@@ -129,7 +129,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
 
     // 6335 [char15] 加好友 → 6344 結果（2=成功 18B / 3=無效 4=已是好友）；對端在線推 6340 新友卡
     6335: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const name = cstr(p);
       const level = store.characterLevel(name) ?? 1;
       if (!me || !name || name === me) {
@@ -152,7 +152,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
 
     // 6347 [char15] 加入黑名單 → 6346(2+level)=17B；對端好友邊解除並推 6336
     6347: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const name = cstr(p);
       if (!me || !name || name === me) {
         dbg(`[friend] 6347 block user="${me}" name="${name}" -> 6346(3) invalid`);
@@ -169,7 +169,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
 
     // 6349 [char15] 刪除好友 → 6348 ACK（發送方）+ 對端在線推 6336（被刪通知）
     6349: (_op, p, s) => {
-      const me = (s as any)._userName ?? '';
+      const me = s._userName ?? '';
       const name = cstr(p);
       if (!me || !name) {
         dbg(`[friend] 6349 delete user="${me}" name="${name}" -> ignored (empty)`);

@@ -1,7 +1,7 @@
 // auth/lobby MVP handlers (spec §13.4 item 3 + §9.1).
 // 1031/1003/1023 → 1004 success（完整結構）→ 1497 app-layer flag=0。
 
-import type { PacketHandler } from '../transport/tcpSession.ts';
+import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { parseErrReport, recordErrReport, errReportLog } from '../net/alive.ts';
 import {
   buildLogin1004, buildLoginError, LOGIN_ERR,
@@ -20,34 +20,34 @@ export const APP_LOGIN_OK = 1497; // [u32 already]：!=0 → client T_MSG_NET_04
 // S→C 1004 [i32 −18]（4B；T_MSG_ENTH_001）——客端（lobby/room 兩 dispatcher 行為一致）
 // 設重連旗標 +0x19C1=1＋sub_C6E5C0 斷線＋清空重建——server 端 50ms 後關閉舊連線
 // （延遲確保 −18 幀先沖出 socket）；room 中的舊 session 關閉時由 handleLeave 走正常清房。
-const onlineByName = new Map<string, any>();
+const onlineByName = new Map<string, TcpSession>();
 
 /** session 關閉時解除同名註冊（index.ts close hook 呼叫）。 */
-export function dropAuthSession(s: any): void {
+export function dropAuthSession(s: TcpSession): void {
   for (const [name, sess] of onlineByName) if (sess === s) onlineByName.delete(name);
 }
 
 /** r73 P1-6：按名查線上 session（好友寫操作對端推送用）；離線/未登入 → undefined。 */
-export function onlineSession(name: string): any | undefined {
+export function onlineSession(name: string): TcpSession | undefined {
   return onlineByName.get(name);
 }
 
-function handleLoginCert(op: number, payload: Uint8Array, s: any): void {
+function handleLoginCert(op: number, payload: Uint8Array, s: TcpSession): void {
   const { cert37, userName } = parseLoginCert(payload);
   // r71 P0-2: 持久化——accounts(cert 原樣/last_ip)→characters(同名單角)→sessions(online)
-  const accountId = store.upsertAccount(userName, payload, (s as any)._ip ?? '');
+  const accountId = store.upsertAccount(userName, payload, s._ip);
   const charId = store.upsertCharacter(userName, accountId);
   const sessionId = `${userName}#${Date.now()}#${(Math.random() * 1e9) | 0}`;
-  (s as any)._sessionId = sessionId;
-  store.insertSession(sessionId, accountId, charId, (s as any)._ip ?? '');
+  s._sessionId = sessionId;
+  store.insertSession(sessionId, accountId, charId, s._ip);
   const old = onlineByName.get(userName);
   if (old && old !== s) {
     info(`[auth] duplicate login "${userName}" -> old session 1004(${LOGIN_RECONNECT_KICK}) + close`);
     try { old.send(1004, buildLoginError(LOGIN_RECONNECT_KICK)); } catch { /* 舊 session 已死則略 */ }
-    setTimeout(() => { try { (old as any).destroy?.(); } catch { /* ignore */ } }, config.kickCloseDelayMs);
+    setTimeout(() => { try { old.terminate(); } catch { /* ignore */ } }, config.kickCloseDelayMs);
   }
   onlineByName.set(userName, s);
-  (s as any)._userName = userName; // r25: lobby/room 顯示名
+  s._userName = userName; // r25: lobby/room 顯示名
   info(`[auth] ${op} cert=${payload.length}B user="${userName}" -> 1004 + 1497(0)`);
   s.send(1004, buildLogin1004({
     userName, userGrade: 1, cashPoints: 100000,

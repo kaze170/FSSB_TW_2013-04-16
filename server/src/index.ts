@@ -35,8 +35,8 @@ if (process.argv.includes('--help')) {
 }
 const { port: PORT, p2pPort: P2P_PORT, observerPort: OBS_PORT, dbPath: DB_PATH } = config;
 
-const sessions = new Set<any>();
-const alive = new AliveManager(sessions, (s) => (s as any).destroy(), (m) => info(`[alive] ${m}`));
+const sessions = new Set<TcpSession>();
+const alive = new AliveManager(sessions, (s) => s.terminate(), (m) => info(`[alive] ${m}`));
 alive.start();
 
 // 觀戰通道（§11）：第二 TCP＋同握手；比賽 broadcast 鏡像成 9005 串流（r51）
@@ -52,7 +52,7 @@ const router = new Router().register(roomHandlers(roomMgr, sessions)).register(m
   .register(tournamentHandlers((s) => roomMgr.metaOf(s).userName ?? ''));
 // r71 P0-1: store 模式顯示（DB_PATH 檔案 db / :memory:）＋P0-2 ALIVE touch 接線
 info(`[store] ${DB_PATH ? `file db: ${DB_PATH}` : ':memory: (set DB_PATH for persistence)'}`);
-router.onAliveTouch = (s2: any) => { if (s2._sessionId) store.touchSession(s2._sessionId); };
+router.onAliveTouch = (s2: TcpSession) => { if (s2._sessionId) store.touchSession(s2._sessionId); };
 
 
 const server = createServer((sock: Socket) => {
@@ -62,15 +62,14 @@ const server = createServer((sock: Socket) => {
     router.dispatch,
     (m) => dbg(`[session ${sock.remoteAddress}:${sock.remotePort}] ${m}`),
   );
-  (session as any).destroy = () => sock.destroy();
-  (session as any)._ip = sock.remoteAddress;
+  session._ip = sock.remoteAddress ?? '';   // r115: 原 destroy 覆寫＝冗餘（constructor 已注入同一 sock.destroy）
   sessions.add(session);
   sock.on('data', (buf: Buffer) => session.onData(new Uint8Array(buf)));
   sock.on('error', () => {});
   sock.on('close', () => {
     sessions.delete(session);
     dropAuthSession(session);                 // r61: 重連族註冊表解除（同帳二登 kick 用）
-    if ((session as any)._sessionId) store.closeSession((session as any)._sessionId);  // r71 P0-2
+    if (session._sessionId) store.closeSession(session._sessionId);  // r71 P0-2
     handleDisconnect(roomMgr, sessions, session); // r81 P2-12: 斷線分流（playing=ghost 保留席位；其餘=離場清房）
   });
   dbg(`[server] connection from ${sock.remoteAddress}:${sock.remotePort}`);
@@ -119,7 +118,7 @@ function shutdown(): void {
   // r111: socket 'close' hooks never fire on process.exit——持連 session 的 DB row
   // 若不在此收尾將永遠 state='online'（重啟後 stale 行）。逐 session 落庫後再關 db。
   for (const s of sessions) {
-    try { if ((s as any)._sessionId) store.closeSession((s as any)._sessionId); } catch { /* noop */ }
+    try { if (s._sessionId) store.closeSession(s._sessionId); } catch { /* noop */ }
   }
   try { store.close(); } catch { /* noop */ }
   process.exit(0);
