@@ -1843,7 +1843,7 @@ r43 記 44 為當時較嚴口徑）。下表為高頻未解者的定性紀錄（
 | **40001** | 11 | **`[u32 1/2/3][u32 arg][u32 −1]` = 12B（r50 三站交叉定案）** | 反外掛/launcher 外部通道：首欄＝子命令 1/2/3，第二欄＝呼叫端參數，尾欄恆 −1；log-and-ignore |
 | **6428/6445** | 10/4 | — | club 清單翻頁對（`sub_65E250` 同站雙發）；MVP 具名 log |
 | **1003/1023** | 9/9 | 1003=`[16B][u32][char21]`、1023=`[u32][char21]`（**r50 多站交叉確認**：2/3 呼叫點逐欄吻合） | 登入系列（1031 同站）；**MVP 自 r24 起真處理**（auth.ts 1003=246B/1023=230B → 1004＋1497；r43 表誤標 log-and-ignore，r49 訂正） |
-| **5001** | 8 | `[u32 kind(0/2/3)][u32 len][asciiz 指令]` | **ClubLobby 斜線指令**（`//` 前綴 → `sub_5E8D70`，字串經 `sub_585E40` 過濾）；MVP 具名 log＋解碼 |
+| **5001** | 8/23+ | **`[u32 kind][char15 target（kind==3）][u32 len][asciiz text]`（r77 翻案定案）** | **聊天/密語主通道**（`sub_5E8D70`，11 呼叫端全查；kind 3=密語＝UI `//名字 訊息` 解析、0=大廳/2=公會/12=隊伍廣播無 name 欄；6330/6343/6345 降級副訊號）——r44「斜線指令」定性訂正；§9.5 詳解 |
 | **6766/6812/7093** | 8/8/8 | 6812=**空 payload**；**7093＝就緒/請求旗標族（r50 三站訂正：`[u32 1]` 4B（sub_823C60 UI）與 `[u16 1]` 2B（room 週期 tick sub_808DB0）變體，值皆 1——r47「含 float」係 Hex-Rays 變數重用誤讀）**；6766=師徒 UI 觸發（gate `state+2370=1`，`T_MSG_MENTOR_001` 同站） | 商城/活動 UI 互動；log-and-ignore |
 | **6073** | 7 | 小 | 房間內小型操作族；MVP 具名 log |
 | **8043** | 7 | 16B0＋23B blob＋u32(this+500)＋u32(視窗) = 47B | **創角流程**（`sub_668200` CreateChar_Special1）；MVP 跳過創角（1004 直進大廳）→ log |
@@ -2217,7 +2217,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r77）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
+> **實作狀態（r78）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2454,6 +2454,7 @@ interleaved 6000 packets: OK
 | 121 | **P1-7 信箱寫操作（r75）** | §9.12 C→S 表翻案＋4 新行（6305/6309/6310/6727；6316＝button_del_choice 刪除勾選——原「分頁列表請求」誤讀，wire 解析不變）＋§9.14.1 計數（mailbox 4→8，總 97＋ALIVE＝98）＋§13.3 mails v4（recipient/claimed）、mailbox.ts handlers 重寫（6316→刪除＋6317；6305 開信；6309 領禮→**5202 [0][id]** 新 builder；6310 寫信→mails 落庫＋收件人在線推 6314；6727 log）＋store.ts mailsFor/deleteMail/claimMail/insertMail（id u8 回繞）＋mails.recipient 欄（舊庫 PRAGMA ALTER 遷移）＋lobby 進場 6301/6302/6773 改 mailsFor(owner)（收件信僅收件人可見）＋test-mailbox flows 重寫＋e2e-live 信箱段重寫（compose id4→Bob 6314→開信→刪除釋放 id＝雙跑冪等） | **RE 定案**：6316 三送出點全在 button_del_choice（r42 誤讀翻案）；6309＝button_receive_gift [u32 id]→5202（flag==0 → slot160(7)＋旗標時 client 回 6221；flag!=0 靜默忽略——失敗不回幀）；6310 兩副本（kind 0/1）；6305/6727＝訊息/公會頁籤開信（u32 id）。**MVP**：重領允許（SQLite changes 冪等；client 按鈕領後自停用＝不可觀察路徑）；seed 信全程不動（live 冪等靠 compose→delete 釋放 id）。offline 14 套＋typecheck 0＋live **195 checks** ×2（node+bun 檔案 db） |
 | 122 | **P1-8 公會持久化（r76）** | §9.11 公會族 C→S 定案表（6440 清單/翻頁 kind 0/1/2、6444 搜尋 [u8 len][name]、**6450 建會翻案** [char17 name][jointype][url][intro]——原「入會申請」誤讀、6452 退會、6456 刷新 sub_639C80/sub_7338A0）＋§13.3 clubs v4（url/join_type）、store.ts clubById/myClubId（**seed 展示會不可寫**——MIN(id) 排除，6450 只建新會無入會 op，seed 成員列永不動）/myClub/createClub（id=MAX+1、建會者 grade1）/leaveClub（空會自刪）、guild.ts handlers 重寫（6440/6456 → myClub(owner) 視角 6446+6441；6444 名稱帶入 6443；6450 真建會；6452 真退會）、test-guild flows 重寫（建會→myClub 斷言→搜尋 n=2→退會→seed 回退）、e2e-live 公會段重寫（pre-cleanup 6452×2＋動態 clubId＋leave 釋放） | **RE 定案**：6450＝建會視窗（combo_jointype＋textinput_url/intro 為證）；6440 kind 1/2＝滾輪翻頁（sub_639970 呼叫點 case 522 ±120）。**MVP 語義決策**：會籍寫操作僅針對自建會（myClubId 排除 seed MIN(id) 會）——seed 成員名與登入角色撞名（Alice/Bob/Carol）不致 seed 漂移；建會者＝會長 grade1；最後成員退會 → 會自動刪除。offline 14 套＋typecheck 0＋live **195 checks** ×2（node+bun 檔案 db）＋soak ×2 |
 | 123 | **P1-9 密語路由（r77）** | §9.5 翻案：**C→S 聊天/密語主通道＝5001**（sub_5E8D70 @0x005E8D70，11 呼叫端全查；密語 kind3＝[u32 3][char15 target][u32 textLen][asciiz text]，UI＝"//名字 訊息" @sub_652190 0x00303965；kind 0=大廳/2=公會/12=隊伍無 name 欄）；6330/6343/6345 降級副訊號（guard receiver==0&&flag==0 不送——r26「6330=一般文字」誤讀）；lobby.ts 5001 真 handler（kind3 → onlineByName 精準投遞 5002 kind3 [sender][text]，離線靜默、發送者無回幀；kind0/2/12 → 5002 kind1/2/4 廣播）＋misc.ts 5001 佔位退役（r73 跨檔覆蓋教訓重演——misc 註冊序覆蓋 room handler） | **RE 鏈**：button_chat_whisper → sub_648BE0 輸入框預填 "//name" → byte_11B13F0 記憶對象；"//" 解析 strncpy(Str+2, first_space) 後 sub_5E8D70(3, text, name)。§15.5 #4「文字路由待實機」**結案**。offline test-room＋live 206 ok ×2（node+bun）＋smoke 14 ×2＋typecheck 0＋soak ×2 |
+| 124 | **Opcode 全命名總表（r78）** | 附錄 C 新增：C.1 子 opcode／旗標枚舉 34 族（5002 kind/6300 type/6331 subkind/6009 錯誤表/6451/6457/6446/6450/5202/6317/6310/6316/信箱 UI 子分派 0–7/6017/6110/5314/5051/5504/6741/8306/6383/40001/8713/32118/1497/1004/8370/8400/20005/3007/15301）＋C.2 全量命名 749 op（FAMILY_VERB_NOUN；通道 TCP/P2P/OBS 同號異通道標記；〔定案〕97 handler／〔語義〕其餘）＋C.3 覆蓋統計；§9.10 5001 舊「斜線指令」行訂正為 r77 語義 | **交叉確認**（產生器斷言＋腳本複查）：MD row-key 聯集 692 op 100% 命名、97 handlers⊆C.2 且模組歸屬由 router 組合導出、名稱唯一（0 撞名）、枚舉載體 op 皆存在、TOC 15=15、語義抽樣對照 server 代碼（6316/6450/5001/6335/6457 全符合） |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
@@ -3391,3 +3392,811 @@ E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器
 | 32118 | 0x7D76 | 949 | C6E650 | 0x000044AD60, 0x000044C5E0, 0x000044F1D0 … |
 | 40001 | 0x9C41 | 11 | C6E600 | 0x0000AE7560, 0x0000AE7680, 0x0000AE77A0 … |
 | 40002 | 0x9C42 | 2 | C6E600 | 0x0000702D30, 0x0000825E40 |
+
+## 附錄 C：Opcode 全命名總表（r78）
+
+> **命名層**＝本文件所有已表格化 opcode（§9/§10/§11/附錄 A/B 聯集，**692** 個 row-key；另信箱 UI 子分派 0–7 歸 C.1）的唯一命名來源。
+> 名稱慣例：`FAMILY_VERB_NOUN` 大寫蛇式；前綴＝家族（HS_/AUTH_/NET_/ROOM_/INVITE_/CHAT_/MAIL_/FRIEND_/CLUB_/GB_/TOUR_/GAME_/VS_/MG_/OBS_/P2P_/META_/UI_/SYS_）。
+> **通道**：TCP＝大廳/房間/遊戲 TCP 分派器；P2P＝ENet 內層應用（§10.2/A.4，**與 TCP 同號異通道**，如 1000–1245、6701–6737）；OBS＝觀戰通道（§11）。
+> 附錄 B 的送出點清單為跨通道紀錄，不作通道判準。**來源**：〔定案〕＝server 具名 handler＋§9 語義交叉核對；〔語義〕＝MD 表列語義（未實作）。簡述欄＝MD 表列原文節錄（核心 op 由 §9 專節覆寫）。
+
+### C.1 子 opcode／旗標枚舉總表
+
+| 載體 | 家族 | 值枚舉 |
+|---|---|---|
+| 5002 CHAT_EVENT kind | 聊天事件種類（§9.5 r39/r68） | 1=NORMAL 一般(textscroll_chat)、2=CLUB 公會("(Club:%s) %s")、3=WHISPER 密語(T_INFO_DATA_025+T_MSG_MATCH_036 帶 sender)、4=TEAM "%s : %s"、5=SYSTEM(T_MSG_CHAT_001, payload 帶 extra u32)、0/9=隊伍頻道過濾(≥6人房 textscroll_chat_team) |
+| 6300 FRIEND_LIST type | 好友清單批次種類（§9.9 r73） | 1/5=好友表、4=黑名單表 |
+| 6331 FRIEND_NOTIFY flag/subkind | 好友通知種類（§9.9/附錄） | 0=T_MSG_FRIEND_004 確認彈窗(10s 倒數, 回調13)、1=開聊天頁籤、2/3/4=各種彈窗；payload [u8 flag][15B name][subkind==1: +u8×2+u32×2] |
+| 6344 FRIEND_ADD_RESULT r2 | 加好友結果（§9.9 r73） | 2=好友容器插 {status=5,online=0}；r2=18B status5 |
+| 6346 FRIEND_BAN_RESULT r2 | 黑名單結果（§9.9 r73） | 2=黑名單容器插 {status=4,online=0}；r2=17B status4 |
+| 6009 CLUB_JOIN_RESULT result | 入會回應/錯誤表（§9.9 r30） | 0=彈窗路徑、−41=帶尾 blob 201B、負值=錯誤表(−38…−1→LEAGUE/CLUB/MATCH_* 訊息表)、1=成功 |
+| 6451 CLUB_CREATE_RESULT result | 建會/申請結果訊息（§9.11） | 0=T_MSG_CLUB_001、1=002、2=無訊息、3=004、4=005；0/3/4 啟用 button_myclub |
+| 6457 CLUB_STATE kind | 公會狀態變更（§9.11） | 0=離開(T_MSG_CLUB_075)、1=CLUB_010、2=CLUB_042(延遲2s)、3=CLUB_079、4=CLUB_080＋停用 button_myclub |
+| 6446 CLUB_INFO kind | 公會資訊形態（§9.11） | 0=基本、1=尾加 [u32×5] 補充塊 |
+| 6450 CLUB_CREATE jointype | 建會加入型（§9.11 r76） | 1=公開、2=審核 |
+| 5202 MAIL_CLAIM_RESULT flag | 領禮結果（§9.12 r75） | 0=成功(slot160 處理)、!=0=client 靜默忽略（失敗不回幀）；payload [u32 flag][u32 id] |
+| 6317 MAIL_DELETED_LIST flag | 刪除回執庫別（§9.12 r75） | 0=訊息庫1376、1=禮物庫1380；payload [2][flag][n]+ids |
+| 6310 MAIL_COMPOSE kind | 寫信 UI 副本（§9.12 r75） | 0/1=兩 UI 副本（分頁來源） |
+| 6316 MAIL_DELETE_CHECKED wire | 刪除勾選列（§9.12 r75） | [u8 a][u8 b][u8 sel]×n——sel=勾選列索引 |
+| §9.12 信箱 UI 子分派 kind（無 wire，client 內部） | 信箱庫 1376/1380 子分派（§9.12） | 0=純文字信、1=禮物信、2=刪除信、3=刷新＋自動開信、4=選取遮罩(無S→C載體)、5=戰績/錦標賽板、6=公會邀請信、7=領禮結果 |
+| 6315 MAIL_GIFT_NOTIFY rec | 新禮物記錄欄（§9.12） | 0x30B: kind@0/id@4/sender@9/title@24 |
+| 6017 ROOM_USERLIST kind | 房間列表形態（§9.13） | 1=一般房列表、2=錦標賽隊伍（15301 回應） |
+| 6110 ROOM_MEMBER_DATA 形態 | 進房成員資料兩形態（§9.3） | 159B(room 內)/155B(大廳) |
+| 5314 EVENT_NOTICE type | 事件公告類型（§9.7） | u32@0 ∈ −1 後 1..9（jump 表九 case） |
+| 5051 SYSTEM_ANNOUNCE | 系統公告分支（§9.7） | code==−2→彈窗；含 SYSTEMTIME→聊天捲動公告 |
+| 5504 GM_NOTICE code | GM 廣播分支（§9.7） | code==−10→T_MSG_GM_001 彈窗＋this+172=1 |
+| 6741 S2C_LOOSE_LIST type | 無綁定清單類型（§9.4 r40） | 1=12×u32/筆、2=5×u32/筆 |
+| 8306 EVENT_BOARD kind | 事件看板分支（§9.4） | kind==130→sub_5ECD30(type)、type==32→… |
+| 6383 HS_EVENT_ROUTE sub | HackShield 事件子碼（§9.9.1） | 0x1C040→HS_023、0x1C041→HS_024、0x1C042→HS_025(cmd2)、0xE904000C→… |
+| 40001 ANTICHEAT_CMD subcmd | 反外掛通道子命令（§9.14.1 r50） | 1/2/3＋[u32 arg][u32 −1]；log-and-ignore |
+| 8713 EVENT_FLAGS wire | 旗標批次（§9.2） | [u16 n]{[u16 idx][u16 val]} |
+| 32118 SOCK_ERR_REPORT wire | socket 錯誤報告（Misc） | [u16 op][u32 sent][u32 WSAerr]；32100/32101→重組 32118、32106/32107/32109→P2P 同族 |
+| 1497 HS_CERT_CHALLENGE | 握手挑戰（§1） | [u32 already]；!=0 → T_MSG_NET_048 斷線 |
+| 1004 AUTH_LOGIN_RESULT code | 登入結果碼（§9.1） | −18→T_MSG_ENTH_001＋斷線、−19→ENTH_002、其他→T_MSG_MENTOR_* |
+| 8370 TOUR_ENTER_RESULT | 錦標賽進入結果（A.5） | 0=成功（state+96=roomID…）、失敗→錯誤彈窗 |
+| 8400 TOUR_PHASE_SWITCH | 賽程階段（A.5） | prev==2 且 new==3→singleton+204=1；phase 1/2/… 版式 |
+| 20005 P2P_ALIVE | P2P 活性偵測（§10.2） | (this+39)++ % 50000 與 peer 值互換 |
+| 3007 ROOM_JOIN flags | 加入房間旗標（§9.3.0） | quickFlag=0 指定房 roomKey；spectate=(layer+161==2) |
+| 15301 TOUR_READY_TOGGLE | 錦標賽準備開關（§9.3.2） | 回 6017 kind2 |
+
+### C.2 全量命名總表
+
+| opcode | hex | 通道 | 名稱 | 來源 | server | 簡述（MD 表列） |
+|---|---|---|---|---|---|---|
+| 10 | 0x000A | TCP | **HS_PLAIN_BEGIN** | 〔語義〕 | — | 握手首幀：plain 明文 8B 頭（opcode 10），啟動對稱金鑰協商（§1） |
+| 12 | 0x000C | TCP | **HS_CERT_SUBMIT** | 〔定案〕 | auth | 握手：cert 送出（PLAIN，172B 認證塊接力；§1/§9.1） |
+| 209 | 0x00D1 | P2P | **P2P_ENET_TAG_A** | 〔語義〕 | — |  |
+| 210 | 0x00D2 | P2P | **P2P_ENET_TAG_B** | 〔語義〕 | — |  |
+| 1000 | 0x03E8 | P2P | **P2P_LOGIN_FWD** | 〔語義〕 | — | 玩家登錄轉發（ sub_A5B4A0(key) 對照本地清單） |
+| 1001 | 0x03E9 | P2P | **P2P_STATE_FWD** | 〔語義〕 | — | 玩家狀態轉發 |
+| 1003 | 0x03EB | TCP | **AUTH_LOGIN** | 〔定案〕 | auth | 0x00005F5330, 0x0000623490, 0x0000636F30 … |
+| 1004 | 0x03EC | TCP | **AUTH_LOGIN_RESULT** | 〔語義〕 | — | **code −18/−19 → 重連**（ [ret+0x19C1]=1 (=6593)＋ sub_C6E5C0 ＋清空重… |
+| 1007 | 0x03EF | P2P | **P2P_STATE_7** | 〔語義〕 | — |  |
+| 1008 | 0x03F0 | P2P | **P2P_STATE_8** | 〔語義〕 | — |  |
+| 1009 | 0x03F1 | P2P | **P2P_STATE_9** | 〔語義〕 | — |  |
+| 1011 | 0x03F3 | P2P | **P2P_STATE_11** | 〔語義〕 | — |  |
+| 1012 | 0x03F4 | P2P | **P2P_STATE_12** | 〔語義〕 | — |  |
+| 1013 | 0x03F5 | P2P | **P2P_STATE_13** | 〔語義〕 | — |  |
+| 1015 | 0x03F7 | P2P | **P2P_GATE** | 〔語義〕 | — | 狀態轉發（gate 11B6A68） |
+| 1016 | 0x03F8 | P2P | **P2P_STATE_NAMED** | 〔語義〕 | — | 帶名稱的狀態轉發 |
+| 1017 | 0x03F9 | P2P | **P2P_STATE_17** | 〔語義〕 | — |  |
+| 1018 | 0x03FA | P2P | **P2P_STATE_18** | 〔語義〕 | — |  |
+| 1019 | 0x03FB | P2P | **P2P_STATE_19** | 〔語義〕 | — |  |
+| 1020 | 0x03FC | P2P | **P2P_STATE_20** | 〔語義〕 | — |  |
+| 1021 | 0x03FD | P2P | **P2P_POS_VEL** | 〔語義〕 | — | 位置/速度轉發 |
+| 1022 | 0x03FE | P2P | **P2P_POS_SYNC** | 〔語義〕 | — | 位置（抽驗逐行吻合） |
+| 1023 | 0x03FF | TCP | **AUTH_LOGIN_NOIP** | 〔定案〕 | auth | 0x00005F5330, 0x0000623490, 0x0000636F30 … |
+| 1024 | 0x0400 | TCP | **ROOM_DISPATCH_NOOP** | 〔語義〕 | — | 空函式 no-op |
+| 1025 | 0x0401 | P2P | **P2P_STATE_25** | 〔語義〕 | — |  |
+| 1026 | 0x0402 | P2P | **P2P_STATE_26** | 〔語義〕 | — |  |
+| 1027 | 0x0403 | P2P | **P2P_STATE_27** | 〔語義〕 | — |  |
+| 1028 | 0x0404 | P2P | **P2P_STATE_28** | 〔語義〕 | — |  |
+| 1031 | 0x0407 | TCP | **AUTH_CERT_LOGIN** | 〔定案〕 | auth | 認證登入 172B（§9.1：state+1412/1416/3860/3864/4057/1457/1527 + key "A187FC0631150D53"） |
+| 1032 | 0x0408 | P2P | **P2P_STATE_32** | 〔語義〕 | — |  |
+| 1033 | 0x0409 | P2P | **P2P_STATE_33** | 〔語義〕 | — |  |
+| 1034 | 0x040A | P2P | **P2P_STATE_34** | 〔語義〕 | — |  |
+| 1035 | 0x040B | P2P | **P2P_STATE_35** | 〔語義〕 | — |  |
+| 1038 | 0x040E | P2P | **P2P_APP_1038** | 〔語義〕 | — |  |
+| 1040 | 0x0410 | P2P | **P2P_STATE_40** | 〔語義〕 | — |  |
+| 1041 | 0x0411 | P2P | **P2P_STATE_41** | 〔語義〕 | — |  |
+| 1043 | 0x0413 | P2P | **P2P_STATE_43** | 〔語義〕 | — |  |
+| 1060 | 0x0424 | P2P | **P2P_STATE_60** | 〔語義〕 | — |  |
+| 1101 | 0x044D | P2P | **P2P_TEAM_DIST** | 〔語義〕 | — | 隊伍分佈（名單） |
+| 1102 | 0x044E | P2P | **P2P_SLOT_LOOKUP** | 〔語義〕 | — | 讀 idx → 玩家槽位查找（ this+24 陣列、 this+40 數） |
+| 1103 | 0x044F | P2P | **P2P_APP_1103** | 〔語義〕 | — | 讀字串 → 逐玩家寫 (i+12,i+8[,i+20]) 對（成員列表廣播） |
+| 1200 | 0x04B0 | P2P | **P2P_APP_1200** | 〔語義〕 | — | 狀態機 gate this+1552 ∈ {2,3} （暫停/回合控制） |
+| 1230 | 0x04CE | P2P | **P2P_APP_1230** | 〔語義〕 | — | **轉譯重送為 1231**（同值） |
+| 1240 | 0x04D8 | P2P | **P2P_APP_1240** | 〔語義〕 | — | **轉譯重送為 1241** |
+| 1242 | 0x04DA | P2P | **P2P_APP_1242** | 〔語義〕 | — | 轉發模板 |
+| 1243 | 0x04DB | P2P | **P2P_APP_1243** | 〔語義〕 | — | **→NOP**：gate v6==11、v7 ∈ {2,16,28,34}（事件碼）→ this+108=0 |
+| 1244 | 0x04DC | P2P | **P2P_APP_1244** | 〔語義〕 | — |  |
+| 1245 | 0x04DD | P2P | **P2P_APP_1245** | 〔語義〕 | — | **→NOP**： this+192=0 ； this+264==1 → sub_A59150 （回合收尾） |
+| 1300 | 0x0514 | P2P | **P2P_APP_1300** | 〔語義〕 | — | 球體陣列（2×16B 結構 ctor） |
+| 1301 | 0x0515 | P2P | **P2P_APP_1301** | 〔語義〕 | — | **→NOP**：球權 this+216(word)=v ＋ this+218=1 |
+| 1302 | 0x0516 | P2P | **P2P_NOOP** | 〔語義〕 | — | **no-op**（ return a1 ） |
+| 1304 | 0x0518 | P2P | **P2P_APP_1304** | 〔語義〕 | — | **轉譯重送為 1305** |
+| 1497 | 0x05D9 | TCP | **HS_CERT_CHALLENGE** | 〔語義〕 | — | S→C 握手挑戰 [u32 already]（16B 幀；already!=0 → NET_048 斷線） |
+| 1501 | 0x05DD | TCP | **NET_CLOSE_NOTIFY** | 〔語義〕 | — | T_MSG_NET_048 彈窗＋ sub_5E0F20(…,1) （網路錯誤） |
+| 1502 | 0x05DE | TCP | **NET_SERVER_FULL** | 〔語義〕 | — | T_MSG_ENTH_012 彈窗 |
+| 1503 | 0x05DF | TCP | **NET_ENTRANCE_CLOSED** | 〔語義〕 | — |  |
+| 1504 | 0x05E0 | TCP | **NET_LAYER_CMD** | 〔語義〕 | — | 0x0000602FC0 |
+| 3001 | 0x0BB9 | TCP | **ROOM_ENTER** | 〔定案〕 | room | 0x0000713560, 0x0000713B10 |
+| 3003 | 0x0BBB | TCP | **ROOM_LEAVE** | 〔定案〕 | room | 0x000060A9C0, 0x000060AD60, 0x00006B1BC0 … |
+| 3005 | 0x0BBD | TCP | **ROOM_LIST_REQ** | 〔定案〕 | room | 0x0000655180, 0x00007121C0, 0x00007125E0 |
+| 3007 | 0x0BBF | TCP | **ROOM_JOIN** | 〔定案〕 | room | 0x0000648920, 0x000069F880, 0x00007127C0 … |
+| 3008 | 0x0BC0 | TCP | **ROOM_JOIN_RESULT** | 〔語義〕 | — | 錯誤碼（0/−21 分支） |
+| 3015 | 0x0BC7 | TCP | **ROOM_QUICK_C** | 〔語義〕 | — | 0x000089E960 |
+| 3407 | 0x0D4F | TCP | **MATCH_RECORD_REQ** | 〔定案〕 | auth | 0x0000727FB0, 0x000072BBB0 |
+| 3408 | 0x0D50 | TCP | **FRIEND_LIST_MD5** | 〔語義〕 | — |  |
+| 3450 | 0x0D7A | TCP | **LOBBY_CMD_3450** | 〔語義〕 | — | 0x0000709BA0 |
+| 3460 | 0x0D84 | TCP | **LOBBY_CMD_3460** | 〔語義〕 | — | 0x0000648260, 0x0000709D20, 0x000083F450 |
+| 3501 | 0x0DAD | TCP | **GB_LIST_TAB** | 〔語義〕 | — | 0x0000901440, 0x00009031D0 |
+| 3503 | 0x0DAF | TCP | **GB_CAT_REQ_A** | 〔語義〕 | — | 0x00006254E0, 0x00008FB9A0 |
+| 3505 | 0x0DB1 | TCP | **GB_CAT_REQ_B** | 〔語義〕 | — | 0x00006255B0, 0x0000722E10, 0x00008FB660 … |
+| 3507 | 0x0DB3 | TCP | **GB_PAGE_QUERY** | 〔語義〕 | — | 翻頁/查詢（帶上次 3506 的 pageToken） |
+| 3509 | 0x0DB5 | TCP | **GB_UI_A** | 〔語義〕 | — | 0x00008FB730 |
+| 3511 | 0x0DB7 | TCP | **GB_UI_B** | 〔語義〕 | — | 0x00008FB7E0 |
+| 3514 | 0x0DBA | TCP | **GB_STATE_RESET** | 〔語義〕 | — | sub_44AF40()+16=−1、+24/28/32=0 重置＋ sub_8B3350 ——**A.2 轉發 3514 … |
+| 3515 | 0x0DBB | TCP | **GB_SCORE_NOTIFY** | 〔語義〕 | — | state+7300 != −1 → layer5 cmd78 |
+| 4001 | 0x0FA1 | TCP | **INVITE_FROM_LOBBY** | 〔定案〕 | room | 大廳好友視窗邀請（ sub_808DB0 內，送後隱藏 button_invite / button_teaminvite … |
+| 4002 | 0x0FA2 | TCP | **INVITE_RESET** | 〔語義〕 | — | **flag==0 → 全重置鏈**（vt+92 呼叫＋ sub_97E270 ＋ sub_A38A50 gate→ thi… |
+| 4003 | 0x0FA3 | TCP | **INVITE_CMD** | 〔定案〕 | room | 0x00006B2D10, 0x0000825E40, 0x000082DBC0 … |
+| 4005 | 0x0FA5 | TCP | **INVITE_FROM_ROOM** | 〔定案〕 | room | 房內玩家列表邀請（ sub_82DBC0 ；記錄+66 名稱、stride 18） |
+| 4006 | 0x0FA6 | TCP | **ROOM_STATE_PUSH** | 〔語義〕 | — |  |
+| 4010 | 0x0FAA | TCP | **ROOM_LIST_DATA** | 〔語義〕 | — |  |
+| 4014 | 0x0FAE | TCP | **ROOM_KICKED_NOTIFY** | 〔語義〕 | — |  |
+| 4015 | 0x0FAF | TCP | **ROOM_GAME_CMD** | 〔語義〕 | — | 遊戲層（gate state+4740==0 才送；語義低信心） |
+| 4016 | 0x0FB0 | TCP | **ROOM_LOOKUP_NAME** | 〔語義〕 | — | sub_57B310 名字查找 → sub_53F550 |
+| 4017 | 0x0FB1 | TCP | **INVITE_BY_NAME** | 〔定案〕 | room | 遊戲內邀請（ sub_57B2B0(user,a2) 用戶記錄+20 名稱） |
+| 4018 | 0x0FB2 | TCP | **ROOM_LOOKUP_GO** | 〔語義〕 | — | 查找 → sub_53F550(…,0,0) ＋ sub_A388F0 |
+| 4129 | 0x1021 | TCP | **GAME_KEY_W** | 〔語義〕 | — | 遊戲中 'w' 快捷（gate dword_11B6900、state+4760!=2、state+4740==0） |
+| 4130 | 0x1022 | TCP | **HOST_CMD_45** | 〔語義〕 | — | → layer5 cmd45；0 → sub_A387D0 刷新 |
+| 4131 | 0x1023 | TCP | **HOST_TICK** | 〔語義〕 | — | CLogicLayer_Host this+240 倒數歸零（主機週期觸發） |
+| 4132 | 0x1024 | TCP | **HOST_CMD_48** | 〔語義〕 | — | !=0 → cmd48；==0 → layer72 cmd0＋interface 鏈 |
+| 5001 | 0x1389 | TCP | **CHAT_SEND** | 〔定案〕 | room | C→S 聊天/密語主通道（r77 翻案；§9.5：kind 3 密語 [u32 3][char15 target][u32 len][text]） |
+| 5002 | 0x138A | TCP | **CHAT_EVENT** | 〔語義〕 | — | S→C 聊天事件 [u32 kind][u8 flag][kind==5? u32][char15 sender][u32][text]（§9.5；C.1 kind 枚舉） |
+| 5014 | 0x1396 | TCP | **CHAT_MODE_OPEN** | 〔語義〕 | — | this+245=1 ＋ sub_A58D50 （聊天模式開） |
+| 5015 | 0x1397 | TCP | **CHAT_ROTATE** | 〔語義〕 | — | 輪轉計數： ++this+248 == state+4752 → this+248=0 、 this+244=1 、 thi… |
+| 5031 | 0x13A7 | TCP | **SHOUT_CMD_A** | 〔語義〕 | — | 0x00005E8BC0 |
+| 5032 | 0x13A8 | TCP | **SHOUT_RESULT** | 〔語義〕 | — | → cmd49（layer60/52/5 gate） |
+| 5033 | 0x13A9 | TCP | **SHOUT_MODE_SET** | 〔語義〕 | — | 0x00005E9060, 0x0000693B40 |
+| 5034 | 0x13AA | TCP | **SHOUT_ERR_POPUP** | 〔語義〕 | — | T_MSG_SHOUT_008/010/011/012 彈窗族 |
+| 5041 | 0x13B1 | TCP | **SHOUT_CMD_B** | 〔語義〕 | — | 0x000068E700, 0x0000721C60 |
+| 5042 | 0x13B2 | TCP | **SHOUT_LAYER_ROUTE** | 〔語義〕 | — | mode128 → layer52 cmd52，否則 layer5 cmd52 |
+| 5043 | 0x13B3 | TCP | **SHOUT_CMD_C** | 〔語義〕 | — | 0x0000746100 |
+| 5046 | 0x13B6 | TCP | **CHAT_CHANNEL_PROC** | 〔語義〕 | — | state+5332=1；14 欄統計 → layer5 slot160(56) |
+| 5051 | 0x13BB | TCP | **SYSTEM_ANNOUNCE** | 〔語義〕 | — | code==-2 → 彈窗；含 SYSTEMTIME → 聊天捲動（公告） |
+| 5057 | 0x13C1 | TCP | **CHANNEL_ENTRY_DONE** | 〔語義〕 | — |  |
+| 5060 | 0x13C4 | TCP | **LOBBY_CMD_5060** | 〔語義〕 | — | 0x000074EDD0, 0x000082DBC0, 0x00008B66C0 … |
+| 5201 | 0x1451 | TCP | **MAIL_UI_PRE** | 〔語義〕 | — | 0x00006245F0 |
+| 5202 | 0x1452 | TCP | **MAIL_CLAIM_RESULT** | 〔語義〕 | — | T_MSG_CLUB_064 字串組裝 |
+| 5203 | 0x1453 | TCP | **EVENT_FLAG_BATCH** | 〔語義〕 | — | 活動/公告旗標批次：f0→state+6697、f2→+6699、f3→+6698＋NOTICE_008 banner（ s… |
+| 5205 | 0x1455 | TCP | **GIFT_FLAG_SET** | 〔語義〕 | — | !=0 → sub_5B8D00(…,1) |
+| 5314 | 0x14C2 | TCP | **EVENT_NOTICE** | 〔語義〕 | — | **type 分派事件公告**：type=u32@0（−1 後 1..9，jump 表 0x601e18 九 case），各… |
+| 5315 | 0x14C3 | TCP | **EVENT_CMD_A** | 〔語義〕 | — | 0x0000714E00, 0x0000AB39D0 |
+| 5316 | 0x14C4 | TCP | **EVENT_CMD_B** | 〔語義〕 | — | 0x0000714D50, 0x0000AB3920 |
+| 5318 | 0x14C6 | TCP | **HEARTBEAT** | 〔語義〕 | — | 心跳（§ Misc）；router fallback log |
+| 5503 | 0x157F | TCP | **ROOM_KICK** | 〔定案〕 | room | 0x0000702D30, 0x0000825E40, 0x0000A9C920 |
+| 5504 | 0x1580 | TCP | **GM_NOTICE** | 〔語義〕 | — | gate dword_11B68EC ；code==-10 → T_MSG_GM_001（cmd3）＋this+172=1（… |
+| 5505 | 0x1581 | TCP | **LOBBY_CMD_5505** | 〔語義〕 | — | 0x0000702D30 |
+| 5507 | 0x1583 | TCP | **LOBBY_CMD_5507** | 〔語義〕 | — | 0x0000702D30 |
+| 5509 | 0x1585 | TCP | **UI_CMD_5509** | 〔語義〕 | — | 0x00006111E0 |
+| 5552 | 0x15B0 | TCP | **TIME_SYNC** | 〔語義〕 | — | sub_9ABB90(node+4, v) ＝**延遲量測節點（同 room 5552 sub_A37EE0 ）** |
+| 5555 | 0x15B3 | TCP | **NOTICE_ADS** | 〔語義〕 | — |  |
+| 5562 | 0x15BA | TCP | **SYS_POPUP** | 〔語義〕 | — | mode gate → layer60 sub_5F15E0 / layer62 |
+| 6006 | 0x1776 | TCP | **ROOM_UI_CMD** | 〔語義〕 | — | 0x00007120E0 |
+| 6007 | 0x1777 | TCP | **CHAR_SLOT_FLAG** | 〔語義〕 | — |  |
+| 6008 | 0x1778 | TCP | **ROOM_CMD** | 〔語義〕 | — | 0x00006233C0, 0x0000631400 |
+| 6009 | 0x1779 | TCP | **CLUB_JOIN_RESULT** | 〔語義〕 | — | **入會回應/錯誤表**：−38/−37/−36/−35/−34/−32/−31→LEAGUE_012/020/019/01… |
+| 6010 | 0x177A | TCP | **CHAR_UI_CMD** | 〔語義〕 | — | 0x0000623930, 0x0000623A30, 0x0000631E60 … |
+| 6012 | 0x177C | TCP | **LOBBY_UI_CMD** | 〔語義〕 | — | 0x00006DB7A0, 0x0000714EF0, 0x000074C180 … |
+| 6013 | 0x177D | TCP | **CHAR_CREATE_RESULT** | 〔語義〕 | — | 角色建立結果（ T_MSG_CHAR_002 ； [u32 kind] ，kind==1 → 彈窗） |
+| 6016 | 0x1780 | TCP | **ROOM_UI_CMD2** | 〔語義〕 | — | 0x0000711D60 |
+| 6017 | 0x1781 | TCP | **ROOM_USERLIST** | 〔語義〕 | — | CInterfaceLayer_Room::Process_RoomUserList （room user list UI，… |
+| 6018 | 0x1782 | TCP | **ROOM_CMD2** | 〔語義〕 | — | 0x0000811900, 0x0000AAE060 |
+| 6020 | 0x1784 | TCP | **TEAM_CHANGE** | 〔定案〕 | room | 0x00008120C0 |
+| 6021 | 0x1785 | TCP | **PRACTICE_ROOM_ERR** | 〔語義〕 | — | 練習房錯誤（ T_MSG_PRACTICEROOM_ERR_02/03 ） |
+| 6022 | 0x1786 | TCP | **MATCH_START_REQ** | 〔定案〕 | room | 0x0000812240, 0x00008BC4A0, 0x00008CC5E0 … |
+| 6024 | 0x1788 | TCP | **ROOM_SYNC_A** | 〔語義〕 | — | 0x0000A2AF90 |
+| 6028 | 0x178C | TCP | **ROOM_SYNC_B** | 〔語義〕 | — | 0x0000A489A0 |
+| 6029 | 0x178D | TCP | **ROOM_SYNC_C** | 〔語義〕 | — | 0x0000A2BCC0 |
+| 6030 | 0x178E | TCP | **ROOM_DETAIL** | 〔語義〕 | — |  |
+| 6031 | 0x178F | TCP | **ROOM_UI_CMD3** | 〔語義〕 | — | 0x00006E9BA0, 0x00008125D0, 0x0000AAE300 |
+| 6032 | 0x1790 | TCP | **ROOM_UI_CMD4** | 〔語義〕 | — | 0x00008126A0, 0x00008127A0, 0x0000A955D0 |
+| 6034 | 0x1792 | TCP | **ROOM_UI_CMD5** | 〔語義〕 | — | 0x0000811E20, 0x0000AACCD0 |
+| 6035 | 0x1793 | TCP | **ROOM_CMD3** | 〔語義〕 | — | 0x0000935240 |
+| 6036 | 0x1794 | TCP | **ROOM_NOOP** | 〔語義〕 | — | 空函式＝no-op |
+| 6038 | 0x1796 | TCP | **ROOM_UI_CMD6** | 〔定案〕 | room | 0x000045A560, 0x0000469980, 0x0000639D30 … |
+| 6039 | 0x1797 | TCP | **ROOM_EVENT** | 〔語義〕 | — | sub_A6C560 |
+| 6040 | 0x1798 | TCP | **ROOM_INVITE_UI** | 〔語義〕 | — | 0x000082DAF0 |
+| 6041 | 0x1799 | TCP | **ROOM_MAP_INFO** | 〔語義〕 | — | 地圖資訊（ text_map / Stage%d ） |
+| 6044 | 0x179C | TCP | **ROOM_CMD4** | 〔語義〕 | — | 0x0000646280, 0x0000713470 |
+| 6046 | 0x179E | TCP | **ROOM_PUSH_A** | 〔定案〕 | room | 0x0000812240, 0x0000AADED0 |
+| 6053 | 0x17A5 | TCP | **ROOM_CMD5** | 〔語義〕 | — | 0x000081BD40, 0x0000A95C90 |
+| 6054 | 0x17A6 | TCP | **ROOM_PASSWORD** | 〔語義〕 | — | 房間密碼（ textinput_roompass / T_MSG_CHAR_005 ） |
+| 6056 | 0x17A8 | TCP | **LEVELUP_BONUS** | 〔語義〕 | — | T_MSG_LEVELUP_BONUS 格式化彈窗（升等獎勵） |
+| 6058 | 0x17AA | TCP | **UI_CMD_6058** | 〔語義〕 | — | 0x00007F7BF0 |
+| 6059 | 0x17AB | TCP | **UI_CMD_6059** | 〔語義〕 | — | → getLayer(13) cmd5 |
+| 6060 | 0x17AC | TCP | **UI_STATE_SET** | 〔語義〕 | — | state+128 = 4 狀態切換＋layer5 |
+| 6061 | 0x17AD | TCP | **UI_OPEN_BACKPACK** | 〔定案〕 | misc | 0x0000457080, 0x0000463520, 0x0000646020 … |
+| 6063 | 0x17AF | TCP | **UI_CMD_6063** | 〔語義〕 | — | 0x00006DB870, 0x000074C250, 0x0000AF9340 |
+| 6065 | 0x17B1 | TCP | **MAIL_UNREAD_PROBE** | 〔定案〕 | mailbox | 0x00006BCD20, 0x0000725140, 0x000074C040 … |
+| 6067 | 0x17B3 | TCP | **FRIEND_GIFT_LIB_REQ** | 〔定案〕 | friend | 0x0000643C50, 0x00006DB690, 0x0000711C50 … |
+| 6069 | 0x17B5 | TCP | **ROOM_LEAVE_EX** | 〔定案〕 | room | 0x000045AF10, 0x00004658E0, 0x00004798E0 … |
+| 6070 | 0x17B6 | TCP | **ITEM_NOTIFY** | 〔語義〕 | — | 道具通知（ T_MSG_ITEM_010/024 ） |
+| 6073 | 0x17B9 | TCP | **ROOM_MINI_OPS** | 〔定案〕 | misc | 0x0000456890, 0x0000462BE0, 0x00006D0820 … |
+| 6077 | 0x17BD | TCP | **POINTS_UPDATE** | 〔語義〕 | — | 大廳側實作＝ memcpy(state+2496, a2+8, 4) （b@8→+2496）——與 §9.2 交叉一致 |
+| 6078 | 0x17BE | TCP | **UI_CMD_6078** | 〔語義〕 | — | 0x00005F5210 |
+| 6079 | 0x17BF | TCP | **UI_CMD_6079** | 〔語義〕 | — | 0x00006CA430, 0x00006DCC60, 0x0000AF27B0 |
+| 6080 | 0x17C0 | TCP | **CHAR_UI_6080** | 〔語義〕 | — | sub_621A30 |
+| 6081 | 0x17C1 | TCP | **UI_CMD_6081** | 〔語義〕 | — | 0x00005E9510 |
+| 6082 | 0x17C2 | TCP | **NET_ERR_009** | 〔語義〕 | — | gate state+4740!=128 && ( dword_11B69A8 ==0 ‖ sub_A01000(dword… |
+| 6084 | 0x17C4 | TCP | **ROOM_STORED_A** | 〔語義〕 | — | →state+4440/+4444（stored-only） |
+| 6085 | 0x17C5 | TCP | **UI_CMD_6085** | 〔語義〕 | — | 0x0000A48800 |
+| 6086 | 0x17C6 | TCP | **STRBUF_RESET** | 〔語義〕 | — | 腳本 call_straight_victory （ flt_11BB31C..324 ＋ dword_11BB334..3… |
+| 6089 | 0x17C9 | TCP | **UI_CMD_6089** | 〔語義〕 | — | 0x000083B7C0 |
+| 6093 | 0x17CD | TCP | **UI_CMD_6093** | 〔語義〕 | — | 0x00007BF320 |
+| 6095 | 0x17CF | TCP | **UI_CMD_6095** | 〔定案〕 | room | 0x000045F6D0, 0x00006C7E90 |
+| 6099 | 0x17D3 | TCP | **UI_CMD_6099** | 〔語義〕 | — | 0x000061E7A0 |
+| 6101 | 0x17D5 | TCP | **UI_OPEN_SKILLSHOP** | 〔定案〕 | misc | 0x0000457080, 0x0000463520, 0x00006460F0 … |
+| 6103 | 0x17D7 | TCP | **SHOP_CMD_A** | 〔語義〕 | — | 0x0000763C20, 0x000085A560 |
+| 6105 | 0x17D9 | TCP | **SHOP_CMD_B** | 〔語義〕 | — | 0x000085A640 |
+| 6107 | 0x17DB | TCP | **SHOP_CMD_C** | 〔語義〕 | — | 0x000085A730 |
+| 6110 | 0x17DE | TCP | **ROOM_MEMBER_DATA** | 〔語義〕 | — | S→C 進房成員資料兩形態 159B(room)/155B(lobby)（§9.3） |
+| 6113 | 0x17E1 | TCP | **SHOP_CMD_D** | 〔語義〕 | — | 0x0000763D00, 0x000085A840 |
+| 6115 | 0x17E3 | TCP | **SHOP_CMD_E** | 〔語義〕 | — | 0x0000763DD0, 0x00007AE380, 0x000085A8F0 |
+| 6117 | 0x17E5 | TCP | **SHOP_CMD_F** | 〔語義〕 | — | 0x0000766960 |
+| 6119 | 0x17E7 | TCP | **SHOP_CMD_G** | 〔語義〕 | — | 0x0000766A90 |
+| 6121 | 0x17E9 | TCP | **SHOP_CMD_H** | 〔定案〕 | room | 0x00005E9130, 0x0000A72440 |
+| 6122 | 0x17EA | TCP | **SHOP_EVENT** | 〔語義〕 | — | sub_A71A60 |
+| 6123 | 0x17EB | TCP | **SHOP_CMD_6123** | 〔語義〕 | — | 0x0000751F10 |
+| 6125 | 0x17ED | TCP | **SHOP_CMD_I** | 〔語義〕 | — | 0x0000746100, 0x0000751F10 |
+| 6127 | 0x17EF | TCP | **SHOP_CMD_J** | 〔語義〕 | — | 0x0000751F10 |
+| 6129 | 0x17F1 | TCP | **SHOP_CMD_K** | 〔語義〕 | — | 0x0000751F10 |
+| 6131 | 0x17F3 | TCP | **SHOP_CMD_L** | 〔語義〕 | — | 0x000083BCF0 |
+| 6132 | 0x17F4 | TCP | **SHOP_CMD_M** | 〔語義〕 | — |  |
+| 6133 | 0x17F5 | TCP | **ROOM_SELF_LIST** | 〔定案〕 | room | 0x000082DBC0, 0x0000A91D30 |
+| 6134 | 0x17F6 | TCP | **SHOP_CMD_N** | 〔語義〕 | — | 0x000061E480 |
+| 6135 | 0x17F7 | TCP | **CHAR_SELECTED_DONE** | 〔語義〕 | — |  |
+| 6140 | 0x17FC | TCP | **GAME_PLAYER_JOIN** | 〔語義〕 | — | **遊戲內玩家加入/更新**：name==state+4057 → sub_5806E0 建自己記錄；否則 sub_5793… |
+| 6141 | 0x17FD | TCP | **UI_CMD_6141** | 〔語義〕 | — | 0x0000823C60, 0x00008B8760, 0x00008C9120 … |
+| 6143 | 0x17FF | TCP | **UI_CMD_6143** | 〔語義〕 | — | 0x000082DBC0, 0x00008B66C0, 0x00008C7800 … |
+| 6144 | 0x1800 | TCP | **UI_CMD_6144** | 〔語義〕 | — | 裝備設定（ T_MSG_SETITEM_001/002 ） |
+| 6145 | 0x1801 | TCP | **UI_CMD_6145** | 〔語義〕 | — | 0x00008B8760, 0x00008C9120, 0x0000A80D40 |
+| 6147 | 0x1803 | TCP | **UI_CMD_6147** | 〔語義〕 | — | 0x000082DBC0, 0x00008B66C0, 0x00008C7800 |
+| 6149 | 0x1805 | TCP | **UI_CMD_6149** | 〔語義〕 | — | 0x0000745EF0 |
+| 6151 | 0x1807 | TCP | **UI_OPEN_RANKING** | 〔定案〕 | misc | 0x0000457080, 0x0000463520, 0x000063AEC0 … |
+| 6152 | 0x1808 | TCP | **RANK_CMD_A** | 〔語義〕 | — |  |
+| 6153 | 0x1809 | TCP | **RANK_CMD_B** | 〔語義〕 | — | 0x00007DEBA0, 0x00007E0390, 0x00007E2000 … |
+| 6154 | 0x180A | TCP | **RANK_RECORDS** | 〔語義〕 | — | vartexgroup_text_total/season_category （總計/賽季頁籤） |
+| 6157 | 0x180D | TCP | **RANK_CMD_C** | 〔語義〕 | — | 0x00007D4F70, 0x00007DED10, 0x00007E0500 … |
+| 6158 | 0x180E | TCP | **RANK_ITEM_XML** | 〔語義〕 | — | 排名獎勵道具顯示（ customize\item\c%d.xml / d%d%d.xml ） |
+| 6159 | 0x180F | TCP | **RANK_CMD_D** | 〔語義〕 | — | 0x00007D4E90 |
+| 6161 | 0x1811 | TCP | **RANK_CMD_E** | 〔語義〕 | — | 0x00007D9860 |
+| 6162 | 0x1812 | TCP | **RANK_CMD_F** | 〔語義〕 | — | 排名列表條目（ text_rank / text_club_name ） |
+| 6163 | 0x1813 | TCP | **RANK_CMD_G** | 〔語義〕 | — | 0x00007D9950 |
+| 6164 | 0x1814 | TCP | **RANK_CMD_H** | 〔語義〕 | — | 冠軍隊伍選擇（ sprite_selected_clubmark / button_rankerselect ） |
+| 6165 | 0x1815 | TCP | **RANK_CMD_I** | 〔語義〕 | — | 0x000072E480 |
+| 6166 | 0x1816 | TCP | **ITEM_XML_A** | 〔語義〕 | — | 公會主頁 |
+| 6167 | 0x1817 | TCP | **ITEM_XML_B** | 〔語義〕 | — | 0x00006383C0, 0x0000641790, 0x00006EE640 |
+| 6172 | 0x181C | TCP | **ITEM_CMD_A** | 〔語義〕 | — |  |
+| 6173 | 0x181D | TCP | **ITEM_CMD_B** | 〔語義〕 | — | 0x000081BD40 |
+| 6175 | 0x181F | TCP | **ITEM_CMD_C** | 〔語義〕 | — | 0x000081BD40 |
+| 6185 | 0x1829 | TCP | **ITEM_CMD_D** | 〔語義〕 | — | 0x0000837080, 0x0000AAF720 |
+| 6190 | 0x182E | TCP | **LOBBY_CMD_6190** | 〔語義〕 | — |  |
+| 6192 | 0x1830 | TCP | **LOBBY_CMD_6192** | 〔語義〕 | — |  |
+| 6197 | 0x1835 | TCP | **LOBBY_CMD_6197** | 〔語義〕 | — | 0x0000979240, 0x0000986C80, 0x0000A15760 … |
+| 6199 | 0x1837 | TCP | **LOBBY_PING_DATA** | 〔語義〕 | — |  |
+| 6200 | 0x1838 | TCP | **MAIL_UI_CMD** | 〔語義〕 | — | 0x00005EC450, 0x0000A2B4C0, 0x0000A47E60 |
+| 6201 | 0x1839 | TCP | **MAIL_UI_CMD2** | 〔語義〕 | — | 0x0000663280, 0x0000671560, 0x0000672A00 |
+| 6205 | 0x183D | TCP | **MAIL_CMD_A** | 〔語義〕 | — | 0x0000623E10, 0x000079DD80 |
+| 6206 | 0x183E | TCP | **CHAR_UI_CMD_6206** | 〔語義〕 | — |  |
+| 6211 | 0x1843 | TCP | **MAIL_CMD_B** | 〔語義〕 | — | 0x0000618C30 |
+| 6212 | 0x1844 | TCP | **CHAR_LOCK_DELETE** | 〔語義〕 | — |  |
+| 6213 | 0x1845 | TCP | **MAIL_CMD_C** | 〔語義〕 | — | 0x000073F650 |
+| 6221 | 0x184D | TCP | **MAIL_COMPOSE_REFRESH** | 〔定案〕 | misc | fire-and-forget 探測（client 只送不收）；MVP 具名 log |
+| 6222 | 0x184E | TCP | **MAIL_LAYER_ROUTE** | 〔語義〕 | — | 與 6383 同構：依 (this+104)+12 選 layer 60(==16)/52(==128)/5 |
+| 6300 | 0x189C | TCP | **FRIEND_LIST** | 〔語義〕 | — | **好友清單批次下發**：先 sub_5B75F0 / sub_5B7820 清空重建；type==4→ sub_5B761… |
+| 6301 | 0x189D | TCP | **MAIL_BOX_LIST** | 〔語義〕 | — | sub_A73C50 |
+| 6302 | 0x189E | TCP | **MAIL_GIFT_LIST** | 〔語義〕 | — | sub_A73E00 |
+| 6305 | 0x18A1 | TCP | **MAIL_OPEN_U32** | 〔定案〕 | mailbox | **訊息頁籤開信**（r75 定案；同 6307 語義、u32 欄；S→C 回 6306 內容） |
+| 6306 | 0x18A2 | TCP | **MAIL_OPEN_FWD0** | 〔語義〕 | — | 轉發 layer36 信箱層 slot160(0) |
+| 6307 | 0x18A3 | TCP | **MAIL_OPEN_U8** | 〔定案〕 | mailbox | 0x00007AB0D0, 0x00007AE380, 0x00007B0350 |
+| 6308 | 0x18A4 | TCP | **MAIL_OPEN_FWD1** | 〔語義〕 | — | 轉發 layer36 信箱層 slot160(1) |
+| 6309 | 0x18A5 | TCP | **MAIL_CLAIM_GIFT** | 〔定案〕 | mailbox | **領禮**（r75 定案；S→C 回 **5202** [u32 flag][u32 id] ，flag==0 → slo… |
+| 6310 | 0x18A6 | TCP | **MAIL_COMPOSE** | 〔定案〕 | mailbox | **寫信發送**（r75 定案；server 落庫＋收件人在線推 **6314**） |
+| 6311 | 0x18A7 | TCP | **MAIL_OPEN_FWD2** | 〔語義〕 | — | 轉發 Layer(34) slot160(0) |
+| 6314 | 0x18AA | TCP | **MAIL_NEW_NOTIFY** | 〔語義〕 | — | S→C 新信通知 41B 單筆（§9.12；6310 寫信後對線上收件人推送） |
+| 6315 | 0x18AB | TCP | **MAIL_GIFT_NOTIFY** | 〔語義〕 | — | **新禮物通知**：組 0x30 記錄 → sub_604340(state+1380 禮物清單, rec) ＋layer3… |
+| 6316 | 0x18AC | TCP | **MAIL_DELETE_CHECKED** | 〔定案〕 | mailbox | C→S 刪除勾選信（r75 翻案；[u8 a][u8 b][u8 sel]×n，三送出點 button_del_choice）→ 6317 |
+| 6317 | 0x18AD | TCP | **MAIL_DELETED_LIST** | 〔語義〕 | — | S→C 刪除回執 [2][flag][n]+ids（flag 0=訊息庫/1=禮物庫；§9.12 r75） |
+| 6330 | 0x18BA | TCP | **CHAT_SIG_ROOM** | 〔定案〕 | room | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6331 | 0x18BB | TCP | **FRIEND_NOTIFY** | 〔語義〕 | — | sub_A66810 |
+| 6335 | 0x18BF | TCP | **FRIEND_ADD** | 〔定案〕 | friend | 對端在線 → 推 **6340** 新友卡 {status=5, online=0} |
+| 6336 | 0x18C0 | TCP | **FRIEND_REMOVE_NOTIFY** | 〔語義〕 | — | **被刪除通知**：自好友清單移除該名（ sub_5B7530 →+1388）＋ T_MSG_FRIEND_005 彈窗（r… |
+| 6340 | 0x18C4 | TCP | **FRIEND_CARD_PUSH** | 〔語義〕 | — | sub_A665A0 |
+| 6341 | 0x18C5 | TCP | **FRIEND_FWD5** | 〔語義〕 | — | 轉發 layer36 信箱層 slot160(5)（商店層副本 sub_6DDD40 ） |
+| 6343 | 0x18C7 | TCP | **CHAT_SIG_CLUB** | 〔定案〕 | room | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6344 | 0x18C8 | TCP | **FRIEND_ADD_RESULT** | 〔語義〕 | — | **加好友結果**（r73 result enum）： 2 → 好友容器插 {status=5, online=0, ico… |
+| 6345 | 0x18C9 | TCP | **CHAT_SIG_WHISPER** | 〔定案〕 | room | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6346 | 0x18CA | TCP | **FRIEND_BAN_RESULT** | 〔語義〕 | — | **黑名單結果**（r73 定案）： 2 → **黑名單容器**插 {status=4, online=0, icon=0,… |
+| 6347 | 0x18CB | TCP | **FRIEND_BAN** | 〔定案〕 | friend | 0x0000657690, 0x00006F34B0, 0x0000739D00 … |
+| 6348 | 0x18CC | TCP | **FRIEND_DEL_NOTIFY** | 〔語義〕 | — | **刪除 ACK（發送方）**：自好友清單移除該名（ sub_5B7530 ）＋ T_MSG_FRIEND_032 彈窗（r… |
+| 6349 | 0x18CD | TCP | **FRIEND_DEL** | 〔定案〕 | friend | 0x0000657690, 0x00006F34B0, 0x0000739D00 … |
+| 6350 | 0x18CE | TCP | **FRIEND_ADD_NOTIFY** | 〔語義〕 | — | **解除黑名單通知**：自黑名單容器移除該名（ sub_5B7840 →+1400）＋ T_MSG_FRIEND_034 彈… |
+| 6351 | 0x18CF | TCP | **FRIEND_UI_A** | 〔語義〕 | — | 0x00006BCD20 |
+| 6352 | 0x18D0 | TCP | **FRIEND_FWD7** | 〔語義〕 | — | flag==0 → layer36 slot160(7,[u32])； dword_11B6A1C → sub_5E9460 |
+| 6353 | 0x18D1 | TCP | **FRIEND_UI_B** | 〔語義〕 | — | 0x00004592C0, 0x0000719360 |
+| 6355 | 0x18D3 | TCP | **FRIEND_UI_C** | 〔語義〕 | — | 0x00004593D0 |
+| 6357 | 0x18D5 | TCP | **FRIEND_UI_D** | 〔語義〕 | — | 0x000044C5E0, 0x000044F1D0 |
+| 6359 | 0x18D7 | TCP | **FRIEND_UI_E** | 〔語義〕 | — | 0x0000459490 |
+| 6361 | 0x18D9 | TCP | **FRIEND_UI_F** | 〔語義〕 | — | 0x00006BCD20 |
+| 6381 | 0x18ED | TCP | **GAMEBUF_ENQUEUE** | 〔語義〕 | — | 入工作佇列 dword_11B142C （緩衝 [u32 1][u32 state+7276][blob][GameID@+… |
+| 6382 | 0x18EE | TCP | **GAMEBUF_A** | 〔語義〕 | — | 0x00008D04B0, 0x0000A67EC0 |
+| 6383 | 0x18EF | TCP | **HS_EVENT_ROUTE** | 〔語義〕 | — | 0x1C040→HS_023、0x1C041→HS_024、0x1C042→HS_025（cmd2）、0xE904000C/… |
+| 6384 | 0x18F0 | TCP | **GAMEBUF_B** | 〔語義〕 | — | 0x0000A2F2D0 |
+| 6385 | 0x18F1 | TCP | **FRIEND_REFRESH** | 〔定案〕 | friend | 名單重整請求 → **r73 起真 handler**（回 6300+8322+6302 禮物庫） |
+| 6387 | 0x18F3 | TCP | **GAMEBUF_C** | 〔語義〕 | — | 0x00008D04B0, 0x0000A67EC0 |
+| 6390 | 0x18F6 | TCP | **HS_ROUTE_2** | 〔語義〕 | — | 114752→HS_023、114753→HS_024、114754→（無）、其他→HS_026（layer19） |
+| 6392 | 0x18F8 | TCP | **HS_DETECT_POPUP** | 〔語義〕 | — | layer19 popup T_MSG_HS_013（cmd13）＝偵測通知 |
+| 6393 | 0x18F9 | TCP | **HS_CMD** | 〔語義〕 | — | 0x0000615380 |
+| 6411 | 0x190B | TCP | **CLUB_WINDOW_OPEN** | 〔定案〕 | room | 0x0000457080, 0x0000463520, 0x00006D2230 … |
+| 6413 | 0x190D | TCP | **CLUB_WINDOW_CLOSE** | 〔定案〕 | room | 0x0000636530, 0x000063AEC0, 0x000063B720 … |
+| 6415 | 0x190F | TCP | **CLUB_WIN_CMD** | 〔語義〕 | — | — |
+| 6426 | 0x191A | TCP | **CLUB_UI_A** | 〔語義〕 | — | 0x000065E460, 0x0000791BE0 |
+| 6428 | 0x191C | TCP | **CLUB_UI_B** | 〔定案〕 | misc | 0x000065E250, 0x000067B7C0, 0x0000682290 … |
+| 6440 | 0x1928 | TCP | **CLUB_LIST_PAGE** | 〔定案〕 | guild | C→S 公會清單/翻頁（[u32 clubId][u8 kind 0/1/2][asciiz name]）→ 6446+6441 |
+| 6441 | 0x1929 | TCP | **CLUB_MEMBERS** | 〔語義〕 | — | **公會成員名單**（ sub_63F4A0 清空→ sub_63F800 重建 this+220 清單；⚠ Hex-Ray… |
+| 6443 | 0x192B | TCP | **CLUB_SEARCH_RESULT** | 〔語義〕 | — | **第二名單**（ sub_63F600 清空→ sub_63FE00 / sub_63F8C0 重建 this+58 清單… |
+| 6444 | 0x192C | TCP | **CLUB_SEARCH** | 〔定案〕 | guild | **公會搜尋**（by 名稱）→ 6443 搜尋結果 |
+| 6445 | 0x192D | TCP | **CLUB_LIST_SELECT** | 〔定案〕 | misc | 0x0000639B90, 0x000065E340, 0x0000733690 |
+| 6446 | 0x192E | TCP | **CLUB_INFO** | 〔語義〕 | — | **公會資訊**（char15 併入 T_INFO_CLUB_001 格式化；kind1 補充塊 v55/v60/v62/v… |
+| 6450 | 0x1932 | TCP | **CLUB_CREATE** | 〔定案〕 | guild | C→S 建會（r76 翻案；[char17 name][jointype][url][intro]）→ 6451+6009 |
+| 6451 | 0x1933 | TCP | **CLUB_CREATE_RESULT** | 〔語義〕 | — | **入會/申請結果**：result 0=T_MSG_CLUB_001、1=002、2=（無訊息）、3=004、4=005；… |
+| 6452 | 0x1934 | TCP | **CLUB_LEAVE** | 〔定案〕 | guild | 0x0000634CD0, 0x00007387B0 |
+| 6453 | 0x1935 | TCP | **CLUB_DISBAND_NOTIFY** | 〔語義〕 | — | **被退會/解散通知**：T_MSG_CLUB_043 彈窗、 button_myclub 停用、state+5715=0、… |
+| 6456 | 0x1938 | TCP | **CLUB_REFRESH** | 〔定案〕 | guild | 0x00006368A0, 0x0000639C80, 0x00007338A0 |
+| 6457 | 0x1939 | TCP | **CLUB_STATE** | 〔語義〕 | — | **公會狀態變更**：0=T_MSG_CLUB_075（離開；清 state+5715/5716/5720/5764、 su… |
+| 6460 | 0x193C | TCP | **CLUB_STORE_CMD** | 〔語義〕 | — | 0x00007337C0 |
+| 6461 | 0x193D | TCP | **CLUB_NOTICE_TEXT** | 〔語義〕 | — | 公會公告（ textrect_notice ） |
+| 6462 | 0x193E | TCP | **CLUB_UI_C** | 〔語義〕 | — | 0x0000735DE0, 0x00007387B0 |
+| 6472 | 0x1948 | TCP | **CLUB_STORE_2** | 〔語義〕 | — | 0x0000735DE0, 0x00007387B0 |
+| 6486 | 0x1956 | TCP | **CLUB_VIEW_OPEN** | 〔語義〕 | — | 0x000060AD60, 0x000076D4E0, 0x000088DD00 |
+| 6487 | 0x1957 | TCP | **CLUB_APPLY_VIEW** | 〔語義〕 | — | 0x00006367C0 |
+| 6488 | 0x1958 | TCP | **CLUB_APPLY_RESULT** | 〔語義〕 | — | T_MSG_CLUB_006 （加入申請結果） |
+| 6491 | 0x195B | TCP | **CLUB_EMBLEM_URL** | 〔語義〕 | — | 公會徽章 URL（ T_URL_EMBLEM_T / T_URL_EMBLEM_01 ） |
+| 6492 | 0x195C | TCP | **CLUB_CMD_6492** | 〔語義〕 | — | 0x000078EA10 |
+| 6495 | 0x195F | TCP | **CLUB_VIEW_ALL** | 〔語義〕 | — | 檢視全部公會（ button_view_all_myclub ） |
+| 6501 | 0x1965 | TCP | **CLUBLOBBY_CMD_A** | 〔語義〕 | — | 0x000065E530 |
+| 6503 | 0x1967 | TCP | **CLUBLOBBY_CMD_B** | 〔語義〕 | — | 0x000065C220, 0x0000732DF0, 0x0000792D20 |
+| 6504 | 0x1968 | TCP | **CLUBLOBBY_CMD_C** | 〔語義〕 | — | **加入申請名單**（log Process_ClubJoinList::btCount = %d ，源檔 ClubMemb… |
+| 6505 | 0x1969 | TCP | **CLUBLOBBY_CMD_D** | 〔語義〕 | — | 0x0000733B00 |
+| 6506 | 0x196A | TCP | **CLUBLOBBY_CMD_E** | 〔語義〕 | — | T_MSG_CLUB_077 |
+| 6507 | 0x196B | TCP | **CLUBLOBBY_CMD_F** | 〔語義〕 | — | 0x0000639AE0 |
+| 6508 | 0x196C | TCP | **CLUBLOBBY_CMD_G** | 〔語義〕 | — | T_INFO_DATA_425/426 |
+| 6510 | 0x196E | TCP | **CLUBLOBBY_CMD_H** | 〔語義〕 | — | 0x000063AE10 |
+| 6512 | 0x1970 | TCP | **CLUBLOBBY_CMD_I** | 〔語義〕 | — | 0x0000790960 |
+| 6514 | 0x1972 | TCP | **CLUBLOBBY_CMD_J** | 〔語義〕 | — | 0x0000790960 |
+| 6612 | 0x19D4 | TCP | **CLUBUI_CMD_A** | 〔語義〕 | — | **→NOP＋重送空 6612**： byte_11B6083=0 、 flt_11B6094=0.0 （失球重置） |
+| 6613 | 0x19D5 | TCP | **CLUBUI_CMD_B** | 〔語義〕 | — | → sub_A47920(this, 0, 2) |
+| 6619 | 0x19DB | TCP | **CLUBUI_CMD_C** | 〔語義〕 | — |  |
+| 6620 | 0x19DC | TCP | **CLUBUI_CMD_D** | 〔語義〕 | — |  |
+| 6621 | 0x19DD | TCP | **CLUBUI_CMD_E** | 〔語義〕 | — |  |
+| 6622 | 0x19DE | TCP | **CLUBUI_CMD_F** | 〔語義〕 | — |  |
+| 6625 | 0x19E1 | TCP | **CLUBUI_CMD_G** | 〔語義〕 | — |  |
+| 6627 | 0x19E3 | TCP | **CLUBUI_CMD_H** | 〔語義〕 | — |  |
+| 6628 | 0x19E4 | TCP | **CLUBUI_CMD_I** | 〔語義〕 | — |  |
+| 6632 | 0x19E8 | TCP | **CLUBUI_CMD_J** | 〔語義〕 | — |  |
+| 6633 | 0x19E9 | TCP | **CLUBUI_CMD_K** | 〔語義〕 | — |  |
+| 6660 | 0x1A04 | P2P | **P2P_APP_6660** | 〔語義〕 | — |  |
+| 6701 | 0x1A2D | P2P | **P2P_FOOT_CMD_A** | 〔語義〕 | — | 0x0000865950 |
+| 6702 | 0x1A2E | P2P | **P2P_FOOT_KICK_OFF** | 〔語義〕 | — | 開球/持球權轉移：重置 this+132/+136、 dword_11B65C0=2 ；守門檢查 dword_11B6084… |
+| 6703 | 0x1A2F | P2P | **P2P_FOOT_SHOOT** | 〔語義〕 | — | **射門請求**：gate this+192>0 && +264!=0 && this+100==0 → "Goal Req… |
+| 6704 | 0x1A30 | P2P | **P2P_FOOT_GOAL_VOTE** | 〔語義〕 | — | **進球確認投票**： ++this+228 == dword_11B608C （門檻）→ this+224=1、+233=… |
+| 6705 | 0x1A31 | P2P | **P2P_FOOT_NOTSTART** | 〔語義〕 | — | 未開賽守門： this+233==0 → "Game didn't started yet." 彈窗＋狀態機 dword_1… |
+| 6707 | 0x1A33 | P2P | **P2P_FOOT_CMD_B** | 〔語義〕 | — | 0x000076D6C0 |
+| 6709 | 0x1A35 | P2P | **P2P_FOOT_CMD_C** | 〔語義〕 | — | 0x000076D5F0 |
+| 6713 | 0x1A39 | P2P | **P2P_FOOT_CMD_D** | 〔語義〕 | — | 0x00007CF470 |
+| 6715 | 0x1A3B | P2P | **P2P_FOOT_CMD_E** | 〔語義〕 | — | 0x00007CF520 |
+| 6717 | 0x1A3D | P2P | **P2P_FOOT_CMD_F** | 〔語義〕 | — | 0x000076D770 |
+| 6719 | 0x1A3F | P2P | **P2P_FOOT_CMD_G** | 〔語義〕 | — | 0x000076D300 |
+| 6721 | 0x1A41 | P2P | **P2P_FOOT_CMD_H** | 〔語義〕 | — | 0x000076D1A0 |
+| 6723 | 0x1A43 | P2P | **P2P_FOOT_CMD_I** | 〔語義〕 | — | 0x000076D410 |
+| 6727 | 0x1A47 | TCP | **CLUBMAIL_OPEN** | 〔定案〕 | mailbox | **公會邀請信開信**（r75 定案；S→C 載體 6728＝subkind6） |
+| 6728 | 0x1A48 | TCP | **CLUBMAIL_SUBKIND** | 〔語義〕 | — |  |
+| 6729 | 0x1A49 | TCP | **CLUBMAIL_ACCEPT** | 〔定案〕 | mailbox | **公會邀請信回覆**（接受） |
+| 6731 | 0x1A4B | TCP | **SPECIAL_RANK_A** | 〔語義〕 | — | 0x00007D9A20 |
+| 6732 | 0x1A4C | TCP | **SPECIAL_RANK_TAB** | 〔語義〕 | — | 特殊隊伍排名頁籤（ st_season/st_total_category ） |
+| 6733 | 0x1A4D | TCP | **SPECIAL_RANK_B** | 〔語義〕 | — | 0x00007D9B30 |
+| 6734 | 0x1A4E | TCP | **SPECIAL_RANK_ITEM** | 〔語義〕 | — | 特殊隊伍排名獎勵道具（同 6158 XML 家族） |
+| 6735 | 0x1A4F | TCP | **MAILBOX_GATE** | 〔語義〕 | — | 0x00006D2230, 0x00006FCCB0, 0x0000747B40 … |
+| 6737 | 0x1A51 | P2P | **P2P_FOOT_CMD_J** | 〔語義〕 | — | 0x000076D250 |
+| 6739 | 0x1A53 | TCP | **SPECIAL_RANK_C** | 〔語義〕 | — | 0x00006461D0, 0x00006F3700 |
+| 6741 | 0x1A55 | TCP | **S2C_LOOSE_LIST** | 〔語義〕 | — | **S→C 無綁定**（r40 全分派器掃描：lobby/game 無 0x1A55 case）——r26「信箱清單」誤記全… |
+| 6750 | 0x1A5E | TCP | **TOURLIST_CMD_A** | 〔語義〕 | — | 0x00005FD4F0 |
+| 6751 | 0x1A5F | TCP | **TOURLIST_FWD** | 〔語義〕 | — | → layer32 slot160(**10002**)（錦標賽/團體戰名單） |
+| 6752 | 0x1A60 | TCP | **TOURLIST_CMD_B** | 〔語義〕 | — | 0x00005FD8A0 |
+| 6753 | 0x1A61 | TCP | **TOURLIST_CMD_C** | 〔語義〕 | — | memcpy(v8, Src, len) ；兄弟函式＝C→S **6756** 重組＋32118 |
+| 6756 | 0x1A64 | TCP | **TOURLIST_CMD_D** | 〔語義〕 | — | 0x00005FDA90 |
+| 6757 | 0x1A65 | TCP | **TOURLIST_NEWROW** | 〔語義〕 | — | 讀 +8/+12 兩 u32（新列） |
+| 6758 | 0x1A66 | TCP | **TOURLIST_CMD_E** | 〔語義〕 | — |  |
+| 6760 | 0x1A68 | TCP | **TOURLIST_CMD_F** | 〔語義〕 | — |  |
+| 6761 | 0x1A69 | TCP | **TOURLIST_CMD_G** | 〔語義〕 | — | 0x00005EE0F0 |
+| 6762 | 0x1A6A | TCP | **TOURLIST_CMD_H** | 〔語義〕 | — |  |
+| 6764 | 0x1A6C | TCP | **TOURLIST_CMD_I** | 〔語義〕 | — | 0x00006D43B0 |
+| 6765 | 0x1A6D | TCP | **TOURLIST_CMD_J** | 〔語義〕 | — |  |
+| 6766 | 0x1A6E | TCP | **TOURLIST_CMD_K** | 〔語義〕 | — | 0x0000457080, 0x00006D2230, 0x0000724F30 … |
+| 6767 | 0x1A6F | TCP | **TOURLIST_CMD_L** | 〔語義〕 | — |  |
+| 6768 | 0x1A70 | TCP | **TOURLIST_CMD_M** | 〔語義〕 | — | 0x0000460D20 |
+| 6773 | 0x1A75 | TCP | **GIFT_LIST** | 〔語義〕 | — |  |
+| 6774 | 0x1A76 | TCP | **GIFT_CMD_A** | 〔語義〕 | — | 0x0000465000, 0x0000465630 |
+| 6778 | 0x1A7A | TCP | **GIFT_CMD_B** | 〔語義〕 | — | 0x0000469860 |
+| 6780 | 0x1A7C | TCP | **GIFT_CMD_C** | 〔語義〕 | — | 0x000046AD10 |
+| 6800 | 0x1A90 | TCP | **MINIGAME_A** | 〔語義〕 | — | 0x00008D7980 |
+| 6802 | 0x1A92 | TCP | **MINIGAME_B** | 〔語義〕 | — | 0x00008EB350, 0x00008F37E0 |
+| 6804 | 0x1A94 | TCP | **MINIGAME_C** | 〔語義〕 | — | 0x00008DD9D0 |
+| 6806 | 0x1A96 | TCP | **MINIGAME_D** | 〔語義〕 | — | 0x00008DDA80, 0x00008EB470, 0x00008F3AE0 |
+| 6808 | 0x1A98 | TCP | **MINIGAME_E** | 〔語義〕 | — | 0x00008ED570 |
+| 6810 | 0x1A9A | TCP | **MINIGAME_F** | 〔語義〕 | — | 0x00008EB520 |
+| 6812 | 0x1A9C | TCP | **MINIGAME_G** | 〔語義〕 | — | 0x0000457080, 0x0000463520, 0x0000647650 … |
+| 6813 | 0x1A9D | TCP | **MINIGAME_H** | 〔語義〕 | — |  |
+| 6814 | 0x1A9E | TCP | **MINIGAME_I** | 〔語義〕 | — | 0x00008ED1B0, 0x00008F3900 |
+| 6816 | 0x1AA0 | TCP | **MINIGAME_J** | 〔語義〕 | — | 0x00008ED620 |
+| 6818 | 0x1AA2 | TCP | **MINIGAME_K** | 〔語義〕 | — | 0x00008ED2A0 |
+| 6820 | 0x1AA4 | TCP | **MINIGAME_L** | 〔語義〕 | — | 0x00008E4CD0 |
+| 6822 | 0x1AA6 | TCP | **MINIGAME_M** | 〔語義〕 | — | 0x00008ED390, 0x00008F39F0 |
+| 6824 | 0x1AA8 | TCP | **MINIGAME_N** | 〔語義〕 | — | 0x00008ED480 |
+| 6826 | 0x1AAA | TCP | **MINIGAME_O** | 〔語義〕 | — | 0x00008E5F70 |
+| 6829 | 0x1AAD | TCP | **MINIGAME_P** | 〔語義〕 | — | 0x0000794A70 |
+| 6830 | 0x1AAE | TCP | **MINIGAME_Q** | 〔語義〕 | — | 0x00008DDB30, 0x00008EB5D0 |
+| 6876 | 0x1ADC | TCP | **MINIGAME_R** | 〔語義〕 | — | 0x00005EDB80 |
+| 6877 | 0x1ADD | TCP | **MINIGAME_S** | 〔語義〕 | — | **no-op stub**（ return a1 ） |
+| 6880 | 0x1AE0 | TCP | **MINIGAME_T** | 〔語義〕 | — | 0x0000861140 |
+| 6882 | 0x1AE2 | TCP | **MINIGAME_U** | 〔語義〕 | — | 0x00008628E0 |
+| 6884 | 0x1AE4 | TCP | **MINIGAME_V** | 〔語義〕 | — | 0x0000862FC0 |
+| 6886 | 0x1AE6 | TCP | **MINIGAME_W** | 〔語義〕 | — | 0x0000767860 |
+| 6888 | 0x1AE8 | TCP | **MINIGAME_X** | 〔語義〕 | — | 0x0000767AA0 |
+| 6890 | 0x1AEA | TCP | **MINIGAME_Y** | 〔語義〕 | — | 0x0000767D60 |
+| 6892 | 0x1AEC | TCP | **MINIGAME_Z** | 〔語義〕 | — | 0x0000769B10 |
+| 6895 | 0x1AEF | TCP | **MINIGAME_AA** | 〔語義〕 | — | 0x00007252D0, 0x0000843190, 0x0000AB4530 … |
+| 6897 | 0x1AF1 | TCP | **MINIGAME_AB** | 〔語義〕 | — | 0x000076A2A0 |
+| 6901 | 0x1AF5 | TCP | **MINIGAME_AC** | 〔語義〕 | — | 事件獎勵彈窗：T_EVENT_REWARD_SEASON/STEP＋T_INFO_DATA_010；kind10/11 不開… |
+| 7003 | 0x1B5B | TCP | **SYS7_CMD_A** | 〔語義〕 | — | 0x0000A488F0 |
+| 7004 | 0x1B5C | TCP | **SYS7_CMD_B** | 〔語義〕 | — | 0x0000A2B570 |
+| 7006 | 0x1B5E | TCP | **SYS7_CMD_C** | 〔語義〕 | — | 0x0000A2B150 |
+| 7008 | 0x1B60 | TCP | **SYS7_CMD_D** | 〔語義〕 | — | 0x0000A2B250 |
+| 7010 | 0x1B62 | TCP | **SYS7_CMD_E** | 〔語義〕 | — | 0x0000A2B300 |
+| 7012 | 0x1B64 | TCP | **SYS7_CMD_F** | 〔語義〕 | — | 0x00005EC500, 0x0000A2B3F0, 0x0000A48B00 |
+| 7013 | 0x1B65 | TCP | **SYS7_CMD_G** | 〔語義〕 | — | 落 default：layer(3) + +996 |
+| 7014 | 0x1B66 | TCP | **SYS7_CMD_H** | 〔語義〕 | — | 0x00009A77B0, 0x0000A2BED0 |
+| 7019 | 0x1B6B | TCP | **SEAT_SLOT_PAIR** | 〔語義〕 | — | **座位/隊伍槽位對（r68 機制定案）**：自我記錄（ sub_5807F0 ）+32 決定 a/b 哪個是「我的目的地」… |
+| 7028 | 0x1B74 | TCP | **SYS7_CMD_I** | 〔語義〕 | — | 0x00009A7910, 0x0000A2C180 |
+| 7029 | 0x1B75 | TCP | **SYS7_CMD_J** | 〔語義〕 | — | 0x0000A2C280 |
+| 7030 | 0x1B76 | TCP | **SYS7_CMD_K** | 〔語義〕 | — | 0x00009A7A10, 0x0000A2C380 |
+| 7032 | 0x1B78 | TCP | **SYS7_CMD_L** | 〔語義〕 | — | 0x00009A7C40, 0x0000A2C6F0 |
+| 7034 | 0x1B7A | TCP | **SYS7_CMD_M** | 〔語義〕 | — | 0x00009A7B40, 0x0000A2C4B0 |
+| 7036 | 0x1B7C | TCP | **SYS7_CMD_N** | 〔語義〕 | — | 0x0000A2C5F0 |
+| 7051 | 0x1B8B | TCP | **SYS7_CMD_O** | 〔語義〕 | — | 0x0000A2B660, 0x0000A48BD0 |
+| 7064 | 0x1B98 | TCP | **SYS7_CMD_P** | 〔語義〕 | — | 0x0000A31370 |
+| 7065 | 0x1B99 | TCP | **SYS7_CMD_Q** | 〔語義〕 | — | 0x0000A31450 |
+| 7067 | 0x1B9B | TCP | **SYS7_CMD_R** | 〔語義〕 | — | 0x0000A48CA0 |
+| 7069 | 0x1B9D | TCP | **SYS7_CMD_S** | 〔語義〕 | — | 0x0000A2BDE0, 0x0000A6BE80 |
+| 7070 | 0x1B9E | TCP | **SYS7_CMD_T** | 〔語義〕 | — | 0x0000A2C000 |
+| 7071 | 0x1B9F | TCP | **SYS7_RECALC_A** | 〔語義〕 | — | **防作弊統計挑戰**：收集自我記錄 14×u32(+52..+104)＋f32(profile+1224)＋**5×u32… |
+| 7072 | 0x1BA0 | TCP | **SYS7_RECALC_B** | 〔定案〕 | room | 0x0000A2A940 |
+| 7073 | 0x1BA1 | TCP | **SYS7_CMD_U** | 〔語義〕 | — | → layer5 cmd69 |
+| 7074 | 0x1BA2 | TCP | **SYS7_CMD_V** | 〔語義〕 | — | 0x000069FDA0 |
+| 7075 | 0x1BA3 | TCP | **SYS7_CMD_W** | 〔語義〕 | — | !=0 且 sub_A38A50 → sub_A15430 （刷新） |
+| 7076 | 0x1BA4 | TCP | **SYS7_CMD_X** | 〔語義〕 | — | 0x0000712000 |
+| 7083 | 0x1BAB | TCP | **SYS7_CMD_Y** | 〔語義〕 | — | 0x0000754550 |
+| 7085 | 0x1BAD | TCP | **SYS7_CMD_Z** | 〔語義〕 | — | 0x000074BF90 |
+| 7087 | 0x1BAF | TCP | **SYS7_CMD_AA** | 〔語義〕 | — | 0x0000746100 |
+| 7091 | 0x1BB3 | TCP | **SYS7_CMD_AB** | 〔語義〕 | — | 0x000082DBC0 |
+| 7093 | 0x1BB5 | TCP | **SYS7_CMD_AC** | 〔語義〕 | — | 0x0000808DB0, 0x0000823C60, 0x0000A80D40 |
+| 7096 | 0x1BB8 | TCP | **SYS7_CMD_AD** | 〔語義〕 | — | 0x000083F2F0, 0x0000AACB40 |
+| 7098 | 0x1BBA | TCP | **SYS7_CMD_AE** | 〔語義〕 | — | 0x0000A31600 |
+| 7099 | 0x1BBB | TCP | **SYS7_CMD_AF** | 〔語義〕 | — | 0x0000725840, 0x0000843700, 0x0000AB4AA0 |
+| 7101 | 0x1BBD | TCP | **SYS8_CMD_A** | 〔語義〕 | — | 0x000069FDA0, 0x0000942570, 0x0000A2B740 |
+| 7102 | 0x1BBE | TCP | **SYS8_CMD_B** | 〔語義〕 | — | ==0 → UI 重置（Command(4,0)×3＋Command(1,layer14)） |
+| 7103 | 0x1BBF | TCP | **SYS8_CMD_C** | 〔定案〕 | misc | **商城分頁開關狀態回報**（ sub_656CC0 開商城＋ sub_7790E0 切頁，2B/發；tab 0–4，fla… |
+| 7105 | 0x1BC1 | TCP | **SYS8_CMD_D** | 〔語義〕 | — | 0x000060AA90, 0x000088DF10, 0x0000901610 |
+| 7107 | 0x1BC3 | TCP | **SYS8_CMD_E** | 〔語義〕 | — | 0x0000647E30, 0x0000654B60, 0x0000715470 … |
+| 7111 | 0x1BC7 | TCP | **SYS8_CMD_F** | 〔語義〕 | — | 0x000077DBF0 |
+| 7112 | 0x1BC8 | TCP | **SYS8_CMD_G** | 〔語義〕 | — | → layer60/52/5 cmd42 |
+| 7114 | 0x1BCA | TCP | **LOGIN_EXTRA_INFO** | 〔語義〕 | — |  |
+| 7202 | 0x1C22 | TCP | **SYS9_CMD_A** | 〔語義〕 | — | 0x00007D0730 |
+| 7302 | 0x1C86 | TCP | **MYCLUB_CMD_A** | 〔語義〕 | — | 0x0000811FE0, 0x0000AACBF0 |
+| 7303 | 0x1C87 | TCP | **MYCLUB_CMD_B** | 〔語義〕 | — | 0x00006EB7A0 |
+| 7415 | 0x1CF7 | TCP | **SYS10_CMD_A** | 〔語義〕 | — | 0x00006EE640 |
+| 7418 | 0x1CFA | TCP | **SYS10_CMD_B** | 〔語義〕 | — | sub_624120 |
+| 7420 | 0x1CFC | TCP | **SYS10_CMD_C** | 〔語義〕 | — | sub_A6C3C0 |
+| 7422 | 0x1CFE | TCP | **SYS10_CMD_D** | 〔語義〕 | — | sub_A6C490 |
+| 7900 | 0x1EDC | TCP | **SYS11_CMD_A** | 〔語義〕 | — | 0x0000A2B7F0 |
+| 8001 | 0x1F41 | TCP | **GB_CMD_C** | 〔語義〕 | — | 0x0000714170, 0x0000A99430 |
+| 8003 | 0x1F43 | TCP | **GB_CMD_D** | 〔語義〕 | — | 0x0000830360 |
+| 8005 | 0x1F45 | TCP | **GB_JOIN_QUICK** | 〔定案〕 | room | 0x0000645C50, 0x000069F880, 0x0000712AE0 … |
+| 8006 | 0x1F46 | TCP | **GB_CMD_E** | 〔語義〕 | — | 多欄位讀取後狀態處理（Hex-Rays 略讀，低信心） |
+| 8007 | 0x1F47 | TCP | **GB_CMD_F** | 〔語義〕 | — | 0x00005E10A0, 0x00008043B0, 0x00008124F0 … |
+| 8009 | 0x1F49 | TCP | **GB_CMD_G** | 〔語義〕 | — | 0x0000823C60 |
+| 8011 | 0x1F4B | TCP | **GB_CMD_H** | 〔語義〕 | — | 0x0000823C60, 0x000082DBC0, 0x0000A80D40 |
+| 8013 | 0x1F4D | TCP | **GB_CMD_I** | 〔語義〕 | — | 0x00008119E0 |
+| 8014 | 0x1F4E | TCP | **GB_TEAM_PUSH** | 〔定案〕 | misc | sub_5BCB70(state,1,v5,v6) （旗標傳遞） |
+| 8017 | 0x1F51 | TCP | **GB_TEAM_DATA** | 〔定案〕 | misc | state+7304=1 |
+| 8019 | 0x1F53 | TCP | **GB_CMD_J** | 〔語義〕 | — | 0x0000645A70, 0x0000712400, 0x0000AACE60 |
+| 8023 | 0x1F57 | TCP | **GB_CMD_K** | 〔語義〕 | — | 0x0000811F00, 0x0000AAE140 |
+| 8027 | 0x1F5B | TCP | **GB_CMD_L** | 〔語義〕 | — | 0x0000781AF0, 0x0000781EA0, 0x000081BD40 … |
+| 8029 | 0x1F5D | TCP | **GB_CMD_M** | 〔語義〕 | — | 0x0000647F20, 0x00007146F0 |
+| 8036 | 0x1F64 | TCP | **GB_CMD_N** | 〔語義〕 | — | 0x0000664590, 0x0000664730, 0x0000664CC0 … |
+| 8038 | 0x1F66 | TCP | **GB_CMD_O** | 〔語義〕 | — | 0x0000623B20 |
+| 8039 | 0x1F67 | TCP | **CHAR_NAME_HINT** | 〔語義〕 | — |  |
+| 8040 | 0x1F68 | TCP | **GB_CMD_P** | 〔語義〕 | — | 0x0000623BF0 |
+| 8043 | 0x1F6B | TCP | **GB_CMD_Q** | 〔定案〕 | misc | **創角流程**（ sub_668200 CreateChar_Special1）；MVP 跳過創角（1004 直進大廳）→… |
+| 8051 | 0x1F73 | TCP | **GB_CMD_R** | 〔語義〕 | — | 0x0000668100 |
+| 8053 | 0x1F75 | TCP | **GB_CMD_S** | 〔語義〕 | — | 0x0000667F80 |
+| 8057 | 0x1F79 | TCP | **GB_CMD_T** | 〔語義〕 | — | 0x000069FDA0, 0x0000934870 |
+| 8058 | 0x1F7A | TCP | **GB_CMD_U** | 〔語義〕 | — |  |
+| 8061 | 0x1F7D | TCP | **OBS_JOIN_REQ** | 〔語義〕 | — | 觀戰資料回傳（由觀戰通道 9001 觸發，經主通道送出） |
+| 8063 | 0x1F7F | TCP | **GB_CMD_V** | 〔語義〕 | — | 0x000069FDA0, 0x0000A28230 |
+| 8064 | 0x1F80 | TCP | **MATCH_END_ACK** | 〔語義〕 | — | layer(3) + 置 +996 旗標（正常結束） |
+| 8065 | 0x1F81 | TCP | **GB_CMD_W** | 〔語義〕 | — | 0x0000712F50, 0x0000713080, 0x00008AD9A0 … |
+| 8072 | 0x1F88 | TCP | **GB_CMD_X** | 〔語義〕 | — | state+6745=1； sub_68E9F0()+32 ←char16、+48←u16 — **組隊記錄下發**（對應 … |
+| 8074 | 0x1F8A | TCP | **GB_CMD_Y** | 〔語義〕 | — | 0x00008305F0 |
+| 8076 | 0x1F8C | TCP | **GB_CMD_Z** | 〔語義〕 | — | 0x000082DBC0 |
+| 8078 | 0x1F8E | TCP | **GB_CMD_AA** | 〔語義〕 | — | 0x00005E8F20 |
+| 8080 | 0x1F90 | TCP | **GB_CMD_AB** | 〔語義〕 | — | 0x0000712E00 |
+| 8082 | 0x1F92 | TCP | **GB_CMD_AC** | 〔語義〕 | — | 0x0000712E00 |
+| 8100 | 0x1FA4 | TCP | **GM2_CMD_A** | 〔語義〕 | — | 0x00006AD420, 0x00006AD7E0, 0x00007C4670 |
+| 8102 | 0x1FA6 | TCP | **GM2_CMD_B** | 〔語義〕 | — | 0x00007C2B00 |
+| 8104 | 0x1FA8 | TCP | **GM2_CMD_C** | 〔語義〕 | — | 0x00007C4670 |
+| 8107 | 0x1FAB | TCP | **GM2_CMD_D** | 〔語義〕 | — | 清 state+6604/4824 、layer(3) + sub_805F10(1) （r38 MVP：builder 已… |
+| 8201 | 0x2009 | TCP | **GM3_CMD_A** | 〔語義〕 | — | 0x000095CF00, 0x00009A7590 |
+| 8202 | 0x200A | TCP | **GM3_CMD_B** | 〔語義〕 | — | → vtbl+304（8204/8206/8252/8264/8803 同族 sub_978AE0..B20 → vtbl+… |
+| 8203 | 0x200B | TCP | **GM3_CMD_C** | 〔語義〕 | — | 0x000094E010 |
+| 8204 | 0x200C | TCP | **GM3_CMD_D** | 〔語義〕 | — |  |
+| 8213 | 0x2015 | TCP | **GM3_CMD_E** | 〔語義〕 | — | 0x0000998DE0 |
+| 8221 | 0x201D | TCP | **GM3_CMD_F** | 〔語義〕 | — | 0x0000951DD0 |
+| 8251 | 0x203B | TCP | **GM3_CMD_G** | 〔語義〕 | — | 0x0000951DD0, 0x00009A4BE0 |
+| 8255 | 0x203F | TCP | **GM3_CMD_H** | 〔語義〕 | — | 0x0000A57EE0 |
+| 8261 | 0x2045 | TCP | **GM3_CMD_I** | 〔語義〕 | — | 0x000092B560 |
+| 8263 | 0x2047 | TCP | **GM3_CMD_J** | 〔語義〕 | — | 0x000099F5A0 |
+| 8280 | 0x2058 | TCP | **GM3_CMD_K** | 〔語義〕 | — | ** T_MSG_NET_045 彈窗**（layer19）+ layer(57) + +996 （異常/強制結束）（r38… |
+| 8302 | 0x206E | TCP | **TOUR_IGNORED** | 〔語義〕 | — | → sub_5B89D0 包裝 |
+| 8304 | 0x2070 | TCP | **GAME_EVENT_PUSH** | 〔語義〕 | — | → sub_5B89D0(a,b,c,0,0,0) ——r66 訂正＝**遊戲內事件記錄 push**（upsert 事件表… |
+| 8305 | 0x2071 | TCP | **TOUR_CMD_A** | 〔語義〕 | — | 0x000061E1F0 |
+| 8306 | 0x2072 | TCP | **EVENT_BOARD** | 〔語義〕 | — | 事件看板：kind==130→ sub_5ECD30(this,type) ；type==32→…；T_EVENT_TYPE… |
+| 8307 | 0x2073 | TCP | **TOUR_CMD_B** | 〔語義〕 | — | 0x0000622260, 0x000078EA10 |
+| 8308 | 0x2074 | TCP | **MATCH_ENTRY** | 〔語義〕 | — | 比賽入口（與 §9.4 同族） |
+| 8309 | 0x2075 | TCP | **MATCH_EVENT_POPUP** | 〔語義〕 | — | T_EVENT_POPUP_COMP_%03d 選字串彈窗（比賽事件） |
+| 8310 | 0x2076 | TCP | **TOUR_CMD_C** | 〔語義〕 | — | 0x0000623CA0 |
+| 8311 | 0x2077 | TCP | **PLAYCOUNT_NOTIFY** | 〔語義〕 | — |  |
+| 8313 | 0x2079 | TCP | **TOUR_STORED** | 〔語義〕 | — | →state+6868/+6872（stored-only） |
+| 8314 | 0x207A | TCP | **TOUR_CMD_D** | 〔語義〕 | — | 0x0000618C30 |
+| 8317 | 0x207D | TCP | **TOUR_CMD_E** | 〔語義〕 | — | 0x000061B150 |
+| 8318 | 0x207E | TCP | **TOUR_CMD_F** | 〔語義〕 | — | sub_61B200 |
+| 8322 | 0x2082 | TCP | **FRIEND_GIFT_LIB** | 〔語義〕 | — |  |
+| 8352 | 0x20A0 | TCP | **HS_HINT_POPUP** | 〔語義〕 | — | T_MSG_HS_029（cmd1）＝HackShield 提示 |
+| 8353 | 0x20A1 | TCP | **TOUR_CMD_G** | 〔語義〕 | — | 0x0000625FE0 |
+| 8354 | 0x20A2 | TCP | **MATCH_COMPLETE_POPUP** | 〔語義〕 | — |  |
+| 8360 | 0x20A8 | TCP | **TOUR_PAGE_NAV** | 〔定案〕 | tournament | [u32 A][u32 B][u32 idx] 12B；A=控制項(layer+0x108)成員@0xA8（getter s… |
+| 8361 | 0x20A9 | TCP | **TOUR_PAGE_DIR** | 〔定案〕 | tournament | [u32 A][u32 B][u32 cur][u32 dir] 16B；cur 由 singleton（ sub_6036… |
+| 8366 | 0x20AE | TCP | **TOUR_SEL_STEP** | 〔定案〕 | tournament | [u32 *(layer+428)][u32 sel=*(layer+420)±1] 8B |
+| 8367 | 0x20AF | TCP | **TOUR_TEAM_LIST** | 〔語義〕 | — | **錦標賽隊伍列表**（node 0x78B； sub_89C210 先清列表） |
+| 8368 | 0x20B0 | TCP | **TOUR_TEAM_CREATE** | 〔定案〕 | tournament | [u32 a][u32 b][char33 teamName][char17 pwd] 58B |
+| 8369 | 0x20B1 | TCP | **TOUR_TEAM_JOIN** | 〔定案〕 | tournament | [u32 A][u32 B][u32 key][char17 pwd] 29B |
+| 8370 | 0x20B2 | TCP | **TOUR_ENTER_RESULT** | 〔語義〕 | — | 成功(0)：寫入全域 state+96=roomID 、 +100=a 、 +104=b 、 +108=c 、 +112=d… |
+| 8371 | 0x20B3 | TCP | **TOUR_CMD_H** | 〔定案〕 | tournament | 0x00005E1180, 0x00005E7720 |
+| 8374 | 0x20B6 | TCP | **TOUR_JOIN_SEL** | 〔定案〕 | tournament | 0x00008AC390 |
+| 8376 | 0x20B8 | TCP | **TOUR_TEAM_KICK** | 〔定案〕 | tournament | [u32 key][char15 name] 19B |
+| 8379 | 0x20BB | TCP | **TOUR_TEAM_LEAVE** | 〔定案〕 | tournament | [u32 flag −1/0][u32 kind+1][char15 name] 23B |
+| 8380 | 0x20BC | TCP | **TOUR_CMD_I** | 〔定案〕 | tournament | 0x00005F9870 |
+| 8384 | 0x20C0 | TCP | **TOUR_PAGE** | 〔定案〕 | tournament | [u32 page] 4B |
+| 8386 | 0x20C2 | TCP | **TOUR_TEAM_SET** | 〔定案〕 | tournament | [char33 name（strncpy *(this+47)）][u32 *(this+280)][u32 *(this+… |
+| 8388 | 0x20C4 | TCP | **TOUR_CHIEF** | 〔語義〕 | — | **TournamentChief** |
+| 8389 | 0x20C5 | TCP | **TOUR_TEAM_NAME** | 〔定案〕 | tournament | [char33 name] 33B |
+| 8390 | 0x20C6 | TCP | **TOUR_ROOM_TITLE** | 〔語義〕 | — | **賽事房標題** → singleton+133； textinput_troom_title 顯示； T_MSG_TOU… |
+| 8391 | 0x20C7 | TCP | **TOUR_ROOM_PWD** | 〔定案〕 | tournament | [char17 pwd] 17B |
+| 8392 | 0x20C8 | TCP | **TOUR_ROOM_PWD_SET** | 〔語義〕 | — | **賽事房密碼** → singleton+168； textinput_troom_pass ； T_MSG_TOURNA… |
+| 8393 | 0x20C9 | TCP | **TOUR_CMD_J** | 〔定案〕 | tournament | 0x00008A1750 |
+| 8394 | 0x20CA | TCP | **TOUR_MEMBER_CHG** | 〔語義〕 | — | **隊員異動**：flag==0 → name==我 → singleton+192=−1（隊長移除）+ 清隊伍列表；否則加… |
+| 8396 | 0x20CC | TCP | **TOUR_CMD_K** | 〔定案〕 | tournament | [u32 *(layer+492)][u32 *(layer+496)] 8B |
+| 8398 | 0x20CE | TCP | **TOUR_TEAM_UPDATE** | 〔語義〕 | — | **隊伍更新**（隊長索引+隊名）；log RoomIn ； T_MSG_TOURNAMENT_011 彈窗 |
+| 8399 | 0x20CF | TCP | **TOUR_TEAM_RESET** | 〔語義〕 | — | state+192=-1 、 state+40=0 ；名稱非空 → T_MSG_TOURNAMENT_012 （含隊名），否… |
+| 8400 | 0x20D0 | TCP | **TOUR_PHASE_SWITCH** | 〔語義〕 | — | **賽程階段切換**（prev==2 且 new==3 → singleton+204=1）；依 phase 1/2/… 顯… |
+| 8401 | 0x20D1 | TCP | **TOUR_PHASE_END** | 〔語義〕 | — | 階段收尾：kind==1 → 關閉彈窗（layer cmd 76/62） |
+| 8402 | 0x20D2 | TCP | **TOUR_PWD_VERIFY** | 〔定案〕 | tournament | [char15 pwd] 15B |
+| 8405 | 0x20D5 | TCP | **TOUR_GAME_END** | 〔語義〕 | — | log S2C_TOURNAMENT_GAME_END ；錦標賽結束流程 + +996 （r38 builder 已備，錦標… |
+| 8406 | 0x20D6 | TCP | **TOUR_GAME_START** | 〔定案〕 | tournament | 0x00008AE4B0 |
+| 8407 | 0x20D7 | TCP | **TOUR_JOIN_RESULT** | 〔語義〕 | — | result==0 → T_MSG_TOURNAMENT_007 彈窗；非 0 → 忽略 |
+| 8409 | 0x20D9 | TCP | **TOUR_CMD_L** | 〔定案〕 | tournament | 0x00008AE1A0 |
+| 8411 | 0x20DB | TCP | **TOUR_CMD_M** | 〔定案〕 | tournament | 0x00008AD8F0 |
+| 8412 | 0x20DC | TCP | **TOUR_ENTER** | 〔定案〕 | tournament | 0x00006F6B20, 0x0000A8AAA0 |
+| 8415 | 0x20DF | TCP | **TOUR_CMD_N** | 〔定案〕 | tournament | 0x000089CC50 |
+| 8421 | 0x20E5 | TCP | **TOUR_CMD_O** | 〔語義〕 | — |  |
+| 8423 | 0x20E7 | TCP | **TOUR_TEAM_NAV** | 〔定案〕 | tournament | [u32 key][u32 *(layer+428)][u32 *(layer+420)] 12B |
+| 8425 | 0x20E9 | TCP | **TOUR_CMD_P** | 〔定案〕 | tournament | 0x00008B49C0 |
+| 8431 | 0x20EF | TCP | **GB_TABLE_RECALC** | 〔定案〕 | misc | GroupBattle 表重算（ sub_8F5760 / sub_6011D0(+44) ）＋layer2 slot160… |
+| 8432 | 0x20F0 | TCP | **GB_ROW_POPUP** | 〔定案〕 | misc | sub_8F58F0(sub_44AF40(),_,v20) 查表 → T_MSG_GROUPBATTLE_029 彈窗 |
+| 8433 | 0x20F1 | TCP | **GB_KIND_GATE** | 〔定案〕 | misc | gate 全域 +4；表 +120 dword = (kind==2‖kind==4) |
+| 8436 | 0x20F4 | TCP | **GB_CMD_A** | 〔語義〕 | — | 0x0000901540 |
+| 8438 | 0x20F6 | TCP | **GB_CMD_B** | 〔語義〕 | — | 0x00007DEE10, 0x00007E0600, 0x00007E2270 … |
+| 8439 | 0x20F7 | TCP | **TOUR_RANKING** | 〔語義〕 | — | 錦標賽排名（ T_MSG_TOURNAMENT_041 + scroll_ranking_list ） |
+| 8450 | 0x2102 | TCP | **MINIGAME_FWD** | 〔語義〕 | — | getter sub_A0DA50 ＝getLayer(5) → layer5 slot59 |
+| 8499 | 0x2133 | TCP | **MATCH_END_REPORT** | 〔定案〕 | room | 0x0000A37200 |
+| 8500 | 0x2134 | TCP | **COMP_CMD_A** | 〔語義〕 | — | 0x00006A9340 |
+| 8501 | 0x2135 | TCP | **COMP_CMD_B** | 〔語義〕 | — |  |
+| 8502 | 0x2136 | TCP | **COMP_CMD_C** | 〔定案〕 | room | 0x0000899200 |
+| 8503 | 0x2137 | TCP | **COMP_CMD_D** | 〔語義〕 | — |  |
+| 8504 | 0x2138 | TCP | **COMP_CMD_E** | 〔定案〕 | room | 0x0000623EE0 |
+| 8505 | 0x2139 | TCP | **PCBANG_ERROR** | 〔語義〕 | — |  |
+| 8506 | 0x213A | TCP | **COMP_CMD_F** | 〔定案〕 | room | 0x0000899130 |
+| 8507 | 0x213B | TCP | **UI_NUM3** | 〔語義〕 | — |  |
+| 8508 | 0x213C | TCP | **COMP_CMD_G** | 〔定案〕 | room | 0x0000898FA0 |
+| 8509 | 0x213D | TCP | **COMP_ERR** | 〔語義〕 | — |  |
+| 8551 | 0x2167 | TCP | **CHANNEL_TOP_TEXT** | 〔語義〕 | — | a!=−1 → sub_5B8FA0 |
+| 8600 | 0x2198 | TCP | **SHOP2_CMD_A** | 〔語義〕 | — | 0x0000811AB0, 0x0000AAE4A0 |
+| 8616 | 0x21A8 | TCP | **SHOP2_CMD_B** | 〔語義〕 | — | 0x00008B50F0, 0x00008C6780, 0x0000A9BC00 |
+| 8617 | 0x21A9 | TCP | **SHOP2_CMD_C** | 〔語義〕 | — | 0x00008B50F0, 0x00008C6780, 0x0000A9BC00 |
+| 8618 | 0x21AA | TCP | **SHOP2_CMD_D** | 〔語義〕 | — | 0x0000715560 |
+| 8700 | 0x21FC | TCP | **EV2_CMD_A** | 〔語義〕 | — | 0x0000811D50, 0x0000AAE3D0 |
+| 8702 | 0x21FE | TCP | **EV2_CMD_B** | 〔語義〕 | — | 0x0000823C60, 0x0000A80D40 |
+| 8710 | 0x2206 | TCP | **EV2_CMD_C** | 〔語義〕 | — | 0x000082D530, 0x0000A95760 |
+| 8713 | 0x2209 | TCP | **EVENT_FLAGS** | 〔語義〕 | — | S→C 旗標批次 [u16 n]{[u16 idx][u16 val]}（§9.2） |
+| 8716 | 0x220C | TCP | **EV2_CMD_D** | 〔語義〕 | — | 0x0000668030 |
+| 8719 | 0x220F | TCP | **EV2_CMD_E** | 〔語義〕 | — | memcpy(state+3924, a2, 4) |
+| 8724 | 0x2214 | TCP | **EV2_CMD_F** | 〔語義〕 | — | 0x00005EE370 |
+| 8725 | 0x2215 | TCP | **EV2_CMD_G** | 〔語義〕 | — | state+5308 = 值 → vt slot31 刷新 |
+| 8726 | 0x2216 | TCP | **EV2_CMD_H** | 〔語義〕 | — | 0x00005EE620 |
+| 8727 | 0x2217 | TCP | **EV2_CMD_I** | 〔語義〕 | — | 讀 state+5308（0/1 分支）→ vt slot32 刷新（與 8725 成對） |
+| 8740 | 0x2224 | TCP | **EV2_CMD_J** | 〔語義〕 | — | 0x0000623310 |
+| 8741 | 0x2225 | TCP | **EV2_CMD_K** | 〔語義〕 | — | sub_618070 |
+| 8750 | 0x222E | TCP | **EV2_CMD_L** | 〔語義〕 | — | 0x0000811BF0 |
+| 8800 | 0x2260 | TCP | **EV3_CMD_A** | 〔語義〕 | — | 0x00006F2A40, 0x000092D500 |
+| 8802 | 0x2262 | TCP | **EV3_CMD_B** | 〔語義〕 | — | 0x0000942570, 0x000095D660, 0x0000994950 … |
+| 8804 | 0x2264 | TCP | **EV3_CMD_C** | 〔語義〕 | — | 0x0000602B50 |
+| 8805 | 0x2265 | TCP | **EV3_CMD_D** | 〔語義〕 | — |  |
+| 9000 | 0x2328 | OBS | **OBS_HANDSHAKE** | 〔語義〕 | — | 觀戰通道握手（連線後立即送） |
+| 9001 | 0x2329 | OBS | **OBS_DATA_REQ** | 〔語義〕 | — | 資料請求 → client 轉以**主通道**送 8061 |
+| 9002 | 0x232A | OBS | **OBS_CHUNK** | 〔語義〕 | — | 0x0000B0B0A0 |
+| 9004 | 0x232C | OBS | **OBS_REPLAY_DATA** | 〔語義〕 | — | 串流重播資料（ sub_B0BD80 @0x00B0BD80） |
+| 9005 | 0x232D | OBS | **OBS_INNER_TIMED** | 〔語義〕 | — | 下發內層封包 + 時間戳；client 以 time 差做自適應節流（滑動視窗 20 樣本，目標延遲 10–2000ms， … |
+| 9006 | 0x232E | OBS | **OBS_STREAM_ON** | 〔語義〕 | — | 串流開始（旗標=1） |
+| 9007 | 0x232F | OBS | **OBS_STREAM_OFF** | 〔語義〕 | — | 串流停止（旗標=0） |
+| 9008 | 0x2330 | OBS | **OBS_UI_HINT** | 〔語義〕 | — | UI 提示（ button_observer_* 相關） |
+| 9009 | 0x2331 | OBS | **OBS_CMD** | 〔語義〕 | — | （ sub_B0BE50 ） |
+| 9100 | 0x238C | TCP | **GAME_LOADDONE** | 〔定案〕 | room | 0x0000A69440, 0x0000A71E80 |
+| 9102 | 0x238E | TCP | **GAME_CMD_A** | 〔定案〕 | room | 0x0000A694F0 |
+| 9110 | 0x2396 | TCP | **GAME_ROOM_STATE** | 〔語義〕 | — | 0x0000A6B630 |
+| 9111 | 0x2397 | TCP | **VS_CHAR_SYNC** | 〔語義〕 | — | sub_A6A040 |
+| 9120 | 0x23A0 | TCP | **VS_NPC_SYNC** | 〔語義〕 | — | sub_A69E60 |
+| 9130 | 0x23AA | TCP | **VS_CMD_A** | 〔語義〕 | — | 0x0000A6CEE0 |
+| 9132 | 0x23AC | TCP | **VS_CMD_B** | 〔語義〕 | — | sub_A6C9E0 |
+| 9134 | 0x23AE | TCP | **VS_CMD_C** | 〔語義〕 | — | 0x0000A6D5F0 |
+| 9135 | 0x23AF | TCP | **VS_CMD_D** | 〔語義〕 | — | 玩家座標更新（self→ byte_11B6A98 時 idx+=10000； sub_57B2B0 取記錄；座標 sett… |
+| 9136 | 0x23B0 | TCP | **VS_CMD_E** | 〔語義〕 | — | kind==2→ sub_A70710 批次；否則單人（layer62） |
+| 9140 | 0x23B4 | TCP | **VS_CMD_F** | 〔語義〕 | — | 0x0000A6E610 |
+| 9141 | 0x23B5 | TCP | **VS_CMD_G** | 〔語義〕 | — | 玩家狀態塊：posX/posY→ sub_52D0E0(rec+40, x, y) 位置對；animState/animSu… |
+| 9142 | 0x23B6 | TCP | **VS_CMD_H** | 〔語義〕 | — | → sub_913140(rec,a,b,0) ＋ sub_913210(rec,c,d,1) （VS 角色狀態，9111 … |
+| 9143 | 0x23B7 | TCP | **VS_CMD_I** | 〔語義〕 | — | sub_A71550 |
+| 9146 | 0x23BA | TCP | **VS_CMD_J** | 〔語義〕 | — | 0x0000A6E860 |
+| 9147 | 0x23BB | TCP | **VS_CMD_K** | 〔語義〕 | — | sub_A6E770 |
+| 9156 | 0x23C4 | TCP | **MG_CMD_A** | 〔語義〕 | — | 0x0000A690C0 |
+| 9157 | 0x23C5 | TCP | **MG_CMD_B** | 〔語義〕 | — | sub_A68BA0 |
+| 9158 | 0x23C6 | TCP | **MG_CMD_C** | 〔語義〕 | — | sub_A68E50 |
+| 9160 | 0x23C8 | TCP | **MG_CMD_D** | 〔語義〕 | — | 0x0000A71480 |
+| 9161 | 0x23C9 | TCP | **MG_CMD_E** | 〔語義〕 | — | 遊戲中玩家狀態變更：以 userKey 找玩家節點（ sub_5CA900 ）→ *(node+1928)+68 = sta… |
+| 9170 | 0x23D2 | TCP | **MG_CMD_F** | 〔語義〕 | — | 0x0000AAD870 |
+| 9171 | 0x23D3 | TCP | **MG_SCORE_SYNC** | 〔語義〕 | — | 資料下載清單（quest/script blob） |
+| 9176 | 0x23D8 | TCP | **MG_CMD_G** | 〔語義〕 | — | 0x0000AAD7C0 |
+| 9177 | 0x23D9 | TCP | **MG_CMD_H** | 〔語義〕 | — | sub_A697B0 |
+| 9180 | 0x23DC | TCP | **MG_CMD_I** | 〔語義〕 | — | 0x0000A7B7F0 |
+| 9184 | 0x23E0 | TCP | **MG_CMD_J** | 〔語義〕 | — | 0x0000600E80 |
+| 9190 | 0x23E6 | TCP | **MG_CMD_K** | 〔語義〕 | — | 0x0000A722D0 |
+| 9191 | 0x23E7 | TCP | **MG_CMD_L** | 〔語義〕 | — | sub_A5D220(1) ＋layer63 顯示＋ sub_A5D530(1) （小遊戲結算層） |
+| 9194 | 0x23EA | TCP | **MG_CMD_M** | 〔語義〕 | — | 0x0000AAD040 |
+| 9198 | 0x23EE | TCP | **MG_CMD_N** | 〔語義〕 | — | 0x0000A999D0 |
+| 9200 | 0x23F0 | TCP | **GAME_CMD_B** | 〔語義〕 | — | 0x0000AAD6A0 |
+| 9210 | 0x23FA | TCP | **GAME_CMD_C** | 〔語義〕 | — | 0x00006EAD60 |
+| 9220 | 0x2404 | TCP | **GAME_CMD_D** | 〔語義〕 | — | 0x0000A69BF0 |
+| 9226 | 0x240A | TCP | **GAME_CMD_E** | 〔語義〕 | — | 0x0000A8A510 |
+| 9230 | 0x240E | TCP | **GAME_CMD_F** | 〔語義〕 | — | sub_A64E90 |
+| 9232 | 0x2410 | TCP | **GAME_CMD_G** | 〔定案〕 | room | 0x0000913250, 0x0000AE5940, 0x0000AE59F0 |
+| 9233 | 0x2411 | TCP | **GAME_CMD_H** | 〔語義〕 | — | sub_A64710 |
+| 9234 | 0x2412 | TCP | **GAME_CMD_I** | 〔語義〕 | — | 0x0000AE5870 |
+| 9235 | 0x2413 | TCP | **GAME_CMD_J** | 〔語義〕 | — | sub_A65900 |
+| 9236 | 0x2414 | TCP | **GAME_CMD_K** | 〔語義〕 | — | 0x0000AE57C0 |
+| 9237 | 0x2415 | TCP | **GAME_CMD_L** | 〔語義〕 | — | sub_A65600 |
+| 9238 | 0x2416 | TCP | **GAME_CMD_M** | 〔語義〕 | — | 0x0000AE5710 |
+| 9239 | 0x2417 | TCP | **GAME_CMD_N** | 〔語義〕 | — | sub_A65220 |
+| 9240 | 0x2418 | TCP | **GAME_CMD_O** | 〔語義〕 | — | sub_A65470 |
+| 9242 | 0x241A | TCP | **GAME_CMD_P** | 〔語義〕 | — | sub_A64670 |
+| 9250 | 0x2422 | TCP | **GAME_CMD_Q** | 〔語義〕 | — | sub_A652C0 |
+| 9254 | 0x2426 | TCP | **GAME_CMD_R** | 〔語義〕 | — | sub_A64480 |
+| 9256 | 0x2428 | TCP | **GAME_CMD_S** | 〔語義〕 | — | sub_A65B60 |
+| 9257 | 0x2429 | TCP | **GAME_CMD_T** | 〔語義〕 | — | 0x0000A5E4E0 |
+| 9259 | 0x242B | TCP | **GAME_CMD_U** | 〔語義〕 | — | log StageInfo:iMyMiniGameState %d iCurUserNum %d （小遊戲舞台狀態） |
+| 9261 | 0x242D | TCP | **GAME_CMD_V** | 〔語義〕 | — | sub_A62C20 |
+| 9263 | 0x242F | TCP | **GAME_CMD_W** | 〔語義〕 | — | sub_A62DB0 |
+| 9265 | 0x2431 | TCP | **GAME_CMD_X** | 〔語義〕 | — | sub_A62D50 |
+| 9267 | 0x2433 | TCP | **GAME_CMD_Y** | 〔語義〕 | — | sub_A6DB20 |
+| 9269 | 0x2435 | TCP | **GAME_CMD_Z** | 〔語義〕 | — | sub_A62B70 |
+| 9270 | 0x2436 | TCP | **GAME_ACT_SELF** | 〔語義〕 | — | 0x0000A634E0 |
+| 9271 | 0x2437 | TCP | **GAME_ACT_FLAG** | 〔語義〕 | — | sub_A63450 |
+| 9273 | 0x2439 | TCP | **GAME_CMD_AA** | 〔語義〕 | — | sub_A63410 |
+| 9300 | 0x2454 | TCP | **VS_CMD_L** | 〔語義〕 | — | 0x00005FCAE0 |
+| 9301 | 0x2455 | TCP | **VS_CMD_M** | 〔語義〕 | — |  |
+| 9302 | 0x2456 | TCP | **VS_CMD_N** | 〔語義〕 | — | 0x00005FD010 |
+| 9303 | 0x2457 | TCP | **VS_UI_CMD** | 〔語義〕 | — |  |
+| 9310 | 0x245E | TCP | **VS_CMD_O** | 〔語義〕 | — | log RoundDetailState: %d ；global(sub_A74D10)+24=v＋layer65 sub_… |
+| 9311 | 0x245F | TCP | **VS_CMD_P** | 〔語義〕 | — | **答題題目下發**：格式 "%d.%s" 送 layer65（優先級 999；亦作播報員訊息用） |
+| 9312 | 0x2460 | TCP | **VS_CMD_Q** | 〔語義〕 | — | 答題結果揭示：0 → Answer X （layer65 4/7/5）、1 → Answer O （3/6/4） |
+| 9313 | 0x2461 | TCP | **VS_CMD_R** | 〔語義〕 | — | log QuestionResult ；self(+2624)==1 → sub_AE3D40(1/2) （答題結果） |
+| 9314 | 0x2462 | TCP | **VS_CMD_S** | 〔語義〕 | — | sub_AE49C0(layer65, v) ；v!=0 → layer(+24) cmd47（回合進行） |
+| 9315 | 0x2463 | TCP | **VS_CMD_T** | 〔定案〕 | room | 0x0000AE59F0 |
+| 9316 | 0x2464 | TCP | **VS_CMD_U** | 〔語義〕 | — | v==0 → global+24=4；layer65：v≥3→ sub_AE2A80(9) 否則 (8)＋ sub_AE46… |
+| 9317 | 0x2465 | TCP | **VS_CMD_V** | 〔語義〕 | — | layer65 對數更新： sub_AE4650(65層, a, b, 0) → layer65[105]=a、layer6… |
+| 9318 | 0x2466 | TCP | **VS_CMD_W** | 〔語義〕 | — | 階段公告：kind 1/2/3 → 文字取 T_MSG_VL_MINIGAME_016/017/018 ； a!=0 → l… |
+| 9319 | 0x2467 | TCP | **VS_CMD_X** | 〔語義〕 | — | 0x0000ADE6E0 |
+| 9320 | 0x2468 | TCP | **VS_CMD_Y** | 〔語義〕 | — | 0x0000A6D880 |
+| 9322 | 0x246A | TCP | **VS_CMD_Z** | 〔語義〕 | — | 小遊戲 self 結束： sub_AE1C20(layer65, 5, 0) ＋旗標 +12/+13=1 |
+| 9323 | 0x246B | TCP | **VS_CMD_AA** | 〔語義〕 | — | 0x0000A6DA70 |
+| 9326 | 0x246E | TCP | **VS_CMD_AB** | 〔語義〕 | — | sub_57B2B0 取記錄；self→ AE1C20(8,0) （他人結束 7） |
+| 9327 | 0x246F | TCP | **VS_CMD_AC** | 〔語義〕 | — | sub_AE0BF0(mgr, v5, v6) ＋layer62（座標/分數浮點） |
+| 9330 | 0x2472 | TCP | **VS_CMD_AD** | 〔語義〕 | — | sub_AE4650(layer65, …, 1/2) （UI 模式切換） |
+| 9332 | 0x2474 | TCP | **VS_CMD_AE** | 〔語義〕 | — | 同 9330（三 dword 變體） |
+| 9334 | 0x2476 | TCP | **VS_CMD_AF** | 〔語義〕 | — | log CaughtCount total : %d, now : %d （抓捕計數） |
+| 9338 | 0x247A | TCP | **VS_NPC_2** | 〔語義〕 | — | sub_A6DD90 |
+| 9340 | 0x247C | TCP | **MG_CMD_O** | 〔語義〕 | — | 0x0000A6D360 |
+| 9346 | 0x2482 | TCP | **MG_REWARD_COUNT** | 〔語義〕 | — | 小遊戲獎勵計數：kind==1 → T_MSG_VL_MINIGAME_REWORD_02 ＋ state+1416+249… |
+| 9348 | 0x2484 | TCP | **MG_REWARD_ITEM** | 〔語義〕 | — | 獎勵道具展示： sub_5E9BF0(layer62, itemID, out[44]) （以 itemID 查 **917… |
+| 9350 | 0x2486 | TCP | **MG_ROUND_BANNER** | 〔語義〕 | — | 回合橫幅： sub_AB0D90(層, mode==1?0:1, 1) （兩種版式；0 → T_MSG_VL_MINIGAM… |
+| 9351 | 0x2487 | TCP | **MG_REWARD_BCAST** | 〔語義〕 | — | layer65 獎勵播報： sub_AE2370(65層, a, kind, value) （kind 1→ T_INFO_… |
+| 9352 | 0x2488 | TCP | **MG_WINNER_ANNOUNCE** | 〔語義〕 | — | **小遊戲優勝者公告**：名字串接 'n1,n2,…' （n>5 時取前 5 名＋ T_MSG_VL_MINIGAME_RE… |
+| 9362 | 0x2492 | TCP | **MG_CMD_P** | 〔語義〕 | — | 0x0000AB20C0 |
+| 9366 | 0x2496 | TCP | **MG_ANNOUNCE_FWD** | 〔語義〕 | — | → layer82 cmd **10001**（公告 UI 轉發） |
+| 9444 | 0x24E4 | TCP | **GAME9K_A** | 〔語義〕 | — | 0x0000603290, 0x0000725D50, 0x00007856A0 … |
+| 9445 | 0x24E5 | TCP | **GAME9K_B** | 〔語義〕 | — | sub_5B9540(state, v4) （好友/黑名單輔助） |
+| 9450 | 0x24EA | TCP | **GAME9K_C** | 〔語義〕 | — | T_MSG_NOTICE_014 |
+| 9500 | 0x251C | TCP | **GAME9K_23B** | 〔語義〕 | — | 轉發 UI layer5 cmd 83（23B 結構 {u32,char15,u32}）；「比賽資訊」推測保留（渲染器未追） |
+| 9502 | 0x251E | TCP | **GAME9K_D** | 〔語義〕 | — | 組裝 {name15+u32} → layer cmd82 |
+| 10001 | 0x2711 | TCP | **META_CMD_A** | 〔語義〕 | — |  |
+| 10002 | 0x2712 | TCP | **TOUR_GB_LIST** | 〔語義〕 | — |  |
+| 10003 | 0x2713 | TCP | **META_CMD_B** | 〔語義〕 | — |  |
+| 10010 | 0x271A | TCP | **META_CMD_C** | 〔語義〕 | — | 0x00006AD7E0, 0x00007C4670 |
+| 10012 | 0x271C | TCP | **META_CMD_D** | 〔語義〕 | — | 0x00007C2B00 |
+| 10014 | 0x271E | TCP | **META_CMD_E** | 〔語義〕 | — | 0x00007C4670 |
+| 10019 | 0x2723 | TCP | **META_CMD_F** | 〔語義〕 | — |  |
+| 10020 | 0x2724 | TCP | **META_CMD_G** | 〔語義〕 | — |  |
+| 10021 | 0x2725 | TCP | **META_CMD_H** | 〔語義〕 | — | 0x00005F6290 |
+| 10022 | 0x2726 | TCP | **ITEM_XML_C** | 〔語義〕 | — | 喊叫（§9.5） |
+| 10023 | 0x2727 | TCP | **META_CMD_I** | 〔語義〕 | — |  |
+| 10024 | 0x2728 | TCP | **META_CMD_J** | 〔語義〕 | — |  |
+| 12001 | 0x2EE1 | TCP | **META_CMD_K** | 〔語義〕 | — | 0x0000A95C90 |
+| 15001 | 0x3A99 | TCP | **META2_CMD_A** | 〔語義〕 | — | 0x0000728EC0 |
+| 15003 | 0x3A9B | TCP | **META2_CMD_B** | 〔語義〕 | — | 0x0000597000, 0x0000784100, 0x00007856A0 … |
+| 15004 | 0x3A9C | TCP | **META2_CMD_C** | 〔語義〕 | — | 0x00005F4750 |
+| 15005 | 0x3A9D | TCP | **CLUB_WINDOW_LIST** | 〔語義〕 | — | sub_603650 視窗＋ sub_AD6210 清表 → **公會視窗清單重建** |
+| 15006 | 0x3A9E | TCP | **CLUB_WINDOW_CMD** | 〔語義〕 | — |  |
+| 15007 | 0x3A9F | TCP | **META2_CMD_D** | 〔語義〕 | — | 0x0000A6F920 |
+| 15009 | 0x3AA1 | TCP | **META2_CMD_E** | 〔語義〕 | — | 0x00005F4A70 |
+| 15010 | 0x3AA2 | TCP | **CLUB_WINDOW_CMD2** | 〔語義〕 | — |  |
+| 15011 | 0x3AA3 | TCP | **META2_CMD_F** | 〔語義〕 | — | 0x0000A6FEF0 |
+| 15012 | 0x3AA4 | TCP | **META2_CMD_G** | 〔語義〕 | — | 公告格式化彈窗（ sub_603650 字串表） |
+| 15013 | 0x3AA5 | TCP | **META2_CMD_H** | 〔語義〕 | — | 0x0000A6F310 |
+| 15014 | 0x3AA6 | TCP | **SERVER_ANNOUNCE** | 〔語義〕 | — | gate dword_11B680C ；重建 0x58 記錄清單（ sub_AD7150 ） |
+| 15015 | 0x3AA7 | TCP | **META2_CMD_I** | 〔語義〕 | — | 0x00005F4B70, 0x0000A6ECA0 |
+| 15016 | 0x3AA8 | TCP | **META2_CMD_J** | 〔語義〕 | — | sub_5CA900 找記錄 → sub_AD7D80(..., v, rec) （單筆更新） |
+| 15017 | 0x3AA9 | TCP | **META2_CMD_K** | 〔語義〕 | — | 0x0000A700C0 |
+| 15018 | 0x3AAA | TCP | **META2_CMD_L** | 〔語義〕 | — | 0x0000A70250 |
+| 15019 | 0x3AAB | TCP | **META2_CMD_M** | 〔語義〕 | — | 0x0000A70250 |
+| 15020 | 0x3AAC | TCP | **META2_CMD_N** | 〔語義〕 | — | 0x0000A70250 |
+| 15301 | 0x3BC5 | TCP | **TOUR_READY_TOGGLE** | 〔定案〕 | room | 0x0000812190 |
+| 15401 | 0x3C29 | TCP | **LOBBY_CMD_15401** | 〔語義〕 | — | 0x00006316D0 |
+| 15402 | 0x3C2A | TCP | **CHANNEL_FLAG** | 〔語義〕 | — | → layer51 sub_6317E0 （gate sub_633310 ）＝公會/喊叫流轉發 |
+| 20000 | 0x4E20 | TCP | **ALIVE_PING** | 〔語義〕 | — | ALIVE 心跳：client 20s gate 自送；server 即時 mirror＋sessions.last_alive_at（§5.2） |
+| 20001 | 0x4E21 | TCP | **ERRLOG_REQUEST** | 〔語義〕 | — |  |
+| 20002 | 0x4E22 | TCP | **ERRLOG_UPLOAD** | 〔語義〕 | — | 0x000072C230 |
+| 20005 | 0x4E25 | P2P | **P2P_ALIVE** | 〔語義〕 | — | **P2P ALIVE**： (this+39)++ % 50000 與 peer 值互換（client↔host 活性偵測） |
+| 21002 | 0x520A | P2P | **P2P_RECV_VARIANT** | 〔語義〕 | — |  |
+| 30030 | 0x754E | TCP | **ROOM_LIST_REFRESH** | 〔語義〕 | — | 房間列表刷新/類別請求 |
+| 30050 | 0x7562 | TCP | **ROOM_CREATE** | 〔語義〕 | — | **建立房間**。實名：title← textinput_roomtitle （ sub_585E40 消毒）、pwd← t… |
+| 30070 | 0x7576 | TCP | **ROOM_JOIN_EX** | 〔語義〕 | — | **加入房間**：spectate=(layer+161==2 觀戰模式)；指定房 quickFlag=0, roomKey… |
+| 32100 | 0x7D64 | TCP | **SOCK_ERR_FWD** | 〔語義〕 | — | 重組為 **32101** → sub_C6E600 → sub_C6E650(32118,…) ＝send-fail 鏈（… |
+| 32101 | 0x7D65 | TCP | **SOCK_ERR_RAW** | 〔語義〕 | — | 0x0000722AF0, 0x000083D060, 0x0000A29BD0 … |
+| 32103 | 0x7D67 | P2P | **P2P_ERR_CMD** | 〔語義〕 | — | 0x000083D320, 0x0000AA5970, 0x0000AEF220 |
+| 32106 | 0x7D6A | P2P | **P2P_ERR_REPORT** | 〔語義〕 | — | layer62 slot156( "[cheat] Quest Cheat OK!!/Failed!!" ) — **任務作… |
+| 32107 | 0x7D6B | P2P | **P2P_ERR_RAW** | 〔語義〕 | — | 0x000083D520, 0x0000AA5B70, 0x0000AEF630 |
+| 32109 | 0x7D6D | P2P | **P2P_ERR_FWD** | 〔語義〕 | — | 0x000083DB10, 0x0000AA5F20, 0x0000AEFA40 |
+| 32113 | 0x7D71 | P2P | **P2P_ERR_REPORT2** | 〔語義〕 | — | 0x000083E120, 0x0000AA61B0, 0x0000AEFD10 |
+| 32115 | 0x7D73 | P2P | **P2P_ERR_FWD2** | 〔語義〕 | — | 0x000083E6C0, 0x0000AA6690, 0x0000AEFE90 |
+| 32117 | 0x7D75 | P2P | **P2P_ERR_RAW2** | 〔語義〕 | — | 0x0000A2B040 |
+| 32118 | 0x7D76 | TCP | **SOCK_ERR_REPORT** | 〔定案〕 | auth | socket 錯誤報告 [u16 op][u32 sent][u32 WSAerr]（send-fail 鏈） |
+| 40001 | 0x9C41 | TCP | **ANTICHEAT_CMD** | 〔語義〕 | — | 反外掛/launcher 外部通道：首欄＝子命令 1/2/3，第二欄＝呼叫端參數，尾欄恆 −1；log-and-ignore |
+| 40002 | 0x9C42 | TCP | **LOBBY_CMD_40002** | 〔語義〕 | — | 0x0000702D30, 0x0000825E40 |
+
+### C.3 覆蓋統計
+
+- 表列 row-key opcode 聯集：**684**＋CUR 補充（server S→C builders 等，如 6110/6314/6317）＝**749** 個 opcode 全數命名——覆蓋率 **100%**（產生器斷言）。
+- server 具名 handler：**97**＋router ALIVE echo＝98——全數〔定案〕命名並標註所屬模組。
+- C.2 行數：**749**；C.1 枚舉家族：**34**。
+- 交叉確認（r78 產生器斷言）：①MD 聯集⊆C.2 ②97 handlers⊆C.2 ③名稱唯一 ④C.1 枚舉載體 op 皆存在於 C.2 ⑤模組歸屬由 router 組合程式導出（35 room/14 misc/24 tournament/6 auth/5 friend/8 mailbox/5 guild）。
+
