@@ -16,7 +16,7 @@ Usage:
   python3 reference/fsdissect.py capture.pcap --flow 10.0.0.1:52200-10.0.0.2:49152
   python3 reference/fsdissect.py capture.pcap --ops 8304,7019 --hex --json
 """
-import argparse, json, os, struct, sys
+import argparse, json, math, os, re, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fscodec_reference import Endpoint, keys_from_handshake, SKEY_XOR, CKEY_XOR  # noqa: E402
@@ -138,13 +138,22 @@ def reassemble(segments):
     return bytes(buf), ts_list, gaps
 
 def load_opreg():
-    """opreg.json (r80 registry) → {op: '[family] note'}; tool works without it."""
+    """opreg.json (r80 registry) → {op: '[family] note'}; tool works without it.
+    Display tuning: family truncated at '（'; address-only notes (附錄 B rows)
+    drop the addresses; prose notes beat address-only notes on collisions."""
     names = {}
     try:
         d = json.load(open(OPREG_PATH, encoding='utf-8'))
         for op, family, note in d['rows']:
-            txt = ' '.join(f'[{family}] {note}'.split())[:72]
-            names.setdefault(op, txt)
+            fam = family.split('（')[0].strip()
+            note = ' '.join(note.split())
+            if re.match(r'^(0x0*[0-9A-Fa-f]{4,16}[,.…]?)+$', note) or \
+               all(tok.startswith('0x') or tok in ',…' for tok in note.split()):
+                note = ''
+            txt = f'[{fam}]' + (f' {note}'[:72] if note else '')
+            cur = names.get(op)
+            if cur is None or (cur.endswith(']') and note):
+                names[op] = txt
     except Exception:
         pass
     return names
@@ -190,6 +199,141 @@ def f_3005(p):
 
 DECODERS = {8304: f_8304, 7019: f_7019, 8713: f_8713, 32118: f_32118,
             9004: f_inner_stream, 9005: f_inner_stream, 3005: f_3005}
+
+# ── layout DSL (r87): MD §10.2 "全量 payload 對照（72 op）" table verbatim ───
+# spec tokens: [u32×N] [u32v×N] (u32v == plain u32, r56 定案) [f32×N] [str×N]
+# ([u16 len][bytes]) [8B×N] (raw hex). Generic engine decodes leading fields;
+# game-semantic naming is a documented open item (MD: 實機錄包比對).
+DSL_LAYOUTS = {
+    1000: '[u32v][str]', 1001: '[u32×3][f32×3]',
+    1003: '[u32×4][8B][f32×8][u32]',
+    1007: '[u32×3][f32×3][str][u32×5]', 1008: '[u32×7][f32×8][8B]',
+    1009: '[u32×5][f32×2][u32×5]', 1011: '[u32×4][f32×5][u32×4]',
+    1012: '[u32×4][f32×2][u32×6]', 1013: '[u32×4][f32×2][u32×4]',
+    1015: '[u32×3][f32×2]', 1016: '[u32×4][f32×3][str][u32×6][str][u32×2]',
+    1017: '[u32×4][f32×8][u32×6]', 1018: '[u32×4][f32×9]',
+    1019: '[u32×3][f32×2][u32×2]', 1020: '[u32×3][f32×3][u32]',
+    1021: '[u32×4][f32×5]', 1022: '[u32×4][f32×3]', 1023: '[u32×3][f32×3]',
+    1024: '[u32×3][f32×3]', 1025: '[u32×4][f32×2]', 1026: '[u32×3][f32×3]',
+    1027: '[u32×3][f32×4]', 1028: '[u32×3][f32×2]',
+    1031: '[u32×3][f32×2][8B×2][str×2]', 1032: '[u32][8B]',
+    1033: '[u32][f32×3]', 1034: '[u32×3][f32×3][u32]', 1035: '[u32×2]',
+    1038: '[u32×3]', 1039: '[u32×3]', 1040: '[u32×3][f32×3]',
+    1041: '[u32×3][f32×2][u32×3]', 1042: '[u32×4][f32×3]',
+    1044: '[u32×4][f32×3]', 1043: '[u32×4][f32×2]',
+    1045: '[u32×2]', 1046: '[u32×2]', 1047: '[u32×2]', 1060: '[u32×3]',
+    1101: '[u32v][str×6]', 1102: '[u32v]', 1103: '[str]',
+    1200: '[u32×4]', 1230: '[u32]', 1240: '[u32×3]',
+    1242: '[u32×3][f32×2][str][u32×2]', 1243: '[u32×3]', 1244: '[u32×2]',
+    1300: '[8B][u32][8B×2]', 1301: '[u32]', 1304: '[u32×2]',
+    6620: '[u32]', 6621: '[str]', 6622: '[u32][str]', 6632: '[u32]',
+    6633: '[u32×4]', 6703: '[u32×2]', 6704: '[u32×3]', 6705: '[u32]',
+    20005: '[u32]',
+}
+
+_TOKEN = re.compile(r'\[(u32v?|f32|str|8B)(?:×(\d+))?\]')
+
+def decode_dsl(spec, p):
+    """generic leading-field decode for a §10.2 spec string; None on truncation."""
+    fields, off, i = {}, 0, 0
+    for m in _TOKEN.finditer(spec):
+        kind, mult = m.group(1), int(m.group(2) or 1)
+        for _ in range(mult):
+            if kind in ('u32', 'u32v'):
+                if off + 4 > len(p):
+                    return fields or None
+                fields[f'f{i}'] = int.from_bytes(p[off:off + 4], 'little')
+                off += 4
+            elif kind == 'f32':
+                if off + 4 > len(p):
+                    return fields or None
+                v = struct.unpack_from('<f', p, off)[0]
+                fields[f'f{i}'] = round(v, 3) if math.isfinite(v) else None
+                off += 4
+            elif kind == 'str':
+                if off + 2 > len(p):
+                    return fields or None
+                ln = int.from_bytes(p[off:off + 2], 'little')
+                off += 2
+                if off + ln > len(p):
+                    return fields or None
+                fields[f'f{i}'] = p[off:off + ln].decode('latin-1')
+                off += ln
+            else:                                     # 8B raw block
+                if off + 8 > len(p):
+                    return fields or None
+                fields[f'f{i}'] = p[off:off + 8].hex()
+                off += 8
+            i += 1
+    return fields or None
+
+# ── high-value documented decoders (MD §9 precise layouts) ───────────────────
+
+def f_1004(p):                                   # §9.1 登入結果（完整結構）
+    if len(p) < 4:
+        return None
+    rc = struct.unpack_from('<i', p)[0]
+    d = {'resultCode': rc}
+    if rc != 0:                                  # error path: -50 carries a 128B custom msg
+        if rc == -50 and len(p) >= 132:
+            d['customMsg'] = p[4:132].decode('latin-1').rstrip('\x00')
+        return d
+    if len(p) < 39:
+        return d
+    d['userName'] = p[4:25].decode('latin-1').rstrip('\x00')
+    d['userGrade'], d['cashPoints'] = struct.unpack_from('<2I', p, 25)
+    d['pcBangGrade'], d['ageFlag2'] = p[33], p[34]
+    n = struct.unpack_from('<I', p, 35)[0]
+    d['serverCount'] = n
+    if n <= 32 and len(p) >= 39 + 8 * n:
+        d['servers'] = [list(struct.unpack_from('<2I', p, 39 + 8 * k)) for k in range(n)]
+        end = 39 + 8 * n + 37                    # cert block, then adultFlag
+        if len(p) > end:
+            d['adultFlag'] = p[end]
+    return d
+
+def f_8499(p):                                   # §9.4 比賽結果回報 C→S 43B（r27/r39）
+    if len(p) >= 43:
+        cfg1, cfg2, cfg3, half = struct.unpack_from('<4I', p)
+        f580, f560, f276 = struct.unpack_from('<3I', p, 31)
+        return {'cfg1': cfg1, 'cfg2': cfg2, 'cfg3': cfg3, 'half': half,
+                'reporter': p[16:31].decode('latin-1').rstrip('\x00'),
+                'sess580': f580, 'sess560': f560, 'sess276': f276}
+
+def f_7043(p):                                   # 7043/7052/7063 共用 sub_A2D2A0（r80）
+    if len(p) >= 19:
+        return {'code': struct.unpack_from('<i', p)[0],
+                'name': p[4:19].decode('latin-1').rstrip('\x00')}
+
+def f_5555(p):                                   # §9.2 公告圖示 [u8 N][N×{u8 slot; 300B}]
+    if not p:
+        return None
+    n = p[0]
+    d = {'count': n}
+    if n and len(p) >= 1 + 301 * n:
+        d['slots'] = [p[1 + 301 * k] for k in range(n)]
+    return d
+
+def f_7114(p):                                   # 登入額外資訊 [12×u32][4×31B 字串]
+    if len(p) >= 48 + 124:
+        return {'u32s': list(struct.unpack_from('<12I', p)),
+                'strings': [p[48 + 31 * k:48 + 31 * (k + 1)].decode('latin-1').rstrip('\x00')
+                            for k in range(4)]}
+
+def f_6702(p):                                   # 足球狀態機 [u32×4][str]（r24）
+    return decode_dsl('[u32×4][str]', p)
+
+def f_1497(p):                                   # handshake 16B vs channel dup-check [u32]
+    if len(p) == 16:
+        return {'handshake': True,
+                'r1': int.from_bytes(p[3:7], 'little'), 'r2': int.from_bytes(p[7:11], 'little')}
+    if len(p) >= 4:
+        return {'already': struct.unpack_from('<I', p)[0]}
+
+DECODERS.update({1004: f_1004, 8499: f_8499, 7043: f_7043, 7052: f_7043,
+                 7063: f_7043, 5555: f_5555, 7114: f_7114, 6702: f_6702,
+                 1497: f_1497})
+
 
 def inner_probe(p):
     """generic §6 inner-packet probe: checksum(byte0) + op + len coherent → info."""
@@ -254,6 +398,7 @@ def dissect_connection(c2s, s2c, opreg, want_ops=None, limit=0, hexdump=False):
     frames = walk_encrypted(c2s[0], c2s[1], c2s_start, ep_c2s) + \
         walk_encrypted(s2c[0], s2c[1], s2c_start, ep_s2c)
     frames.sort(key=lambda f: (f['ts'] is None, f['ts'] or 0, f['off']))
+    all_frames = list(frames)
     if want_ops:
         frames = [f for f in frames if f['op'] in want_ops]
     if limit:
@@ -264,13 +409,20 @@ def dissect_connection(c2s, s2c, opreg, want_ops=None, limit=0, hexdump=False):
             f['name'] = opreg.get(f['op'], '')
         dec = DECODERS.get(f['op'])
         f['fields'] = dec(f['payload']) if dec else None
+        if f['fields'] is None and f['op'] in DSL_LAYOUTS:   # §10.2 generic engine
+            f['fields'] = decode_dsl(DSL_LAYOUTS[f['op']], f['payload'])
         if f['fields'] is None:
             f['inner'] = inner_probe(f['payload'])
         if hexdump and f['payload']:
             f['hex'] = f['payload'][:96].hex()
+    hist = {'C2S': {}, 'S2C': {}}
+    for f in frames if not (want_ops or limit) else all_frames:
+        if f['op'] is not None:
+            d = hist[f['dir']]
+            d[str(f['op'])] = d.get(str(f['op']), 0) + 1
     return {'keys': {'skey': skey, 'ckey': ckey, 'K': skey ^ ckey,
                      'SKEY_XOR': SKEY_XOR, 'CKEY_XOR': CKEY_XOR},
-            'frames': frames}
+            'frames': frames, 'stats': hist}
 
 # ── flow grouping / CLI ──────────────────────────────────────────────────────
 
@@ -366,6 +518,10 @@ def main():
             print(f'      inner? op={f["inner"]["innerOp"]} len={f["inner"]["innerLen"]} (checksum ok)')
         if f.get('hex'):
             print('      ' + f['hex'])
+    for d in ('C2S', 'S2C'):
+        items = sorted(result['stats'][d].items(), key=lambda kv: (-kv[1], int(kv[0])))
+        if items:
+            print(f'ops {d}: ' + '  '.join(f'{op}×{n}' for op, n in items))
     bad = sum(1 for f in result['frames'] if not f['ok'])
     if bad:
         print(f'⚠ {bad} frame(s) with tag mismatch (capture loss / desync)')

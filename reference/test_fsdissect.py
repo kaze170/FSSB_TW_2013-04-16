@@ -43,15 +43,30 @@ wire_c2s.append(cli.encode(32118, struct.pack('<HII', 8304, 42, 0)))
 def inner_pkt(op, payload):
     body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
     return bytes([sum(body) & 0xFF]) + body
-wire_c2s.append(cli.encode(6702, inner_pkt(9100, b'\x08' * 4)))   # §6 inner probe
+# r87 documented decoders:
+wire_c2s.append(cli.encode(8499,
+    struct.pack('<4I', 7, 3, 1, 1) + b'Host'.ljust(15, b'\x00') +
+    struct.pack('<3I', 0xFFFFFFFF, 2, 9)))          # §9.4 match report 43B
+wire_c2s.append(cli.encode(6703, struct.pack('<2I', 5, 0)))   # football goal request
+wire_c2s.append(cli.encode(6702, struct.pack('<4I', 1, 0, 0, 0) +
+                            struct.pack('<H', 5) + b'Ready'))  # [u32×4][str]
+wire_c2s.append(cli.encode(8111, inner_pkt(12300, b'\x07' * 3)))   # undocumented op → §6 probe
 wire_c2s.append(cli.encode(20000))              # ALIVE (empty)
 
 # S→C: server responses incl. observer-style inner stream
-wire_s2c.append(srv.encode(1004, os.urandom(36)))
+def login_payload():
+    return (struct.pack('<i', 0) + b'PlayerOne'.ljust(21, b'\x00') +
+            struct.pack('<2I', 3, 12500) + bytes([1, 2]) + struct.pack('<I', 2) +
+            struct.pack('<2I', 7, 10) + struct.pack('<2I', 8, 20) +
+            b'\xCC' * 37 + bytes([1]))
+wire_s2c.append(srv.encode(1004, login_payload()))        # §9.1 login result
 wire_s2c.append(srv.encode(8304, struct.pack('<3I', 77, 7, 2)))
 wire_s2c.append(srv.encode(9005, bytes([0]) + (123456).to_bytes(4, 'little') +
                             inner_pkt(8304, b'\x0e' * 6)))
-wire_s2c.append(srv.encode(1497 if False else 4010, os.urandom(24)))
+wire_s2c.append(srv.encode(1022, struct.pack('<4I3f', 1, 2, 3, 4, 1.5, 2.5, 3.5)))
+wire_s2c.append(srv.encode(7043, struct.pack('<i', -3) + b'Cheater'.ljust(15, b'\x00')))
+wire_s2c.append(srv.encode(5555, b'\x01' + bytes([3]) + b'\x00' * 300))
+wire_s2c.append(srv.encode(4010, os.urandom(24)))
 
 def stream(wires):
     return b''.join(wires)
@@ -129,10 +144,10 @@ check(k['skey'] == skey and k['ckey'] == ckey and k['K'] == skey ^ ckey,
       'key recovery from 1497: skey/ckey/K')
 
 c2s_ops = [f['op'] for f in result['frames'] if f['dir'] == 'C2S']
-check(c2s_ops == [3005, 8304, 7019, 8713, 32118, 6702, 20000],
+check(c2s_ops == [3005, 8304, 7019, 8713, 32118, 8499, 6703, 6702, 8111, 20000],
       f'C→S op sequence {c2s_ops}')
 s2c_ops = [f['op'] for f in result['frames'] if f['dir'] == 'S2C']
-check(s2c_ops == [1004, 8304, 9005, 4010], f'S→C op sequence {s2c_ops}')
+check(s2c_ops == [1004, 8304, 9005, 1022, 7043, 5555, 4010], f'S→C op sequence {s2c_ops}')
 check(all(f['ok'] for f in result['frames']), 'all tag checks ok (codec state exact)')
 
 byop = {}
@@ -143,8 +158,35 @@ check(byop[8304]['fields'] == {'a(roomKey)': 77, 'b(roomNo)': 7, 'c(memberCount)
 check(byop[7019]['fields'] == {'err': 0, 'code': 1}, '7019 field decode')
 check(byop[8713]['fields'] == {'n': 2, 'pairs': [[1, 5], [3, 9]]}, '8713 pair decode')
 check(byop[32118]['fields'] == {'op': 8304, 'sent': 42, 'WSAerr': 0}, '32118 field decode')
-check(byop[6702].get('inner') == {'innerOp': 9100, 'innerLen': 4},
-      f'§6 inner probe on 6702 payload (got {byop[6702].get("inner")})')
+check(byop[6702]['fields'] == {'f0': 1, 'f1': 0, 'f2': 0, 'f3': 0, 'f4': 'Ready'},
+      f'6702 [u32×4][str] DSL decode (got {byop[6702].get("fields")})')
+check(byop[6703]['fields'] == {'f0': 5, 'f1': 0}, '6703 [u32×2] DSL decode')
+check(byop[8111].get('inner') == {'innerOp': 12300, 'innerLen': 3},
+      f'§6 inner probe on undocumented 8111 (got {byop[8111].get("inner")})')
+check(byop[8499]['fields'] == {'cfg1': 7, 'cfg2': 3, 'cfg3': 1, 'half': 1,
+                               'reporter': 'Host', 'sess580': 0xFFFFFFFF,
+                               'sess560': 2, 'sess276': 9},
+      '8499 43B match-report decode (§9.4)')
+check(byop[1004]['fields']['resultCode'] == 0 and
+      byop[1004]['fields']['userName'] == 'PlayerOne' and
+      byop[1004]['fields']['userGrade'] == 3 and
+      byop[1004]['fields']['cashPoints'] == 12500 and
+      byop[1004]['fields']['serverCount'] == 2 and
+      byop[1004]['fields']['servers'] == [[7, 10], [8, 20]] and
+      byop[1004]['fields']['adultFlag'] == 1,
+      '1004 login-result full decode (§9.1)')
+check(byop[1022]['fields'] == {'f0': 1, 'f1': 2, 'f2': 3, 'f3': 4,
+                               'f4': 1.5, 'f5': 2.5, 'f6': 3.5},
+      f'1022 [u32×4][f32×3] DSL decode (got {byop[1022].get("fields")})')
+check(byop[7043]['fields'] == {'code': -3, 'name': 'Cheater'},
+      '7043 [-3][name15] anticheat kick decode (r80)')
+check(byop[5555]['fields'] == {'count': 1, 'slots': [3]}, '5555 ads decode')
+check(fsdissect.decode_dsl('[u32v][str]', b'\x07\x00\x00\x00\x03\x00abc') ==
+      {'f0': 7, 'f1': 'abc'}, 'DSL engine unit: u32v + str')
+check(fsdissect.decode_dsl('[u32×4][f32×3]', b'\x01') is None, 'DSL engine: truncation guard')
+check(result['stats']['C2S'].get('8304') == 1 and result['stats']['S2C'].get('8304') == 1
+      and result['stats']['C2S'].get('20000') == 1,
+      f'stats histogram (got {result["stats"]})')
 check(byop[9005]['fields']['innerChecksumOk'] and byop[9005]['fields']['time'] == 123456
       and byop[9005]['fields']['innerOp'] == 8304,
       '9005 [u8 type][u32 time][inner] decode + checksum')
@@ -171,7 +213,8 @@ streams3 = {ep: fsdissect.reassemble(seg) for ep, seg in dirs3.items()}
 c2s3 = next(ep for ep in dirs3 if fsdissect.plain_head(streams3[ep][0]) == (10, 0))
 s2c3 = next(ep for ep in dirs3 if ep != c2s3)
 r3 = fsdissect.dissect_connection(streams3[c2s3], streams3[s2c3], {})
-check([f['op'] for f in r3['frames'] if f['dir'] == 'C2S'] == [3005, 8304, 7019, 8713, 32118, 6702, 20000],
+check([f['op'] for f in r3['frames'] if f['dir'] == 'C2S'] ==
+      [3005, 8304, 7019, 8713, 32118, 8499, 6703, 6702, 8111, 20000],
       'VLAN capture: full dissect identical')
 
 # ── 5. mid-stream capture rejected ───────────────────────────────────────────
@@ -190,6 +233,8 @@ check(j['keys']['K'] == skey ^ ckey and
       eps == {'10.0.0.1:49152', '10.0.0.2:52200'},
       f'CLI --json: keys + flow endpoints ({j["flow"]})')
 check(len([f for f in j['frames'] if f['op'] == 8304]) == 2, 'CLI: both 8304 frames')
+check(j['stats']['C2S'].get('6702') == 1 and len(j['stats']['S2C']) == 7,
+      'CLI --json: stats included')
 p2 = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), pcap,
                      '--ops', '8304,7019', '--hex'], capture_output=True, text=True)
 check('a(roomKey)' in p2.stdout and 'TAG-MISMATCH' not in p2.stdout,
