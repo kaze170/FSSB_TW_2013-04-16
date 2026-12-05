@@ -107,7 +107,7 @@ npm run verify                   # 一鍵總閘（r119；25 階段 ~10 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r120）
+## 狀態（r121）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -347,6 +347,14 @@ npm run verify                   # 一鍵總閘（r119；25 階段 ~10 分——
   r119 25 階段／OPERATIONS §8（十三段＋25 階段＋retries）／§4 埠表**補漏 e2e-replay 52400**（18 檔腳本
   埠全對照）／server README verify 行 r101 期枚舉→正確（25 階段 ~10 分/自管 x10）／p2pRateWindowMs
   零殘留／as any 僅餘 store rows 合法轉型／MD 決策表 69..164 序列無損（缺 {90,104} 既有標註）。
+  r121 再盤點輪（用戶重申三類交叉確認——對 r120 後新狀態重掃）：**修 r120 自身盤點誤差**（store.ts
+  as any 實為 **6 處** sqlite row 合法轉型非 2 處——過濾器 `.get()` 只匹配空括號之誤）；**兩個真項修復**：
+  ①shutdown `store.close()` 失敗原本靜默 noop（DB 關閉失敗 exit 0 偽裝成功）→ **warn log**（exit 0
+  契約不變、補可觀測性）②**_playerSeq 零寫入點**（r115 提取的欄位從未被賦值——旁路暫名恆 'player'，
+  註解承諾未兌現）→ 補 lobbySeq 計數器（直測 player1/player2 ✓）。**記錄決策**：6077 點數 100000/50000
+  ＝view 層 placeholder（OPERATIONS §9）；單進程 per DB 假設（boot sweep 多進程風險，OPERATIONS §6）；
+  sessions Set 無上限（規模 soak 500 實證，cap 不設＝決策）。**核對無虞**：RETRY_BUN 兩處一致／alive
+  常數 named exports／RING·INNER_CAPACITY named／fuzz 排除集既有文檔／埠表↔腳本全覆蓋維持。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

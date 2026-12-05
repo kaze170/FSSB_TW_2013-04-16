@@ -27,10 +27,13 @@ import {
 
 
 export function roomHandlers(mgr: RoomManager, allSessions: Set<TcpSession>): Record<number, PacketHandler> {
+  let lobbySeq = 0;
   function ensureName(s: TcpSession): boolean {
     if (!mgr.metaOf(s).userName) {
-      // 登入（auth）已寫 _userName；未登入的旁路連線（observer/測試）用 playerSeq 暫名
-      mgr.setUserName(s, s._userName ?? `player${s._playerSeq ?? ''}`);
+      // 登入（auth）已寫 _userName；未登入的旁路連線（observer/測試）用進場序暫名
+      // r121 盤點修：_playerSeq 自 r115 提取後零寫入點（暫名恆 'player'）——補計數器
+      if (s._userName === undefined) s._playerSeq ??= ++lobbySeq;
+      mgr.setUserName(s, s._userName ?? `player${s._playerSeq}`);
       if (s._userName === undefined) s._userName = mgr.metaOf(s).userName;
     }
     return true;

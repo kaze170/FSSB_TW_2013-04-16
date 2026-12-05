@@ -78,6 +78,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 
 - schema v5、18 表（`db/schema.sql`＋store 內 v4/v5 `CREATE TABLE IF NOT EXISTS`：friend_edges/err_reports/anticheat_reports）。
 - 種子（`src/state/seed.ts` 單一來源，r82）：空庫灌入（seed 帳號/角色/好友/公會 42/頻道/事件旗標等）；**既有檔案庫零寫入**。
+- **單進程假設（r121 記錄）**：一個 DB 檔案同時僅供**一個** server 進程使用——誤啟第二進程會被 boot sweep（r118）把第一進程的活躍 session 行標 closed（SQLite 檔案鎖 MVP 未實作）。部署以進程管理器確保單例。
 - 容量政策：mails id=1..255 最小空位（滿盒 -1）；clubs id 線性探測 43..3999（r114 修 PK 碰撞）；match_results 保留最新 50。
 - sessions 表 = 斷線回溯（close 時 `state='closed'`）；稽核式樣：`SELECT COUNT(*) FROM sessions WHERE state!='closed'` 應為 0。
 
@@ -114,4 +115,5 @@ node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先�
 | client 賽中斷線後席位消失太快 | grace 太短 | 調 `RECONNECT_GRACE_MS`（0 = 立即 sweep） |
 | 大量 7043 踢除 | anticheat 硬不變量 | 查 `anticheat_reports` 表＋`[anticheat]` log 的 kind |
 | 正常操作部分無回應 | TCP 速率閘（2000/s/conn）丟溢 | 查 VERBOSE `[router] rate limited`；調 `tcpRateLimitPerSec`（0=off） |
+| 6077 點數恆為 100000/50000 | view 層 placeholder（wire 欄位已 RE 定案） | 真帳戶點數落地時改讀 store（r121 記錄決策，非 bug） |
 | 同帳二登互踢 | 設計（1004 kick 2） | 正常行為（r61 重連族註冊表） |

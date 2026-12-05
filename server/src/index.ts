@@ -17,7 +17,7 @@ import { config } from './config.ts';
 import { dropAuthSession } from './handlers/auth.ts';
 import { miscHandlers } from './handlers/misc.ts';
 import { tournamentHandlers } from './handlers/tournament.ts';
-import { dbg, info } from './net/log.ts';
+import { dbg, info, warn } from './net/log.ts';
 
 // r71 P0-4: config 化——env 單一來源（--help 列出）
 if (process.argv.includes('--help')) {
@@ -120,7 +120,7 @@ function shutdown(): void {
   for (const s of sessions) {
     try { if (s._sessionId) store.closeSession(s._sessionId); } catch { /* noop */ }
   }
-  try { store.close(); } catch { /* noop */ }
+  try { store.close(); } catch (e) { warn(`[server] store.close failed: ${e}`); }   // r121: 失敗不得靜默（exit 0 契約不變，但須可觀測）
   process.exit(0);
 }
 process.on('SIGTERM', shutdown);
