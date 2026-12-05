@@ -693,7 +693,22 @@ def main():
           '9005 type=0 + inner checksum ok')
     iop = int.from_bytes(inner[1:3], 'little')
     check(iop in (8304, 7071, 6140, 9135, 9141, 9142), f'9005 inner op={iop} is a playing-state broadcast')
-    O.sock.close()
+    # r84 P2-14: replay upload 9004 -> persisted to match_results on close (roomKey from 8304
+    # inner matchKeys[0]; mode/scores not derivable -> 0; coexists with the 8499 path)
+    def inner_pkt(op, payload):
+        body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
+        return bytes([sum(body) & 0xFF]) + body
+    up = bytes([0]) + (1000).to_bytes(4, 'little') + inner_pkt(8304,
+        ROOM_KEY.to_bytes(4, 'little') + (7).to_bytes(4, 'little') + (2).to_bytes(4, 'little'))
+    O.send(9004, up)                            # chunk 1: stream start (8304 carries roomKey)
+    O.send(9004, bytes([0]) + (1100).to_bytes(4, 'little') + inner_pkt(8064, b''))   # chunk 2: game end
+    O.sock.close()                              # close flushes the replay buffer to store
+    O2 = Client('O2', port=PORT + 2)
+    O2.handshake()
+    O2.send(9000)
+    fo2 = O2.read_frames(1, timeout=2)
+    check(ops(fo2) == [9008], 'r84: observer re-registered after replay flush (host healthy)')
+    O2.sock.close()
 
     # minigame quiz demo (r34 item 16): 9232 -> layer65 chain broadcast
     A.send(9232)

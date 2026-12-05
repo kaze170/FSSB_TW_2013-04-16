@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r83）
+## 現況（r84）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -44,7 +44,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   grace 逾時 sweep）；r82 整理輪（行為不變）：config 集中（src/config.ts env getter＋行為常數
   命名，零散落硬編碼）＋handlers 分層（lobby 690→412 行；roomView view/bundle 層＋rejoin
   重連流拆出，單向依賴無循環）；P2P host 強化（r83：peer 逾時 sweep 30s＋每-peer rate limit
-  240/s＋房間繫結 relay 校驗——零 wire 變更）。
+  240/s＋房間繫結 relay 校驗——零 wire 變更）；觀戰上傳落庫（r84：9004 buffer →
+  match_results，roomKey 由 8304 抽取；8499 路徑並存）。
 - **測試板**：14 套 offline suites＋codec selftest＋live E2E 228 checks（冪等×2）＋兩支 soak
   （`npm run soak`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、

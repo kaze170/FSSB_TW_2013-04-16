@@ -81,6 +81,13 @@ info(`[server] P2P UDP host on 0.0.0.0:${P2P_PORT}`);
 // 觀戰 TCP host（§11；r51）：同握手＋9000 族；比賽中 frames 鏡像 9005
 observer.start();
 info(`[server] Observer TCP host on 0.0.0.0:${OBS_PORT}`);
+// r84 P2-14: 9004 上傳落庫——session close 時 buffer 非空 → match_results（roomKey 由
+// 8304 內層 matchKeys[0] 抽出；mode/scores 不可得＝0；與 8499 host 回報落庫並存）
+observer.onReplay = ({ roomKey, chunks }) => {
+  const id = store.recordMatchResult(roomKey ?? 0, 0, 0, 0,
+    chunks.map((c) => ({ op: c.op, payload: c.payload })));
+  info(`[store] observer replay #${id} room=${roomKey ?? '?'} frames=${chunks.length}`);
+};
 
 // r71 P0-3: graceful shutdown——停 listener/alive、關 db（SIGTERM/SIGINT）
 function shutdown(): void {

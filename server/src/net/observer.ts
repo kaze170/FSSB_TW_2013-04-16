@@ -28,6 +28,10 @@ export class ObserverHost {
   private replay = new Map<TcpSession, ReplayChunk[]>();
   private log: (m: string) => void;
   private randQueue: number[] = [];
+  /** r84 P2-14: 觀戰上傳落庫 hook——session close 且 replay buffer 非空時呼叫
+   *  （index.ts 接 store.recordMatchResult；roomKey 由 buffer 內首個 8304 內層 [u32 a] 抽出
+   *  ——r66 語義＝matchKeys[0]；無 8304 → null）。上傳資料不可信：flush 例外不外溢。 */
+  onReplay: ((info: { roomKey: number | null; chunks: ReplayChunk[] }) => void) | null = null;
 
   constructor(port: number, log: (m: string) => void = () => {}) {
     this.port = port;
@@ -96,9 +100,26 @@ export class ObserverHost {
     sock.on('error', () => {});
     sock.on('close', () => {
       this.sessions.delete(session);
+      this.flushReplay(session);
       this.replay.delete(session);
     });
     this.log(`connection from ${sock.remoteAddress}:${sock.remotePort}`);
+  }
+
+  /** r84 P2-14: session close → replay buffer 非空時交 hook 落庫（8304 抽 roomKey；例外吞掉）。 */
+  private flushReplay(session: TcpSession): void {
+    const buf = this.replay.get(session);
+    if (!buf || buf.length === 0 || !this.onReplay) return;
+    try {
+      const start = buf.find((c) => c.op === 8304 && c.payload.length >= 4);
+      const roomKey = start
+        ? new DataView(start.payload.buffer, start.payload.byteOffset, 4).getUint32(0, true)
+        : null;
+      this.onReplay({ roomKey, chunks: buf });
+      this.log(`replay flushed: ${buf.length} chunks (roomKey=${roomKey ?? '?'})`);
+    } catch (e) {
+      this.log(`replay flush failed: ${e}`);
+    }
   }
 
   private makeRouter(): PacketHandler {

@@ -121,6 +121,42 @@ async function main(): Promise<void> {
   await tick(30);
   assert(C.got.length === 0, 'unknown observer op ignored');
 
+  // 6. r84 P2-14 觀戰上傳落庫：onReplay hook——close 時 buffer 非空 → flush（8304 內層 [u32 a]
+  //    抽 roomKey＝r66 matchKeys[0] 語義）；buffer 空 → 不觸發
+  {
+    const calls: { roomKey: number | null; n: number }[] = [];
+    host.onReplay = ({ roomKey, chunks }) => calls.push({ roomKey, n: chunks.length });
+    // 6.1 空 buffer close → 不觸發（新 client D，未上傳任何 9004）
+    const D = new ObsClient(port);
+    await D.login();
+    D.close();
+    await tick(40);
+    assert(calls.length === 0, '6.1 empty replay buffer -> no hook');
+    // 6.2 上傳 8304(roomKey=7)+6140 → close → hook roomKey=7、2 chunks（上傳順序保留）
+    const p8304 = new Uint8Array(12);
+    new DataView(p8304.buffer).setUint32(0, 7, true);    // a = roomKey（r66 matchKeys[0]）
+    new DataView(p8304.buffer).setUint32(4, 7, true);    // b = roomNo
+    new DataView(p8304.buffer).setUint32(8, 2, true);    // c = member count
+    const up1 = new Uint8Array(5 + 5 + 12);
+    up1[0] = 0;
+    new DataView(up1.buffer).setUint32(1, 1000, true);
+    up1.set(new InnerComposer(8304).putBlob(p8304).seal(), 5);
+    const up2 = new Uint8Array(5 + 5 + 6);
+    up2[0] = 0;
+    new DataView(up2.buffer).setUint32(1, 1100, true);
+    up2.set(new InnerComposer(6140).putBlob(new Uint8Array(6)).seal(), 5);
+    const E = new ObsClient(port);
+    await E.login();
+    E.send(9004, up1);
+    E.send(9004, up2);
+    await tick(40);
+    E.close();
+    await tick(40);
+    assert(calls.length === 1 && calls[0].roomKey === 7 && calls[0].n === 2,
+      `6.2 hook fired roomKey=7 n=2 (got ${JSON.stringify(calls)})`);
+    host.onReplay = null;
+  }
+
   C.close();
   await tick(30);
   assert(host.observerCount === 0, 'observer cleaned up on close');
