@@ -73,7 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 229 checks；連跑冪等（再跑一次應 0 FAIL）
+python3 e2e-live.py              # 231 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（231 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -96,7 +97,7 @@ npm run verify                   # 一鍵總閘（r101；15 階段 ~6.5 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r101）
+## 狀態（r102）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -203,6 +204,11 @@ npm run verify                   # 一鍵總閘（r101；15 階段 ~6.5 分—�
   自起 server（port 佔用 guard）：live x2（29.2s+29.1s）＋soak-alive 40.6s／p2p 33.9s／
   alive-kick 131.3s；逐階段 === banner＋rc＋終表，單階段 FAIL 即中止後續外接段；
   **VERIFY ALL GREEN** 首跑即成）。
+  r102 bun live 全鏈（bun 1.4.5 server 首次過 live 電池——r72 僅 offline smoke：PORT=52203
+  bun src/index.ts→e2e-live **231 冪等×2 全綠**，TS 零變更；verify.py 重構 served_block
+  helper——node 段後加 live:bun ×2（27.1s＋27.2s），bun 缺席＝SKIP 非 FAIL（node 為基準
+  運行時）；17 階段總 ~7.4 分 VERIFY ALL GREEN；⚠ sandbox 重置→node_modules/bun 消失
+  （快照排除）——npm install＋npm i -g bun 重裝即復原，verify 前提含此兩步）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r101）
+## 現況（r102）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -57,7 +57,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   全鏈 E2E＋七支 soak（`npm run soak`；r98 併發正確性／r99 資源 churn——RSS 淨增 2.3MB 實證
   零洩漏）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100
   `server/opnames/audit_docs.py` 7 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭）
-  ＋**一鍵總閘 `npm run verify`**（r101：15 階段 ~6.5 分全電池，VERIFY ALL GREEN）
+  ＋**一鍵總閘 `npm run verify`**（r101：15 階段全電池；r102 增 **live:bun ×2**——bun
+  server 過 live 231 冪等電池，17 階段 ~7.4 分 VERIFY ALL GREEN）
   ＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
   低信心欄位群、真 db 值、db 整合檢核）。

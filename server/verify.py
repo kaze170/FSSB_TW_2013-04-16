@@ -14,11 +14,13 @@ Self-managed stages (own server / no prep):
   soak-observer / soak-ghost / soak-concurrency / soak-memory
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
-  live x2     e2e-live.py twice (231 checks, idempotent)
+  live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
   soak-alive, soak-p2p, soak-alive-kick (~130s real-clock kick)
+  live:bun x2 same e2e-live battery against a bun 1.4.5 server (r102 runtime
+              parity; bun missing -> SKIP, not FAIL)
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
-failure. Total ~9 min.
+failure. Total ~7.5 min with bun, ~6.5 min without.
 """
 import os
 import socket
@@ -50,6 +52,12 @@ STAGES_LIVE = [
     ('soak-p2p', 'python3 soak-p2p.py', 120),
     ('soak-alive-kick', 'python3 soak-alive-kick.py', 300),
 ]
+# r102: same battery, server process under bun 1.4.5 (runtime parity; r72 only
+# proved offline suites under bun). Optional: bun missing -> SKIP, not FAIL.
+STAGES_LIVE_BUN = [
+    ('live:bun#1', 'python3 e2e-live.py', 180),
+    ('live:bun#2', 'python3 e2e-live.py', 180),
+]
 
 failures = []
 results = []
@@ -67,6 +75,43 @@ def run_stage(name, cmd, timeout):
         failures.append(name)
     print(f'=== {name} {"OK" if ok else "FAIL"} {dt:.1f}s (rc={r.returncode})', flush=True)
     return ok
+
+
+def find_bun():
+    import shutil
+    return shutil.which('bun') or ('/usr/local/bin/bun' if os.path.exists('/usr/local/bin/bun') else None)
+
+
+def served_block(stages, server_argv, label):
+    """start server_argv (env PORT=52200), wait for listen, run stages, stop."""
+    log = open(f'/tmp/r101-{label}.log', 'wb')
+    env = {**os.environ, 'PORT': str(LIVE_PORT)}
+    proc = subprocess.Popen(server_argv, cwd=SERVER, env=env,
+                            stdout=log, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(('127.0.0.1', LIVE_PORT), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.3)
+        else:
+            raise RuntimeError('server did not come up')
+        for name, cmd, tmo in stages:
+            if not run_stage(name, cmd, tmo):
+                break
+    except RuntimeError as e:
+        failures.append(f'server-up-{label}')
+        results.append((f'server-up-{label}', False, 0.0))
+        print(f'=== server-up-{label} FAIL ({e!r})', flush=True)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    time.sleep(1.0)                      # free the port before a following block
 
 
 def main():
@@ -88,33 +133,15 @@ def main():
             failures.append('live-server-up')
             results.append(('live-server-up', False, 0.0))
         else:
-            log = open('/tmp/r101-live.log', 'wb')
-            env = {**os.environ, 'PORT': str(LIVE_PORT)}
-            proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
-                                    cwd=SERVER, env=env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                for _ in range(50):
-                    try:
-                        socket.create_connection(('127.0.0.1', LIVE_PORT), timeout=1).close()
-                        break
-                    except OSError:
-                        time.sleep(0.3)
-                else:
-                    raise RuntimeError('server did not come up')
-                for name, cmd, tmo in STAGES_LIVE:
-                    if not run_stage(name, cmd, tmo):
-                        break
-            except RuntimeError as e:
-                failures.append('live-server-up')
-                results.append(('live-server-up', False, 0.0))
-                print(f'=== live-server-up FAIL ({e!r})', flush=True)
-            finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+            served_block(STAGES_LIVE, ['node', '--experimental-strip-types', 'src/index.ts'], 'node')
+
+    if not failures:
+        bun = find_bun()
+        if bun:
+            served_block(STAGES_LIVE_BUN, [bun, 'src/index.ts'], 'bun')
+        else:
+            print('=== live:bun SKIP (bun not found; npm install -g bun to enable)', flush=True)
+            results.append(('live:bun', True, 0.0))
 
     print('\n===== VERIFY SUMMARY =====', flush=True)
     for name, ok, dt in results:
