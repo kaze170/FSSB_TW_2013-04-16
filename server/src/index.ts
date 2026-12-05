@@ -27,7 +27,7 @@ if (process.argv.includes('--help')) {
     '  OBSERVER_PORT  observer TCP    (default PORT+2)\n' +
     '  DB_PATH        SQLite file db  (default: :memory:; file db seeds only when empty)\n' +
     '  VERBOSE=1      per-packet debug logs (default: lifecycle/audit only)\n' +
-    '  RECONNECT_GRACE_MS  r81 ghost grace (default 60000; 0 = sweep on next tick)\n' +
+    `  RECONNECT_GRACE_MS  r81 ghost grace (default ${config.reconnectGraceMs}; 0 = sweep on next tick)\n` +
     '  ANTICHEAT_STRICT=0  r80 hash-mirror recompute off (default on)\n' +
     '  REPLAY_ROW=<id>     r85 replay match_results row as 9005 sequence at startup\n' +
     '  REPLAY_LOOP=1      r85 loop the replay (stress mode)');
@@ -105,7 +105,12 @@ const replayer = new ReplayPlayer(observer, (m) => info(m));
 }
 
 // r71 P0-3: graceful shutdown——停 listener/alive、關 db（SIGTERM/SIGINT）
+// r114 盤點 P2: 重入守衛——SIGTERM 後再收 SIGINT/雙 SIGTERM 不重跑（原全靠
+// try/catch 吞二次錯誤＋log 雙印＋exit 前邏輯重跑）。
+let shuttingDown = false;
 function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
   info('[server] shutting down...');
   try { alive.stop(); } catch { /* already stopped */ }
   try { server.close(); } catch { /* not listening */ }

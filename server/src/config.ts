@@ -36,8 +36,10 @@ export const config = {
   recordCap: 1000,
   /** r83 P2-13: P2P peer 逾時（ms）——lastSeen 超過即 sweep 移除（client ALIVE 週期 20s） */
   p2pPeerTimeoutMs: 30_000,
-  /** r83 P2-13: P2P 每-peer datagram 上限（/s；1s 滑動窗，超過丟棄不除名） */
+  /** r83 P2-13: P2P 每-peer datagram 上限（/s；滑動窗，超過丟棄不除名） */
   p2pRateLimitPerSec: 240,
+  /** r114 盤點 P2: 滑動窗寬（ms）——原散落 p2p.ts allowRate 內 1000 硬編碼 */
+  p2pRateWindowMs: 1_000,
   /** r85 P2-15: replay 固定間隔（ms）——v1 列／無 time 幀之 fallback 節奏 */
   replayFrameIntervalMs: 50,
   /** r88: replay 時間表驅動模式之單帧間隔上限（ms）——§11 client 自適應節流窗上限 2000 */

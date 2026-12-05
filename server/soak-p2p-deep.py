@@ -30,7 +30,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = 52580
+PORT = 52586   # r114: 原與 soak-config C9 (BASE+70=52580) 埠衝突——併行手動跑互撞
 P2P_PORT = PORT + 1          # default shift (re-pinned by r112 C1)
 LOG = '/tmp/r113-p2p.log'
 failures = 0

@@ -117,7 +117,7 @@ export class P2pHost {
   private allowRate(k: string): boolean {
     const now = Date.now();
     const w = this.rateWin.get(k);
-    if (!w || now - w.start >= 1000) {
+    if (!w || now - w.start >= config.p2pRateWindowMs) {
       this.rateWin.set(k, { start: now, count: 1 });
       return true;
     }

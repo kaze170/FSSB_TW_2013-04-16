@@ -10,8 +10,9 @@ Cases:
   C4 DB_PATH empty   :memory: — sessions table still works (no crash, login ok)
   C5 VERBOSE=1       per-packet logs appear (log line count >> quiet run)
   C6 VERBOSE=junk    not '1'/'true' -> quiet (strict parse, not truthy)
-  C7 RECONNECT_GRACE_MS=500  ghost sweep quick (disconnect in match -> sweep
+  C7 RECONNECT_GRACE_MS=500  ghost sweep quick (disconnect in match -> sweep (disconnect in match -> sweep
                      removes member within ~1s, room survives w/ host)
+  C10 RECONNECT_GRACE_MS=0   sweep on next tick (help promise; r114)
   C8 ANTICHEAT_STRICT=0      unsolicited 7072 -> NOT kicked (vs default kick)
   C9 REPLAY_ROW on empty db  no crash (row missing -> no-op), server healthy
   X1 PORT="abc"      NaN port -> fail fast (non-zero exit), no half-open state
@@ -135,7 +136,32 @@ def wait_port(port, timeout=25):   # r113: 10s 在 sandbox 負載尖峰會被 no
     return False
 
 
-def spawn(env_extra, logname):
+def free_wait(port, timeout=20):
+    # r114: 等 TCP 埠真正可 bind（前輪進程遲釋/TIME_WAIT 期 -> node 無
+    # SO_REUSEADDR 會 EADDRINUSE crash = 暫態 FAIL 實錄）。SO_REUSEADDR 探測。
+    end = time.time() + timeout
+    while time.time() < end:
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('0.0.0.0', port))
+            s.close()
+            return True
+        except OSError:
+            s.close()
+            time.sleep(0.3)
+    return False
+
+
+def spawn(env_extra, logname, wait_free=True):
+    if wait_free:
+        try:
+            port = int(env_extra.get('PORT', str(BASE)))   # X1 PORT='abc' 跳過探測
+        except ValueError:
+            port = None
+        if port and 0 <= port <= 65535:   # X1 'abc'/X2 99999 跳過探測（server 自行 fail fast）
+            free_wait(port)
+            free_wait(int(env_extra.get('OBSERVER_PORT', str(port + 2))))
     log = open(f'/tmp/r112-{logname}.log', 'wb')
     return subprocess.Popen(
         ['node', '--experimental-strip-types', 'src/index.ts'], cwd=HERE,
@@ -321,6 +347,60 @@ def main():
     finally:
         stop(p)
 
+    # ── C10 RECONNECT_GRACE_MS=0: sweep on next tick (--help 承諾語義；r114 補口) ──
+    p = spawn({'PORT': str(BASE + 85), 'RECONNECT_GRACE_MS': '0', 'DB_PATH': ':memory:'},
+              'c10')
+    try:
+        wait_port(BASE + 85)
+        H = login('c10host', BASE + 85)
+        H.send(3001)
+        H.read_frames(14, timeout=1.5)
+        M = login('c10member', BASE + 85)
+        M.send(3001)
+        M.read_frames(14, timeout=1.5)
+        pc = bytearray(75)
+        pc[58:62] = (4).to_bytes(4, 'little')
+        pc[62:66] = b'\xff\xff\xff\xff'
+        H.send(3005, bytes(pc))
+        f = H.read_frames(0, timeout=0.5)
+        recs = [x for x in f if x[0] == 3002]
+        key = struct.unpack_from('<I', recs[-1][1], 8)[0]
+        pj = bytearray(20)
+        pj[8:12] = key.to_bytes(4, 'little')
+        pj[12:20] = b'\xff' * 8
+        M.send(3007, bytes(pj))
+        M.read_frames(0, timeout=0.4)
+        H.read_frames(0, timeout=0.2)
+        M.send(15301)
+        M.read_frames(0, timeout=0.2)
+        H.send(15301)
+        H.read_frames(0, timeout=0.2)
+        H.read_frames(0, timeout=0.2)
+        M.read_frames(0, timeout=0.2)
+        H.send(6022)
+        H.read_frames(0, timeout=0.8)
+        M.read_frames(0, timeout=0.8)
+        H.send(9100)
+        M.send(9100)
+        H.read_frames(11, timeout=3)
+        M.read_frames(11, timeout=3)
+        t0 = time.time()
+        M.close()
+        got76 = False
+        while time.time() - t0 < 1.5:
+            f = H.read_frames(0, timeout=0.2)
+            if any(x[0] == 76 for x in f):
+                got76 = True
+                break
+        dt = time.time() - t0
+        check(got76 and dt <= 1.0,
+              f'C10. grace=0：ghost 於 {dt:.2f}s sweep（next-tick，--help 承諾語義實證）')
+        H.send(6046)
+        H.read_frames(0, timeout=0.4)
+        H.close()
+    finally:
+        stop(p)
+
     # ── C8 ANTICHEAT_STRICT=0: unsolicited 7072 tolerated ───────────────────
     p = spawn({'PORT': str(BASE + 60), 'ANTICHEAT_STRICT': '0', 'DB_PATH': ':memory:'}, 'c8')
     try:
@@ -374,7 +454,7 @@ def main():
     #（P2P 是 UDP——與 TCP 埠不同命名空間，同號不碰撞；真碰撞＝兩進程同 TCP PORT）
     p1 = spawn({'PORT': str(BASE + 80), 'DB_PATH': ':memory:'}, 'x3a')
     check(wait_port(BASE + 80), 'X3a. 第一進程佔埠')
-    p = spawn({'PORT': str(BASE + 80), 'DB_PATH': ':memory:'}, 'x3b')
+    p = spawn({'PORT': str(BASE + 80), 'DB_PATH': ':memory:'}, 'x3b', wait_free=False)
     down = expect_down(p, 6)
     check(down and p.returncode != 0,
           f'X3b. 同 TCP PORT 二進程快速失敗（rc={p.returncode}，EADDRINUSE 非靜默）')

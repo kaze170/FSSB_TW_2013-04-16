@@ -229,7 +229,19 @@ export class Store {
    *  id = MAX+1（≥4000 時 回繞 43 起避開 seed 42 的鄰域衝突）；建會者＝會長 grade 1。回傳新會 id。 */
   createClub(name: string, leader: string, joinType: number, url: string, intro: string): number {
     const max = this.db.prepare('SELECT COALESCE(MAX(id), 42) AS n FROM clubs').get() as any;
-    const id = Number(max.n) >= 4000 ? 43 : Number(max.n) + 1;
+    let id = Number(max.n) + 1;
+    if (id >= 4000) {
+      // r114 盤點 P1：原「回繞固定 43 起點」會撞活會（43..3999 若仍有成員未散即
+      // UNIQUE throw -> router catch 吞 -> 6450 靜默失敗）。改線性探測最小空位
+      // （mail hole-reuse 同型，r104 語義）；43..3999 全滿 -> 退化 MAX+1（維持
+      // 全滿 throw 路徑）。
+      const used = new Set(
+        (this.db.prepare('SELECT id FROM clubs').all() as any[]).map((r) => Number(r.id)),
+      );
+      id = 43;
+      while (used.has(id) && id < 4000) id++;
+      if (id >= 4000) id = Number(max.n) + 1;
+    }
     this.db.prepare(
       'INSERT INTO clubs(id, name, notice, leader, url, join_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ).run(id, name, intro, leader, url || null, joinType || null, Date.now());

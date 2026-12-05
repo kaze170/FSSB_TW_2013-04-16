@@ -83,6 +83,7 @@ python3 soak-ghost.py            # ghost grace soak（~20s；自管 server RECON
 python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server——16 並發 login／環形互寄 cross-talk 隔離／4 並行房間比賽流＋isolation）
 python3 soak-memory.py           # 資源 churn＋邊界 soak（~60s；自管 server——360 login churn／mail 滿盒 255＋溢位拒收＋hole reuse（r104 P0 永久回歸）／50 房 dissolve——RSS bounded＋sessions 全 closed）
 python3 soak-fuzz.py             # fuzz-lite 邊界 soak（~12s；自管 server——92 handler ×4 畸形 payload＋垃圾加密幀——server 存活＋賽後全比賽流無損；op 清單 import 自附錄 C 產生器零漂移）
+python3 soak-config.py           # config 矩陣煙囪（r114 起 spawn 前埠 free 探測——TIME_WAIT/遲釋暫態硬化）
 python3 soak-p2p-deep.py         # P2P deep soak（~45s；與 r94 soak-p2p.py 分立——relay 1022×60 依序 byte-exact／爆破 400→精確 240 滑動窗／football 6702-6705 live log 契約／真 30s sweep＋rejoin）
 python3 soak-config.py           # config 矩陣煙囪（~13s；自管 server×13——PORT 位移/三埠顯式＋P2P UDP echo/DB file vs :memory:/VERBOSE strict parse/grace 500ms sweep/anticheat UNSOLICITED 硬不變量/REPLAY_ROW 空庫 no-op/非法 PORT×2＋TCP 碰撞 fail fast）
 python3 soak-restart.py          # 重啟韌性 soak（~11s；自管 server——3 輪 SIGTERM：優雅關機**零 stale online**（r111 shutdown 修復——含 held session）＋seed 未重灌＋mail id 續接無 PK 碰撞＋FSRE blob 跨三次重啟持久）
@@ -92,7 +93,12 @@ python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo 
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 十二段 soak 串跑（前段 alive/kick/p2p 需 live server；段 4 起自管——verify.py 已自動 served_block 編排）（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
-npm run verify                   # 一鍵總閘（r113；24 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
+**測試埠分配表（r114 盤點決議——併行手動跑前先對照）**：e2e-live/alive/kick/p2p(手動) 52200·
+bench 52450·observer 52410·ghost 52420·concurrency 52470(/tmp/r98)·memory 52472·fuzz 52474(/tmp/r106)·
+scale 52475·endurance 52477(/tmp/r110)·restart 52478(/tmp/r111)·config 52510-52595(/tmp/r112-*)·
+deep 52586(/tmp/r113)。/tmp 檔案命名 = 當輪 r 號。
+
+npm run verify                   # 一鍵總閘（r114；24 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -103,7 +109,7 @@ npm run verify                   # 一鍵總閘（r113；24 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r113）
+## 狀態（r114）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -286,6 +292,22 @@ npm run verify                   # 一鍵總閘（r113；24 階段（bun 段暫�
   （教訓：**新檔命名前必查磁碟/git**）。暫態硬化：soak-config wait_port 10→25s（sandbox
   負載尖峰 node 啟動 >10s 實錄）；npm run soak 前段需 live server 既有行為已註記；
   bindRoom dormancy 順手釘死（p2p.ts 外零呼叫點）。soak **十二段**／verify **24 階段**）。
+  r114 盤點輪（用戶指示「仔細再三交叉確認」——缺失/疑慮/硬編碼三類五批掃描＋逐項重現驗證）。
+  **P1 重現並修復**：①createClub id 回繞（MAX>=4000 → 固定 43）**PK 碰撞**——43..3999 有活會即
+  UNIQUE throw → router catch 吞 → 6450 建會靜默失敗（:memory: 實證 THROW: UNIQUE constraint
+  failed）；修＝線性探測最小空位（mail hole-reuse 同型；hole-fill 350／full-fallback 4001／
+  <4000 原路徑三向實證）。②shutdown() 無重入守衛（雙 SIGTERM/TERM+INT → 全流程重跑、log 雙印；
+  修＝shuttingDown 旗標）。**P2 便宜修**：③埠矩陣衝突（soak-config C9 52580 ≡ deep 52580——deep
+  挪 52586＋README 埠分配表）④p2p rate window 1000ms 散落 → config.p2pRateWindowMs⑤--help
+  grace 預設雙源 → 讀 config。**測試補口**：soak-config C10 grace=0 next-tick 語義（--help 承諾，
+  0.20s sweep 實證）。**硬化**：soak-config spawn 前埠 free 探測（前輪遲釋/TIME_WAIT → node 無
+  SO_REUSEADDR EADDRINUSE crash——暫態 FAIL 實錄；X1/X2 非法埠跳過探測）。**記錄不修（收斂候選）**：
+  ~35 處 `(s as any)` session 動態欄位型別債（_sessionId/_userName/_ip/_lobbyEntered/destroy——
+  建 SessionCtx 介面，觸 8 檔，r115 候選）；TCP 無 per-conn 速率閘（僅 UDP 240/s；LAN MVP 接受）；
+  config 段殘餘暫態觀察中（free_wait 後 ~40%→連綠確認中）。**盤點排除**（交叉驗證後無虞）：SQL
+  無 user-input 插值（唯一模板 = MATCH_CAP 常數）／observer·INNER_CAPACITY·RING·ALIVE period 皆
+  named 常數／seed 集中單模組（r82 目標達成）／SIGINT 已接／guild channel 未實作與 router no-handler
+  佔位皆既有文檔化決策。verify **24 階段**綠（530s））。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
