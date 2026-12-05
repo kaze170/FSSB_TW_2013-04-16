@@ -2243,7 +2243,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r106）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
+> **實作狀態（r107）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2590,6 +2590,7 @@ interleaved 6000 packets: OK
 | 149 | **總盤點輪＋P0 修復（r104）** | 逐項程式化交叉確認（git 潔淨同步／handlers **97** 與 sent **71** 產生器自計數一致／C.2 755==C.3／MD 引用路徑 9/9／TOC 15 slug／smoke↔磁碟／soak↔chain／附錄 C 冪等——9 項全綠）。**抓到 P0**：`insertMail` MAX+1 回繞 id=1 撞 PK → UNIQUE 例外沿**無守衛 router** 直上 uncaughtException——255 滿盒＋6310 端到端實證 **server 崩潰**（此前 soak 只寄 ≤200 封故未踩到）。修：①id＝**1..255 最小空位**（hole reuse；滿盒→-1 拒收＋log）②`router.dispatch` try/catch（handler 例外不殺 process）。回歸：test-store 6 斷言（順序/hole reuse/滿盒）＋test-misc router 守衛；崩潰情境復測 server 存活＋ALIVE echo；新語義 seed 4 封→compose id=5 不變（e2e-live 冪等保持）。**標註不重排**：§14 決策表歷史缺號 row 90/104。既有殘留（文檔已載明不變）：§15.1 低信心欄位群／§15.5 六項實機／−19 觸發點／6729 S→C 無證據／庫 1384 載體未 RE／ENet·RakNet shim | store.ts insertMail＋router.ts 守衛＋mailbox.ts 滿盒路徑＋test-store/test-misc 回歸 | typecheck 0＋smoke 15＋**verify 18 階段 VERIFY ALL GREEN**（含 live 231×2 雙運行時） |
 | 150 | **邊界強化輪（r105）** | ①P2P host 健壯性（r104 TCP 守衛的 UDP 對稱補全）：`socket.on('error')` 補掛（構造式——UDP 錯誤如 EMSGSIZE 不得成 uncaughtException）＋`onDatagram` try/catch 分層（body 移 `onDatagramInner`——datagram 任何例外 log 後續收，process 存活；wire 語義零變更）；②soak-memory **M2 滿盒回歸段**（r104 P0 永久釘入 soak 層）：seed 4＋200＋51＝**255 滿盒**→溢位 ×3 compose **server 存活**（舊碼首發即崩）→rows 持平 255→off001 登入 6316 刪 id=6→6317 [2][0][1][6]→mSend 重寄 **hole reuse id=6**（DB recipient='off001' 單行 id==6）端到端；sessions 計數 +3（off001）；2 連綠＋verify 18 階段 VERIFY ALL GREEN | p2p.ts error handler＋onDatagram 分層＋soak-memory.py M2 段 | typecheck 0＋test-p2p 綠＋verify 18 階段 rc 全 0 |
 | 151 | **fuzz-lite 邊界輪（r106）** | `soak-fuzz.py` NEW（自管 server，~12s）：**92 handler ×4 畸形 payload＝368 發**（空／1B 00／8×FF／40B ramp）——op 清單 **import 自附錄 C 產生器 `handlers`**（97−5 排除：12 handshake ack／1003/1023/1031 auth 自踢族／7072 anticheat UNSOLICITED 自踢）＝與 router 零漂移；全部 **server 存活＋fuzz session ALIVE echo 回應**（r104 router 守衛總驗證）；垃圾加密幀（frame-ish 8–128B＋300B burst）——framer/decode 防線實證存活＋fresh login 正常；賽後 2 客端全比賽流（create/join/ready/6022→6301 roster N=2→**11 帧** bundle→8499→8064×2）**狀態無損**；2 連綠；verify **19 階段** VERIFY ALL GREEN（soak 八段＋audit soak==磁碟 8 支）。test 客端教訓：ALIVE 過濾 read_frames 吃掉 echo 斷言（read_any 變體）；join/ready 殘幀須雙端排乾再 6022 | soak-fuzz.py NEW＋package.json soak 八段＋verify STAGES_SELF＋audit_docs 8 | 即全電池本身（19 階段 rc 全 0） |
+| 152 | **§15.6 實機錄包劇本（r107）** | 純文檔（TS 零變更）：§15.5 六項細化為**逐項可執行劇本**——採集總表（S1 足球開戰全程＝#1＋#3 同 pcap／S2 RakNet idle／S3 UI 動作逐段／S4 真 db entry；四場次一天）＋每項「動作→fsdissect 命令（`--p2p`／`--ops`／`--flow`／`--hex --json`）→收案判準→回折位置」五段式；**鐵律**：每 pcap 自連線建立前開錄（金鑰還原需 S2C 1497 16B，mid-stream 拒絕）；fsdissect 已知行為（r87/r89 教訓）內嵌；#6 以 fsre2pcap `--db --row` 落庫重播等價為結案判準 | MD §15.6 新節＋§15.5 前言指標 | 純文檔——typecheck 0＋smoke 15＋audit 綠（TS 零變更） |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
@@ -2648,6 +2649,7 @@ interleaved 6000 packets: OK
 
 > 沙盒內可做的 RE＋實作＋測試已飽和（r51–r60）。下表把 §15 殘餘轉成**實機採集作業計畫**：
 > 有真 client＋區網環境時按表逐項錄製，回來逐項折入。錄點欄＝pcap/hook 位置；錨點欄＝Capstone 交叉核對的 sub_ 位址（詳 §9/§10/附錄）。
+> **逐項執行劇本（命令/判準/回折）見 §15.6（r107 細化）**。
 
 | # | 殘留 | 實機動作 | 錄點 | 比對錨點 | 折入位置 |
 |---|---|---|---|---|---|
@@ -2657,6 +2659,75 @@ interleaved 6000 packets: OK
 | 4 | 低信心欄位群（3005 17B 偏好、6110 裝備/訓練、6330/6343/6345 副訊號 15B〔主通道 5001 已 r77 定案〕、5503、8304 keys、8060 系） | 逐 UI 動作錄 C→S（選單/裝備/聊天/隊長移交/開戰） | TCP pcap → 剝殼（§1–§6 對稱金鑰）→ inner opcode | 各 op 分派器 case offset（§9 對應節） | §9 對應節＋§15.1 |
 | 5 | 空佔位群真值（15014 公告、5555 告示、6135/6302/6773、5057 伺服器清單） | **真 db 帳號**登入，錄 S→C entry bundle 全 payload | 同上 S→C 方向 | builders 對照（§9.2/9.3/9.9） | seed.ts 真值替換＋§15.2 |
 | 6 | db 整合 | 5 錄完 → 填 schema v2 → handlers 改讀真表 | （本機驗證） | seed.ts＝唯一替換點（§15.2 #9） | §13.3 對照表檢核 |
+
+### 15.6 實機錄包劇本（r107；§15.5 六項的逐項執行細節）
+
+> 環境：真 client（DEVM TW 2013-04-16）×2＋區網 host；採集機 `dumpcap`/Wireshark；
+> 分析機跑本 repo `reference/fsdissect.py`（純 stdlib；linktype 1/113、µs/ns 時戳皆支援）。
+> **鐵律：每個 pcap 必須自 TCP 三方握手／UDP 首包前開錄**——金鑰還原取自 S2C 1497 payload
+> 16B（§13.2），mid-stream 一律拒絕（fsdissect 行為）；TCP 對稱金鑰 10→1497→12 完整可見才可剝殼。
+> 已知 fsdissect 行為（r87/r89 教訓，劇本命令已含）：plain 12 判讀於 bytes 8–16；Endpoint
+> 需 `enabled=True`（工具內建）；CLI `--flow` 斷言 key 為 str；pcap µs 為 int(round())。
+
+#### 採集總表（順序＋合併；四場次可一天完成）
+
+| 場次 | 錄什麼 | 覆蓋 §15.5 | 時長 | pcap 檔名建議 |
+|---|---|---|---|---|
+| S1 | 兩 client 房內**足球開戰全程**（自 client 啟動連線起錄） | #1＋#3 同 pcap（app tag＋ENet 週期） | ~10min | s1-football.pcap |
+| S2 | 開戰前 **P2P 大廳 idle**（RakNet 0x0A ≥3 週期） | #2 | ~3min | s2-raknet-idle.pcap |
+| S3 | **UI 動作逐段**（每段自登入起、動作間留 3s 靜默窗） | #4 | ~20min | s3-ui-<動作>.pcap ×n |
+| S4 | **真 db 帳號**登入 entry bundle（S→C 全捕） | #5（→#6 本機） | ~5min | s4-db-entry.pcap |
+
+命令模板（採集機）：`dumpcap -i <iface> -w s1-football.pcap "host <host_ip> and port <p2p_udp_port>"`（TCP 場次改 `port 52200 風格的 MVP 埠`）。
+
+#### #1 P2P app 欄位語義（S1）
+
+- 動作：A/B 同房→開戰（足球）→A 持球運球→射門→進球投票→失球重置；全程錄 UDP host 埠。
+- 分析：`python3 reference/fsdissect.py s1-football.pcap --p2p`（datagram 逐包解剖＋20005/tag 契約
+  ＋peers 統計）→ `--ops` 直方圖確認 A.4 op 覆蓋 → `--hex --json` 抽 6702–6705/1022 逐欄。
+- 收案判準：①A.4 72-op 出現集合與長度分佈落於既有表（超出者＝新發現，逐 op 開節）；
+  ②足球欄位（+132/+136/+192/+264/+100/+233/+94…）與 `sub_A4BE60` case 讀取 offset 逐欄
+  對上後**命名**（未知值標〔實機值〕）。
+- 回折：§10.2 欄位名欄＋`server/src/net/p2p.ts` 註解＋§15.1 #1 收案狀態；test-p2p 補實機值斷言（可選）。
+
+#### #2 RakNet 0x0A（S2）
+
+- 動作：兩 client 進 P2P 大廳但**不開戰**，idle ≥3 個 0x0A 週期。
+- 分析：同上 `--p2p`；過濾 ENet header command=0x0A 的 40B payload。
+- 收案判準：0x0A payload 40B 結構逐欄（§1.4 回呼事件表對照）＋週期間隔值。
+- 回折：§10.1 RakNet 層註＋§15.3 #2 狀態。
+
+#### #3 ENet 週期/門檻（S1 同 pcap）
+
+- 動作：S1 全程＋末段**拔線實驗**（A 拔網線→量 B 側判定斷線時點）。
+- 分析：`--p2p --json` 時序統計 ping 間隔直方圖；拔線點→斷線事件時差。
+- 收案判準：ping 週期（預期 ~1s 級）＋斷線門檻（預期 5s 級）皆有實測值。
+- 回折：§10.1 ENet 層註＋§15.3 #2（server `p2pPeerTimeoutMs=30000` 若與實機不符→改 config 對齊）。
+
+#### #4 低信心欄位群（S3 多段）
+
+- 動作（每段一 pcap，自登入起）：①3005 建房（不同偏好組合）②6110 裝備/訓練介面操作
+  ③6330/6343/6345 聊天副訊號（斜線指令/表情/系統）④隊長移交 ⑤VS 大廳 5503/8060 系。
+- 分析：`python3 reference/fsdissect.py s3-ui-<x>.pcap --ops`（直方圖）→ `--flow` 定位目標 op
+  → `--hex` 逐欄；C→S 方向（keys 同源對稱）。
+- 收案判準：每 op payload 長度×N 筆穩定；未知 offset 對照 §9 對應節分派器 case 讀取點；
+  無法從讀取點定語義者→標〔實機值〕保留。
+- 回折：§9 對應節＋§15.1 逐項收案/縮減。
+
+#### #5 空佔位群真值（S4）
+
+- 動作：**真 db 帳號**登入，靜置 10s（entry bundle 5057/5555/6135/6302/6773/15014 全量）。
+- 分析：`--ops` 確認 bundle 幀序→`--hex --json` 逐幀全 payload。
+- 收案判準：每 op 真值欄位表（seed.ts 欄位一一對應）；長度若與 seed 不同→builder 容量訂正。
+- 回折：`server/src/state/seed.ts` 真值替換＋§15.2 #9 檢核表。
+
+#### #6 db 整合（本機，S4 之後）
+
+- 動作：#5 真值填 schema v2→`store.seedAll()` 改讀真表（seed.ts＝唯一替換點）。
+- 驗證：`python3 reference/fsre2pcap.py --db freestyle.db --row <N>` 合成 pcap→fsdissect 端到端
+  還原＝**落庫重播與實機 wire 等價證明**（r90 管線）。
+- 收案判準：§13.3 seed↔schema 對照表 9 列全檢核＋smoke/live 全綠（seed 替換後）。
+- 回折：§13.3＋§15.2 #9 收案；此項收案＝§15.5 全表結案。
 
 
 ## 附錄 A：分派器 opcode → handler 對照

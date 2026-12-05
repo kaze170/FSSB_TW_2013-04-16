@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r106）
+## 現況（r107）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -63,7 +63,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   ＋**一鍵總閘 `npm run verify`**（r103：18 階段全電池——bootstrap 環境自癒＋smoke
   node/bun＋replay node/bun＋live node/bun ×2＋soak ×4＋alive/p2p/kick；VERIFY ALL GREEN）
   ＋TOC 15/15 程式驗證。
-- **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
+- **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單＋**§15.6** 逐項執行劇本（r107：採集總表
+  四場次＋每項 fsdissect 命令/收案判準/回折位置——六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
   低信心欄位群、真 db 值、db 整合檢核）。
 - **Server 2.0 進度**：r71 完成 ROADMAP **P0-1～4**（DB_PATH 檔案 db＋登入持久化 accounts/
   characters/sessions＋graceful shutdown＋--help）；r72 Bun 1.4.5＋TS 7.1 strict 落地；

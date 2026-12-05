@@ -98,7 +98,7 @@ npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r106）
+## 狀態（r107）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -233,6 +233,10 @@ npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分—�
   roster N=2→11 帧 bundle→8499→8064×2）**狀態無損**；2 連綠；verify **19 階段**
   VERIFY ALL GREEN（soak 八段）；test 客端教訓：ALIVE 過濾 read_frames 吃掉 echo
   斷言→read_any 變體；join/ready 殘幀須雙端排乾再 6022）。
+  r107 §15.6 實機錄包劇本（純文檔——§15.5 六項細化為逐項可執行：採集總表 S1–S4（四場次
+  一天；#1+#3 同 pcap）＋每項「動作→fsdissect 命令→收案判準→回折位置」五段式；鐵律＝
+  pcap 自連線建立前開錄（金鑰還原需 S2C 1497 16B，mid-stream 拒絕）；#6 結案判準＝
+  fsre2pcap --db --row 落庫重播等價）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
