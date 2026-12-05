@@ -130,7 +130,8 @@ def start():
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env={**os.environ, 'PORT': str(PORT), 'DB_PATH': DB},
                             stdout=log, stderr=subprocess.STDOUT)
-    end = time.time() + 15
+    # r116 續: boot 預算 15->30s——sandbox 負載尖峰 node 啟動 >15s 實錄（同 soak-config 25s 慣例）
+    end = time.time() + 30
     while time.time() < end:
         try:
             socket.create_connection(('127.0.0.1', PORT), timeout=1).close()

@@ -136,7 +136,7 @@ def wait_port(port, timeout=25):   # r113: 10s 在 sandbox 負載尖峰會被 no
     return False
 
 
-def free_wait(port, timeout=20):
+def free_wait(port, timeout=30):
     # r114: 等 TCP 埠真正可 bind（前輪進程遲釋/TIME_WAIT 期 -> node 無
     # SO_REUSEADDR 會 EADDRINUSE crash = 暫態 FAIL 實錄）。SO_REUSEADDR 探測。
     end = time.time() + timeout

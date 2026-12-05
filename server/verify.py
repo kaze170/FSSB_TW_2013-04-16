@@ -48,7 +48,7 @@ STAGES_SELF = [
     ('soak-fuzz', 'python3 soak-fuzz.py', 120),
     ('soak-scale', 'python3 soak-scale.py', 180),
     ('soak-restart', 'python3 soak-restart.py', 180),
-    ('soak-config', 'python3 soak-config.py', 180),
+    ('soak-config', 'python3 soak-config.py', 300, 1),   # r116: 負載暫態（13 自管 server）——retries=1 慣例同 bun 段
     ('soak-p2p-deep', 'python3 soak-p2p-deep.py', 180),
 ]
 STAGES_LIVE = [
@@ -168,8 +168,10 @@ def main():
         print('VERIFY ABORTED (bootstrap failed; env not usable)', flush=True)
         _summary()
         return
-    for name, cmd, tmo in STAGES_SELF:
-        if not run_stage(name, cmd, tmo):
+    for stage in STAGES_SELF:
+        name, cmd, tmo = stage[0], stage[1], stage[2]
+        extra_retries = stage[3] if len(stage) > 3 else 0   # r116: soak-config 負載暫態 retries=1
+        if not run_stage(name, cmd, tmo, retries=max(extra_retries, RETRY_BUN if 'bun' in name else 0)):
             print('VERIFY ABORTED (self-managed stage failed; live block skipped)', flush=True)
             break
     else:
