@@ -48,6 +48,7 @@ STAGES_SELF = [
     ('soak-fuzz', 'python3 soak-fuzz.py', 120),
     ('soak-scale', 'python3 soak-scale.py', 180),
     ('soak-restart', 'python3 soak-restart.py', 180),
+    ('soak-config', 'python3 soak-config.py', 180),
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),

@@ -69,7 +69,14 @@ export class P2pHost {
   }
 
   start(): void {
-    this.socket.bind(this.port);
+    // r112: bind 碰撞（P2P_PORT 被佔/與主埠同）＝組態錯誤 → fail fast（exit 1），
+    // 不得被 r105 runtime error handler 吞成「TCP-only 半殘」靜默運行。
+    const bail = (e: Error): void => {
+      console.error(`[p2p] bind failed on ${this.port}: ${e.message} -> exit(1)`);
+      process.exit(1);
+    };
+    this.socket.once('error', bail);
+    this.socket.bind(this.port, () => { this.socket.removeListener('error', bail); });
     // r83: peer 逾時清理週期（sweep 內 lastSeen 判定；unref 不阻 process 收尾）
     this.sweepTimer = setInterval(() => this.sweep(), config.p2pPeerTimeoutMs / 3);
     if (typeof this.sweepTimer.unref === 'function') this.sweepTimer.unref();
