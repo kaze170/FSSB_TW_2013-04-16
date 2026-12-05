@@ -30,7 +30,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r98）
+## 現況（r99）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -54,8 +54,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   datagram 解剖＋20005 ALIVE 雙向欄位＋tag 契約＋peers 統計，CLI --p2p）；fsre2pcap（r90：
   FSRE blob → 合成 pcap，fsdissect 閉環互證——落庫重播與 wire 捕獲等價）。
 - **測試板**：15 套 offline suites＋codec selftest＋live E2E 231 checks（冪等×2）＋e2e-replay
-  全鏈 E2E＋六支 soak（`npm run soak`；r98 增併發正確性 soak-concurrency）＋效能基準 bench
-  （r97 `bench.py`，`npm run bench`）＋TOC 15/15 程式驗證。
+  全鏈 E2E＋七支 soak（`npm run soak`；r98 併發正確性／r99 資源 churn——RSS 淨增 2.3MB 實證
+  零洩漏）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
   低信心欄位群、真 db 值、db 整合檢核）。
 - **Server 2.0 進度**：r71 完成 ROADMAP **P0-1～4**（DB_PATH 檔案 db＋登入持久化 accounts/

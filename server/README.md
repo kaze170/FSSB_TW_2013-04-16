@@ -80,9 +80,10 @@ python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limi
 python3 soak-observer.py         # 觀戰 flood soak（~15s；自管 server——9004×1200 上傳→cap 1000 shift→close flush→file DB/parse_fsre 實證）
 python3 soak-ghost.py            # ghost grace soak（~20s；自管 server RECONNECT_GRACE_MS=3000——grace 內 rejoin restore＋grace 後 sweep [76,6017,3002]）
 python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server——16 並發 login／環形互寄 cross-talk 隔離／4 並行房間比賽流＋isolation）
+python3 soak-memory.py           # 資源 churn soak（~50s；自管 server——360 login churn／200 offline mail／50 房 dissolve——RSS 淨增 2.3MB＋roomKey 單調＋sessions 全 closed）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
-npm run soak                     # 六段 soak 串跑（~4 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
+npm run soak                     # 七段 soak 串跑（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 ```
 
@@ -94,7 +95,7 @@ npm run bench                    # 效能基準 bench（r97；~10s 四段全綠�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r98）
+## 狀態（r99）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -183,6 +184,13 @@ npm run bench                    # 效能基準 bench（r97；~10s 四段全綠�
   room_id 集合==roomKeys＋server 存活＋賽後 fresh login；2 連綠。客端教訓：compose/8499
   payload 又踩短字串進寬 slice 的 bytearray shrink bug（ljust 修）——與 r97 bench p[1:4]
   同類；6301 [0]=N 非 kind）。
+  r99 資源 churn soak（soak-memory.py 自管 server：W 60 warmup→baseline RSS；B 300 唯一名
+  login+entry+close churn（10.2/s——entry 束讀取須 want=14 基準，0.6s 定長 drain 曾讓 cycle
+  700ms）；M 200 offline mail（INSERT only，rows 204）；R 50×create→leave roomKey 單調
+  1..50（dissolve 後計數器持存）；E RSS 淨增 **2.3MB**（86.7→89.0，budget 40MB）＋sessions
+  362/362 全 state=closed（close hook 收尾實證）＋server 存活＋賽後 fresh login；2 連綠；
+  server 衛生代碼走查同輪歸檔——onlineByName 斷線註銷＋空房 rooms.delete＋ghost timer 自刪
+  皆已在，churn 為淨效應驗證）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
