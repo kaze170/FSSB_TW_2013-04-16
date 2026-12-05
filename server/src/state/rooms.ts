@@ -90,6 +90,9 @@ export class RoomManager {
   /** r64: 比賽結束 hook（lobby 8499 解析 a/b 後呼叫；index.ts 接 store.recordMatchResult）。 */
   onMatchEnd: ((info: { roomKey: number; mode: number; a: number; b: number; half: number;
     frames: { op: number; payload: Uint8Array }[] }) => void) | null = null;
+  /** r81 P2-12: 斷線幽靈註冊表（userName → roomKey）——比賽中 TCP 斷線的成員保留席位，
+   *  3001 同名 rejoin 接回（tryRejoin）；逾時/清理由 lobby.ts ghost timer 驅動。 */
+  ghosts = new Map<string, number>();
   constructor(broadcast: BroadcastFn) { this._bc = broadcast; }
 
   metaOf(s: TcpSession) {
@@ -144,6 +147,61 @@ export class RoomManager {
   }
 
   /** 離開房間。回傳 room（解散後仍回傳參考供廣播 kind4）與被移交房主名。 */
+  /** r81 P2-12: 斷線分離（ghost 前置）——僅拆 session↔房連結，**保留成員席位與 loaded/ready**；
+   *  與 leave 的差別＝members 不動、不觸發房主移交/解散。 */
+  detach(s: TcpSession): Room | null {
+    const room = this.roomOf(s);
+    if (room) { room.sessions.delete(s); this.metaOf(s).roomKey = undefined; }
+    return room;
+  }
+
+  /** r81: 幽靈名單＝members 中沒有任何 live session 綁定者（依 room.sessions 的 meta userName）。 */
+  ghostNames(room: Room): string[] {
+    return [...room.members.keys()].filter((n) =>
+      ![...room.sessions].some((sess) => this.metaOf(sess).userName === n));
+  }
+
+  markGhost(name: string, room: Room): void { this.ghosts.set(name, room.roomKey); }
+
+  /** r81: 3001 同名 rejoin——ghost 註冊表有該名且席位仍在 → 重新綁 session↔房並回傳房；
+   *  失敗（無 ghost/房已滅）→ 清註冊回 null。 */
+  tryRejoin(s: TcpSession, name: string): Room | null {
+    const k = this.ghosts.get(name);
+    const room = k !== undefined ? this.rooms.get(k) : undefined;
+    if (!room || !room.members.has(name) || this.roomOf(s)) {
+      if (k !== undefined && !room) this.ghosts.delete(name);
+      return null;
+    }
+    room.sessions.add(s);
+    this.metaOf(s).roomKey = room.roomKey;
+    this.ghosts.delete(name);
+    return room;
+  }
+
+  /** r81: 以名除名（ghost sweep 用——沒有 live session 可走 leave）。
+   *  房主移交/解散語義與 leave 相同；回傳 leftTeam 供 kind3 廣播。 */
+  dropMember(roomKey: number, name: string): { room: Room | null; dissolved: boolean;
+    newChiefName: string | null; leftTeam: number } {
+    const room = this.rooms.get(roomKey);
+    const team = room?.members.get(name)?.team ?? 0;
+    if (!room || !room.members.has(name)) {
+      return { room: null, dissolved: false, newChiefName: null, leftTeam: team };
+    }
+    room.members.delete(name);
+    this.ghosts.delete(name);
+    if (room.members.size === 0) {
+      this.rooms.delete(roomKey);
+      return { room, dissolved: true, newChiefName: null, leftTeam: team };
+    }
+    let newChiefName: string | null = null;
+    if (![...room.members.values()].some((x) => x.chief)) {
+      const next = [...room.members.values()][0];
+      next.chief = true;
+      newChiefName = next.name;
+    }
+    return { room, dissolved: false, newChiefName, leftTeam: team };
+  }
+
   leave(s: TcpSession): { room: Room | null; dissolved: boolean; newChiefName: string | null } {
     const m = this.metaOf(s); const name = m.userName;
     const room = m.roomKey !== undefined ? this.rooms.get(m.roomKey) : undefined;

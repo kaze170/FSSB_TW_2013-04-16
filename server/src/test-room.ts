@@ -9,7 +9,7 @@ import {
   build6030, build4010, build3002, build5002, build6110Lobby, build6110Room,
   build6199, build4006,
 } from './handlers/room.ts';
-import { build6077, build5555, build6135 } from './handlers/lobby.ts';
+import { build6077, build5555, build6135, handleDisconnect } from './handlers/lobby.ts';
 import { packFlags, expectedHashes } from './anticheat.ts';
 import { store } from './state/store.ts';
 import {
@@ -890,6 +890,104 @@ async function main(): Promise<void> {
     assert(log.includes('D destroyed'), '16.6 D destroyed');
     assert(reports().at(-1)?.kind === 'LEN' && reports().at(-1)?.user === 'Dave', '16.6 report LEN/Dave');
     assert(reports().length - n0 === 4, `16.7 4 violations logged (got ${reports().length - n0})`);
+    A.sendRaw(6069);                              // 16.8 清場（session 已被踢除但 harness 仍可送）
+    B.sendRaw(6069);
+    assert(mgr.rooms.size === 0 && !mgr.ghosts.size, '16.8 cleaned');
+  }
+
+  // 17. r81 P2-12 重連完整流：比賽中斷線＝ghost（席位保留、比賽繼續不 76）＋ 3001 同名 rejoin
+  //     （restore bundle＝join bundle＋8304/7071(arm)/gamesync unicast）＋ grace sweep（逾時除名語義）
+  {
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const opsOf = (c: TestClient, from: number) => c.got.slice(from).map((f) => f.opcode);
+    // 17.1 建房＋B 入場 ready → 6022 → 9100×2 → playing（樣板同 §16）
+    const p75 = new Uint8Array(75);
+    new DataView(p75.buffer).setUint32(58, 4, true);
+    A.sendRaw(3005, p75);
+    const key = [...mgr.rooms.values()][0].roomKey;
+    {
+      const join20 = new Uint8Array(20);
+      new DataView(join20.buffer).setUint32(8, key, true);
+      join20.fill(0xff, 12, 20);
+      B.sendRaw(3007, join20);
+      A.got.length -= 2; B.got.length -= 7;
+    }
+    B.sendRaw(15301);
+    A.got.length -= 1; B.got.length -= 1;
+    A.sendRaw(6022);
+    A.got.length -= 1; B.got.length -= 1;
+    A.sendRaw(9100); B.sendRaw(9100);
+    A.got.length -= 11; B.got.length -= 11;
+    const room = mgr.rooms.get(key)!;
+    assert(room.matchState === 'playing', '17.1 playing');
+    // 17.2 B 斷線（handleDisconnect＝TCP close 路徑）→ ghost：比賽繼續、A 無新幀（無 76/kind3）
+    process.env.RECONNECT_GRACE_MS = '2000';      // 17.3 rejoin 前不觸發 sweep（lazy 讀）
+    const aBefore = A.got.length;
+    handleDisconnect(mgr, allSessions, B.session);
+    assert(room.matchState === 'playing', '17.2 match continues after ghost');
+    assert(mgr.ghosts.get('Bob') === room.roomKey, '17.2 ghost registered');
+    assert(A.got.length === aBefore, '17.2 A got no frames (no 76/kind3)');
+    assert(!room.sessions.has(B.session), '17.2 dead session detached');
+    // 17.3 B2 同名 re-login → 3001 → restore bundle：4010+kind1×2+6030+6199+6110+8304+7071+gamesync(8)+8072
+    const B2 = makeClient(router, { name: 'B2', register: allSessions });
+    const b0 = login(B2, 'Bob');
+    B2.sendRaw(3001);
+    const rb = opsOf(B2, b0);
+    // login 尾（1004+1497）＋ restore bundle（join bundle＋8304/7071(arm)/gamesync unicast）
+    assert(JSON.stringify(rb) === JSON.stringify([1004, 1497, 4010, 6017, 6017, 6030, 6199, 6110,
+      8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+      `17.3 restore bundle ops=${JSON.stringify(rb)}`);
+    assert(!mgr.ghosts.has('Bob') && room.sessions.has(B2.session), '17.3 ghost cleared, B2 bound');
+    assert(room.matchState === 'playing', '17.3 still playing after rejoin');
+    {
+      const cBefore = A.got.length;
+      const p72 = new Uint8Array(80);             // 合規 7072（hash=mirror 0）→ 靜默
+      B2.sendRaw(7072, p72);
+      assert(A.got.length === cBefore && B2.got.at(-1)!.opcode !== 7043, '17.3 B2 7072 silent (no kick)');
+    }
+    // 17.4 比賽正常收尾（A 房主）：8499 → A/B2 各 8064 → idle；ghost 無殘留
+    const rep = new Uint8Array(43);
+    new DataView(rep.buffer).setUint32(0, 1, true);
+    new DataView(rep.buffer).setUint32(8, 3, true);
+    rep.set(new TextEncoder().encode('Alice'), 16);
+    const ab = A.got.length; const bb = B2.got.length;
+    A.sendRaw(8499, rep);
+    assert(JSON.stringify(opsOf(A, ab)) === JSON.stringify([8064])
+      && JSON.stringify(opsOf(B2, bb)) === JSON.stringify([8064]), '17.4 8499 -> 8064 both');
+    assert(room.matchState === 'idle' && !mgr.ghosts.size, '17.4 idle, ghosts empty');
+    A.sendRaw(6069);                              // 清場：chief 移交 Bob → Bob 離開 → 解散
+    B2.sendRaw(6069);
+    assert(mgr.rooms.size === 0, '17.4 rooms cleaned');
+    // 17.5 idle 斷線＝原離場語義（不 ghost）：A solo 建房 → 斷線 → 解散
+    process.env.RECONNECT_GRACE_MS = '100';
+    A.sendRaw(3005, p75);
+    assert(mgr.rooms.size === 1, '17.5 room created');
+    handleDisconnect(mgr, allSessions, A.session);
+    assert(mgr.rooms.size === 0 && !mgr.ghosts.size, '17.5 idle close -> leave semantics (dissolved, no ghost)');
+    // 17.6 grace sweep（2P playing）：B 斷線 → 逾時除名 → A 收 [76, kind3, 3002]（比賽強制結束）
+    A.sendRaw(3005, p75);
+    const key6 = [...mgr.rooms.values()][0].roomKey;
+    {
+      const join20 = new Uint8Array(20);
+      new DataView(join20.buffer).setUint32(8, key6, true);
+      join20.fill(0xff, 12, 20);
+      B.sendRaw(3007, join20);
+      A.got.length -= 2; B.got.length -= 7;
+    }
+    B.sendRaw(15301); A.got.length -= 1; B.got.length -= 1;
+    A.sendRaw(6022); A.got.length -= 1; B.got.length -= 1;
+    A.sendRaw(9100); B.sendRaw(9100);
+    A.got.length -= 11; B.got.length -= 11;
+    process.env.RECONNECT_GRACE_MS = '120';
+    handleDisconnect(mgr, allSessions, B.session);
+    assert(mgr.rooms.get(key6)!.matchState === 'playing', '17.6 playing before sweep');
+    await sleep(300);
+    const aOps6 = A.got.slice(A.got.length - 3).map((f) => f.opcode);
+    assert(JSON.stringify(aOps6) === JSON.stringify([76, 6017, 3002]), `17.6 sweep -> A ops=${JSON.stringify(aOps6)}`);
+    assert(mgr.rooms.get(key6)!.matchState === 'idle' && !mgr.ghosts.has('Bob'), '17.6 idle after sweep');
+    A.sendRaw(6069);
+    assert(mgr.rooms.size === 0, '17.6 cleaned');
+    delete process.env.RECONNECT_GRACE_MS;
   }
 
 finish('ROOM');

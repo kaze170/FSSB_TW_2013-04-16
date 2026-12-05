@@ -998,6 +998,48 @@ def main():
     anticheck_kick(E2, 'Eve2', 'Eve', b'\x00' * 10)
     E2.sock.close()
 
+    # r81 P2-12: mid-match TCP disconnect -> ghost (seat kept, match continues, no 76)
+    # -> re-login + 3001 -> restore bundle (join bundle + 8304/7071/gamesync unicast) -> match ends normally
+    A3 = login('A3', 'Alice')                  # old A socket was kicked in the reconnect section
+    A3.send(3001)
+    A3.read_frames(14, timeout=2)              # lobby entry first (3005 would bundle it otherwise)
+    p = bytearray(75)
+    p[58:62] = (4).to_bytes(4, 'little')
+    A3.send(3005, bytes(p))
+    fa = A3.read_frames(6, timeout=2)
+    check(ops(fa) == [4010, 6017, 6030, 6199, 6110, 3002], f'r81: A3 3005 ops={ops(fa)}')
+    KEY7 = struct.unpack_from('<I', fa[5][1], 8)[0]
+    q = bytearray(20)
+    q[8:12] = KEY7.to_bytes(4, 'little')
+    q[12:20] = b'\xff' * 8
+    B.send(3007, bytes(q))
+    B.read_frames(7, timeout=2); A3.read_frames(2, timeout=2)
+    B.send(15301)
+    A3.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
+    A3.send(6022)                              # r79: EMPTY payload
+    A3.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
+    A3.send(9100); B.send(9100)
+    A3.read_frames(11, timeout=2); B.read_frames(11, timeout=2)
+    B.sock.close()                             # abrupt TCP close mid-match -> ghost
+    fa = A3.read_frames(0, timeout=0.6)
+    check(fa == [], 'r81: ghost disconnect - match continues, host gets no 76/kind3')
+    B2 = login('B2', 'Bob')                    # re-login -> 3001 -> restore bundle
+    B2.send(3001)
+    fb2 = B2.read_frames(19, timeout=2)
+    # login() already consumed 1004+1497 -> pure restore bundle (join bundle + 8304/7071/gamesync unicast)
+    check(ops(fb2) == [4010, 6017, 6017, 6030, 6199, 6110, 8304, 7071,
+                       6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072],
+          f'r81: B2 restore bundle ops={ops(fb2)}')
+    rep[12:16] = (2).to_bytes(4, 'little')     # half=2 (no halftime swap) -> plain 8064
+    A3.send(8499, bytes(rep))                  # host ends the match (43B)
+    fa = A3.read_frames(1, timeout=2); fb2 = B2.read_frames(1, timeout=2)
+    check(ops(fa) == [8064] and ops(fb2) == [8064], 'r81: 8499 -> 8064 to host and rejoined B2')
+    A3.send(6069); A3.read_frames(1, timeout=1); B2.read_frames(4, timeout=1)
+    B2.send(6069)
+    fa = A3.read_frames(0, timeout=0.4)
+    check(fa == [], 'r81: dissolve clean')
+    A3.sock.close()
+
     A.sock.close(); B.sock.close()
     if failures:
         print(f'{failures} FAILURES'); sys.exit(1)

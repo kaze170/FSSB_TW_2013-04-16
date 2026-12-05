@@ -10,7 +10,7 @@ import { Router } from './handlers/router.ts';
 import { AliveManager } from './net/alive.ts';
 import { RoomManager } from './state/rooms.ts';
 import { store } from './state/store.ts';
-import { roomHandlers, handleLeave } from './handlers/lobby.ts';
+import { roomHandlers, handleDisconnect } from './handlers/lobby.ts';
 import { dropAuthSession } from './handlers/auth.ts';
 import { miscHandlers } from './handlers/misc.ts';
 import { tournamentHandlers } from './handlers/tournament.ts';
@@ -67,7 +67,7 @@ const server = createServer((sock: Socket) => {
     sessions.delete(session);
     dropAuthSession(session);                 // r61: 重連族註冊表解除（同帳二登 kick 用）
     if ((session as any)._sessionId) store.closeSession((session as any)._sessionId);  // r71 P0-2
-    handleLeave(roomMgr, sessions, session);   // 斷線清房：解散或 kind3 + 房列表刷新
+    handleDisconnect(roomMgr, sessions, session); // r81 P2-12: 斷線分流（playing=ghost 保留席位；其餘=離場清房）
   });
   dbg(`[server] connection from ${sock.remoteAddress}:${sock.remotePort}`);
 }).listen(PORT, '0.0.0.0', () => info(`[server] MVP listening on 0.0.0.0:${PORT}`));

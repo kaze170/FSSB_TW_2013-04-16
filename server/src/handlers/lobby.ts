@@ -39,6 +39,19 @@ function sendGameSync(mgr: RoomManager, room: Room): void {
   }
 }
 
+/** r81 P2-12: 進場同步的 rejoin unicast 變體——同內容只送給剛接回的 session（其餘成員狀態不變）。 */
+function sendGameSyncTo(mgr: RoomManager, s: any, room: Room): void {
+  const entries = [...room.members.entries()];
+  for (const [i, [mName]] of entries.entries()) {
+    mgr.sendTo(s, 6140, build6140(i, i + 1, mName));
+    mgr.sendTo(s, 9135, build9135(i, 0));
+    mgr.sendTo(s, 9141, build9141(i));
+    mgr.sendTo(s, 9142, build9142(i));
+  }
+  const mem = room.members.get(mgr.metaOf(s).userName ?? '');
+  if (mem) mgr.sendTo(s, 8072, build8072(`Team${mem.team}`, mem.team));
+}
+
 /** 8006 配對結果（r31 逐行定案 sub_A2D860）：[u32 a][u32 result][u32 c][u8 d] = 13B；
  *  result==0 → 進房路徑（state+4828=d、state+4824=0、layer3(14)+layer5）、result==−21 → T_MSG_MATCH_072 彈窗 */
 export function build8006(a: number, result: number, c: number, d: number): Uint8Array {
@@ -169,19 +182,11 @@ export function broadcastRoomList(mgr: RoomManager, sessions: Iterable<any>): vo
 
 /** 離開房間共用流程（6069 handler 與 socket close 清理共用）。
  *  戶解散 → kind4；否則 → kind3 + 房列表刷新。 */
-export function handleLeave(mgr: RoomManager, allSessions: Iterable<any>, s: any): void {
-  const room = mgr.roomOf(s);
-  const name = mgr.metaOf(s).userName;
-  if (!room || !name) return;
-  // r79：觀戰者（不在 members）離場＝靜默——不送 6017 kind3/4006/房列表（從未入冊）
-  if (!room.members.has(name)) {
-    mgr.leave(s);
-    dbg(`[room] spectator leave key=${room.roomKey} user=${name} (silent)`);
-    return;
-  }
-  const team = room.members.get(name)?.team ?? 0;
-  const res = mgr.leave(s);
-  dbg(`[room] leave key=${room.roomKey} user=${name}${res.newChiefName ? ` chief->${res.newChiefName}` : ''}${res.dissolved ? ' (dissolved)' : ''}`);
+/** 離場後的房內廣播（handleLeave／sweepGhost 共用，r81 去重）：比賽中→76 強制結束；
+ *  kind3 除名＋房主移交 4006/kind2；解散→kind4；房列表刷新。 */
+function leaveBroadcasts(mgr: RoomManager, allSessions: Iterable<any>,
+  res: { room: Room | null; dissolved: boolean; newChiefName: string | null },
+  name: string, team: number): void {
   if (res.room && !res.dissolved) {
     if (res.room.matchState !== 'idle') {
       // r38：比賽中離場 → 76（線路 opcode 0x4C → client 重編碼 8280 T_MSG_NET_045 異常/強制結束）
@@ -205,6 +210,81 @@ export function handleLeave(mgr: RoomManager, allSessions: Iterable<any>, s: any
     mgr.broadcast(res.room, 6017, build6017Kind4());   // 解散
     broadcastRoomList(mgr, allSessions);
   }
+}
+
+export function handleLeave(mgr: RoomManager, allSessions: Iterable<any>, s: any): void {
+  const room = mgr.roomOf(s);
+  const name = mgr.metaOf(s).userName;
+  if (!room || !name) return;
+  // r79：觀戰者（不在 members）離場＝靜默——不送 6017 kind3/4006/房列表（從未入冊）
+  if (!room.members.has(name)) {
+    mgr.leave(s);
+    dbg(`[room] spectator leave key=${room.roomKey} user=${name} (silent)`);
+    return;
+  }
+  const team = room.members.get(name)?.team ?? 0;
+  const res = mgr.leave(s);
+  dbg(`[room] leave key=${room.roomKey} user=${name}${res.newChiefName ? ` chief->${res.newChiefName}` : ''}${res.dissolved ? ' (dissolved)' : ''}`);
+  leaveBroadcasts(mgr, allSessions, res, name, team);
+}
+
+// ---------- r81 P2-12 重連完整流：比賽中斷線＝ghost（保留席位、比賽繼續）＋ 3001 同名 rejoin ----------
+// ⚠ MVP 假設（零 wire 變更）：真 client 的斷線重連 UI 與 1004 −19 觸發點需實機錄製（§9.1 r61）；
+//   server 端 rejoin 觸發點選 3001（大廳入口）——客端 4010/6199/6030 分派即進房 UI（與 3007 同 bundle）。
+
+const ghostTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const reconnectGraceMs = (): number => Number(process.env.RECONNECT_GRACE_MS ?? 60000);
+
+/** TCP close 分流（index.ts 呼叫，取代直接 handleLeave）：比賽中成員＝ghost——僅拆 session 連結，
+ *  席位/loaded/ready 保留、**比賽繼續不廣播 76**；idle/loading＝原離場語義；觀戰者＝靜默。 */
+export function handleDisconnect(mgr: RoomManager, allSessions: Iterable<any>, s: any): void {
+  const room = mgr.roomOf(s);
+  const name = mgr.metaOf(s).userName;
+  if (!room || !name) return;                     // 未登入/未入房：無房面行為
+  if (!room.members.has(name)) { mgr.leave(s); return; }   // r79 觀戰者靜默
+  if (room.matchState === 'playing') {
+    mgr.detach(s);
+    mgr.markGhost(name, room);
+    dbg(`[rejoin] ghost key=${room.roomKey} user=${name} grace=${reconnectGraceMs()}ms (match continues)`);
+    const t = setTimeout(() => {
+      ghostTimers.delete(name);
+      sweepGhost(mgr, allSessions, name);
+    }, reconnectGraceMs());
+    t.unref?.();                                  // r81：不阻 test process 收尾（server loop 由 listener 維持）
+    ghostTimers.set(name, t);
+    return;
+  }
+  handleLeave(mgr, allSessions, s);               // idle：原語義；loading：76 強制結束＋離場
+}
+
+/** r81: ghost grace 逾時——仍無 session 綁定才除名（rejoin 已清 ghost 註冊 → no-op）。 */
+function sweepGhost(mgr: RoomManager, allSessions: Iterable<any>, name: string): void {
+  if (!mgr.ghosts.has(name)) return;              // 已 rejoin／已清
+  const k = mgr.ghosts.get(name)!;
+  const res = mgr.dropMember(k, name);
+  dbg(`[rejoin] ghost sweep user=${name} key=${k}${res.dissolved ? ' (dissolved)' : ''}`);
+  leaveBroadcasts(mgr, allSessions, res, name, res.leftTeam);
+}
+
+/** r81: 3001/3003 入口先查 ghost——同名且席位仍在 → 送 restore bundle（4010+kind1×N+6030+6199+6110
+ *  ＋playing 時 8304+7071(arm)+gamesync unicast）並取消 grace timer；回傳是否已接回。 */
+function tryRejoinEntry(mgr: RoomManager, allSessions: Iterable<any>, s: any): boolean {
+  const name = mgr.metaOf(s).userName;
+  if (!name) return false;
+  const room = mgr.tryRejoin(s, name);
+  if (!room) return false;
+  const t = ghostTimers.get(name);
+  if (t) { clearTimeout(t); ghostTimers.delete(name); }
+  dbg(`[rejoin] user=${name} back in room key=${room.roomKey} (${room.matchState})`);
+  sendJoinBundle(mgr, s, room);
+  if (room.matchState === 'playing') {
+    const [k1, k2, k3] = room.matchKeys;
+    mgr.sendTo(s, 8304, build8304(k1, k2, k3));
+    mgr.sendTo(s, 7071, new Uint8Array(0));
+    armChallenge(s);
+    sendGameSyncTo(mgr, s, room);                 // unicast——其餘成員狀態不變
+  }
+  return true;
 }
 
 /** 加入房間後新人收的全況 bundle（3007/8005 共用）：4010 + 全員 kind1 + 6030 + 6199 + 6110(room) */
@@ -236,12 +316,17 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
 
   return {
     // 3001 [u32 anchor][u32 dir] / 3003 [u32 kind] → 每房一包 3002
+    // r81 P2-12：入口先查 ghost——比賽中斷線的同名 session 接回（restore bundle）→ 不進大廳
     3001: (_op, _p, s) => {
-      ensureName(s); ensureLobbyEntry(s, mgr, allSessions);
+      ensureName(s);
+      if (tryRejoinEntry(mgr, allSessions, s)) return;
+      ensureLobbyEntry(s, mgr, allSessions);
       for (const r of mgr.rooms.values()) sendRoomListEntry(mgr, s, r);
     },
     3003: (_op, _p, s) => {
-      ensureName(s); ensureLobbyEntry(s, mgr, allSessions);
+      ensureName(s);
+      if (tryRejoinEntry(mgr, allSessions, s)) return;
+      ensureLobbyEntry(s, mgr, allSessions);
       for (const r of mgr.rooms.values()) sendRoomListEntry(mgr, s, r);
     },
     // 3005 [u32 0][u32 0][title 33][pwd 17][mode][levelLimit][?u8][u32 -1][u32 -1] = 66(+1)B
@@ -270,7 +355,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
       let target: Room | null = null;
       if (quickFlag === 0 && roomKey > 0) target = mgr.rooms.get(roomKey) ?? null;
       else target = mgr.rooms.values().next().value ?? null;   // MVP 快速加入：第一間
-      if (!target) return;
+      if (!target) { dbg(`[room] 3007 miss spectate=${spectate} quick=${quickFlag} key=${roomKey} rooms=${[...mgr.rooms.keys()].join(',')}`); return; }   // 無此房（key 錯/房已滅）——靜默忽略（客端無 4010 即無進房）
       const room = mgr.joinRoom(s, target.roomKey, spectate !== 0);
       if (!room) return;
       dbg(`[room] 3007 join key=${target.roomKey} user=${mgr.metaOf(s).userName ?? ''} spectate=${spectate}`);
@@ -367,7 +452,7 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
     },
     9100: (_op, _p, s) => {
       const { all, room } = mgr.memberLoaded(s);
-      if (room && all) {
+      if (room && all) {   // r81：memberLoaded 自帶 loading 閘——playing 中（rejoin 補送 9100）→ all=false no-op
         const [k1, k2, k3] = room.matchKeys;
         dbg(`[match] all loaded key=${room.roomKey} -> playing (keys ${k1}/${k2}/${k3})`);
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
@@ -379,7 +464,8 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<any>): Record<nu
     // 9102（空）準備完成：MVP 同 9100 標記（loading 中）
     9102: (_op, _p, s) => {
       const { all, room } = mgr.memberLoaded(s);
-      if (room && all) {
+      if (room && all) {   // r81：同上——loading 閘在 memberLoaded 內
+
         const [k1, k2, k3] = room.matchKeys;
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
         mgr.broadcast(room, 7071);
