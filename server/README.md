@@ -96,7 +96,7 @@ npm run soak                     # 十二段 soak 串跑（前段 alive/kick/p2p
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r119；25 階段（bun 段暫態單 retry） ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
+npm run verify                   # 一鍵總閘（r119；25 階段 ~10 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x10（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -107,7 +107,7 @@ npm run verify                   # 一鍵總閘（r119；25 階段（bun 段暫�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r119）
+## 狀態（r120）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -344,6 +344,10 @@ npm run verify                   # 一鍵總閘（r119；25 階段（bun 段暫�
   =NULL、mailsFor(owner) 不及）**不可被 6316 刪**＝終態 rows==4 語義（endurance「rows≤255」斷言從未
   真正驗證刪除——mixed 第一次精確斷言就抓出）③endurance mail pair 的 [7,2,mid] 為正確形狀（無 bug）。
   verify **25 階段** ALL GREEN（562s；soak-fuzz 負載暫態 retries=1 慣例延伸）。soak **十三段**）。
+  r120 收官盤點輪（用戶「再三交叉確認完整無誤」——七批掃描＋逐項修復）：root README 陳舊 21 階段→
+  r119 25 階段／OPERATIONS §8（十三段＋25 階段＋retries）／§4 埠表**補漏 e2e-replay 52400**（18 檔腳本
+  埠全對照）／server README verify 行 r101 期枚舉→正確（25 階段 ~10 分/自管 x10）／p2pRateWindowMs
+  零殘留／as any 僅餘 store rows 合法轉型／MD 決策表 69..164 序列無損（缺 {90,104} 既有標註）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

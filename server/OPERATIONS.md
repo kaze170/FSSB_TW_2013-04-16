@@ -57,6 +57,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-endurance | 52477 | r110 |
 | soak-restart | 52478 | r111.db |
 | soak-config | 52510–52595 | r112-* |
+| e2e-replay | 52400 | r85.db |
 | soak-fuzz rate 子段（r117 自管第二台） | 52600 | r117-ratel.log |
 | soak-mixed | 52610 | r119.db/r119-mixed.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
@@ -93,11 +94,11 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 
 | 閘 | 命令 | 耗時 | 覆蓋 |
 |---|---|---|---|
-| 單元+煙囪 | `npm run smoke` | ~11s | 15 檔（store/handlers/p2p/observer/replay…） |
-| soak 十二段 | `npm run soak` | ~6min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
+| soak 十三段 | `npm run soak` | ~7min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
 | bench | `npm run bench` | ~1min | 吞吐四段（login p50 / ALIVE RTT / 6310 / P2P relay） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
-| 一鍵總閘 | `npm run verify` | ~9min | 24 階段全電池（served_block 自動起停 server；bun 段 retries=1） |
+| 一鍵總閘 | `npm run verify` | ~10min | 25 階段全電池（served_block 自動起停 server；bun/fuzz 段 retries=1） |
 
 暫態對策（內建）：`wait_port` 25s／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。
