@@ -2143,7 +2143,7 @@ P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 pac
 > blob＝**FSRE 容器**（內部儲存格式非 wire；表 cap 50 列）——**v2（r88）**＝`[u32 'FSRE'][u32 ver=2]
 > [u32 count]{[u32 op][u32 time][u32 len][payload]}`；v1（r64–r87，無 time 欄）由版本分派向後相容）。異常結束（6046 取消／
 > 比賽中離場 76）棄錄不落庫。測試：test-store（FSRE roundtrip＋cap）＋test-room（onMatchEnd 捕獲）。
-> per-session 上行 replay buffer cap 1000 幀（超限即斷）。tap 內 try/catch 包裹——觀戰失敗不影響比賽
+> per-session 上行 replay buffer cap 1000 幀（超限丟最舊 shift，連線不斷——r84 起非空 buffer 於 close 時落庫）。tap 內 try/catch 包裹——觀戰失敗不影響比賽
 > handler（`broadcast(op)` 不帶 payload 的呼叫如 7071 以空陣列補齊）。驗證：`npm run test-observer`
 > 13 斷言＋`e2e-live.py` 觀戰段 4 check（9008、9005×N 全 9005、inner checksum、inner op∈playing 廣播集）。
 > **r84 上傳落庫＋r85 回放器（P2-14/P2-15）**：per-session 9004 buffer（cap 1000）於 session close
@@ -2295,7 +2295,8 @@ server/
     MVP 假資料於 `handlers/mailbox.ts`（2 文字信+1 禮物信）；subkind3/4/6/7 載體——r40：**subkind3=信箱刷新**
     （6314/6315 觸發：0=訊息庫+1376/1=禮物庫+1380/2=公會信庫+1384，sub0/1 顯示回覆鈕＋自動送 6307 [u8 禮物庫首筆 rec[0]]、
     sub2 顯示 stinvite OK/Cancel）、**subkind4=大型巢狀任務結構**（本地 UI 觸發，非網路直入）、**subkind6=公會邀請信（載體 6728，ClubLobby）／subkind7=領禮結果（載體 5202，lobby 直通＋6221 fire-and-forget）**（r41）；
-    領禮結果/刪除流程、公會信 6729 全流程未做。
+    **r75 更新**：領禮（**6309**→5202）、刪除勾選信（**6316** 翻案→6317）、寫信發送（**6310**→6314）、
+    公會信開信（**6727**→6728）全流程已做；公會信**刪除 6729** 全流程未做。
 12. ✅ 公會流（§9.11，r30）：C→S **6440**（`[u32 clubId][u8 kind][asciiz name]`）→ 回 **6446 資訊**
     （kind0，54B+公告）＋ **6441 成員名單**（`[u8 n]`+45B/筆＋尾公告）；C→S **6444** → 回 **6443** 搜尋結果
     （26B/筆 len=0）；C→S **6450** 入會 → 回 **6451**（16B result=1）＋ **6009**（39B
@@ -2310,8 +2311,11 @@ server/
     均併入 entry bundle（6110 之後、6300 之前）。
 14. ✅ **房間輔助（r32）**：**6047** `[u8 kind]` 系統訊息（r27 完成）；**7071** 空 → 客端回 **7072**
     （r32 逐行更正：14×u32 stats + f32 + **5×u32 hash** = **80B**，原記 76B/4× 誤；server 驗收無回覆，
-    長度不符拒收；挑戰於 8304 後廣播）；**7019** 換邊 `[u32 a][u32 b]`=8B（8499 half==1 中場時廣播 [0][1]——MVP 假設）；
-    6392/6390/6222/6383/7043 為 HackShield 族——**不實作**（client `byte_11B13CC` 恆 0 即不觸發踢除）。
+    長度不符拒收；挑戰於 8304 後廣播）；**7019** 換邊 `[u32 a][u32 b]`=8B（8499 half==1 中場時廣播 [0][1]——r68 機制定案：座位/隊伍槽位對，
+    自我記錄決定目的地，「MVP 假設成立」，見 §9.4 7019 行）；
+    6392/6390/6222/6383 為 HackShield 族——**不實作**。⚠ **r80 翻案＋落地**：**7043** 不再屬「不實作」
+    ——gate 僅閘**訊息顯示**（`byte_11B13CC!=1`）、**踢除流程無條件啟動**，故 7043＝server 端防作弊
+    踢除載體**已實作**（`[-3][name15]`＋50ms 拆線，見 §9.4 7043 行與 row 118）。
 15. ✅ **遊戲中玩家同步（§9.15，r33）**：進場（8304＋7071 後）每人廣播 **6140**（35B，idx=名冊序、slotKey=序+1）→
     **9135**（8B `[u32 idx][f32 x]`，sub_A6D4D0 逐行僅讀 2 欄）→ **9141**（20B）→ **9142**（20B）；其後 **8072**
     （18B `[char16 teamName][u16 team]`，unicast own team——MVP 假設欄位語義）。builders：`handlers/gamesync.ts`。
@@ -2353,8 +2357,9 @@ server/
     mode/scores 不可得＝0（8499 host 回報路徑並存不變）；上傳資料不可信——flush 例外吞掉
     （tapMatchFrame 同隔離慣例）。上傳幀序保留（FSRE count＝chunks）。
 22. ✅ **replay 回放器（§11 r85，P2-15）**：`net/replay.ts` `ReplayPlayer`——`store.matchResult(id)`
-    （r85 新 store API：單列 FSRE decode，`parseFsre` 提取共用）→ 9005 序重播；固定間隔
-    `config.replayFrameIntervalMs`=50ms（FSRE 容器無每幀時間欄，r64 編碼定案）＋loop 選項（壓測）＋
+    （r85 新 store API：單列 FSRE decode，`parseFsre` 提取共用）→ 9005 序重播；排程＝**timed
+    （r88 升級）**：FSRE v2 幀時間差 clamp ≤`config.replayMaxGapMs`＝2000ms、**fixed fallback**＝
+    固定 `config.replayFrameIntervalMs`=50ms（v1 列／無 time 幀——r64 編碼定案）＋loop 選項（壓測）＋
     stop()；timer unref、per-frame 例外隔離、零觀戰者不拋錯。觸發＝啟動 env `REPLAY_ROW=<id>`＋
     `REPLAY_LOOP=1`（零 wire 發明）。`e2e-replay.py`：自管 server 雙 phase live E2E。
 24. ✅ **FSRE v2 per-frame time（§11 r88）**：`store.recordMatchResult` 幀接受 `time`（ms；觀戰
@@ -2581,7 +2586,7 @@ interleaved 6000 packets: OK
 | 2 | **P2P 72 op 欄位語義** | wire 形狀 100% 定案（r48 前導 reader-run）；**u32v 型別已定案（r56）＝普通 u32**（C6F200≡C6F260 重複編譯副本）；u32/f32/str 各欄的遊戲語義命名（x/y/z vs playerKey…）未定 | 實機錄包比對 |
 | 3 | ~~**ENet/RakNet 框細節**~~ **已定案（r53 RE）** | **0xD1(−47)＝唯一發送前綴**（§1.4「0xD3」係 −47 符號換算錯誤；P2P 區間掃描 0xD3/0xD4 零命中）；0xD2 接收端保留變體（零發送點）；channel 0／connect channelCount=2（「channel 3」r36 誤解）；ping/斷線＝ENet 事件層（connect RTT／type2→回呼事件 4）——原「實機錄包」項改為僅餘 ENet 內部重傳/ping 週期參數（不影響 wire 契約） |
 | 4 | ~~**8304 三 key 語義**~~ **已定案（r66）＝遊戲內事件記錄 push** | `[u32 a][u32 b][u32 c]`→事件表 upsert（記錄 {a,b,c,0,0,0}、key1=a upsert 鍵）；game layer `sub_6887F0` 按 b（kind==1/3）查 c（值）→ c>0 顯示 ui_ingame_event 彈窗＋計數紋理——「開賽資料/比賽週期 key」係誤名（r39 訂正）；MVP [roomKey,roomNo,count]→kind 不為 1/3＝無害 no-op，wire 12B 保留 | 實機錄 kind 枚舉其餘值 |
-| 5 | **低信心欄位群**（讀取已解、語義未驗） | ~~5314 欄序~~ **已定案（r67）＝94B type 1..9 分派公告**；~~9500 欄距~~ **已定案（r67）＝23B [u32][char15][u32]**；8006 多欄、6740/8072 組隊記錄（MVP `Team{n}` 占位）、~~6343/6345 kind 語義~~ **已驗（r68 消費端雙端一致）**、~~7019 [0][1]~~ **已驗（r68 槽位機制定案）**、9265 stored-only（Hex-Rays 疑丟行）、6135 欄位（MVP 全 0）、8006 多欄、6740/8072 組隊記錄（MVP `Team{n}` 占位） | 錄包＋渲染器交叉 |
+| 5 | **低信心欄位群**（讀取已解、語義未驗） | ~~5314 欄序~~ **已定案（r67）＝94B type 1..9 分派公告**；~~9500 欄距~~ **已定案（r67）＝23B [u32][char15][u32]**；8006 多欄、6740/8072 組隊記錄（MVP `Team{n}` 占位）、~~6343/6345 kind 語義~~ **已驗（r68 消費端雙端一致）**、~~7019 [0][1]~~ **已驗（r68 槽位機制定案）**、9265 stored-only（Hex-Rays 疑丟行）、6135 欄位（MVP 全 0） | 錄包＋渲染器交叉 |
 | 6 | ~~r47 初讀欄序~~ **已定案（r50 多站交叉）** | 1003/1023/40001 逐欄吻合（§9.14.1）；**7093 翻案＝旗標族 [u32/u16 1]**（r47 float 係 Hex-Rays 變數重用誤讀） | 已收案 |
 | 7 | ~~**ALIVE server→client 週期**~~ **已定案（r54 RE）** | client 只要求「120s 內收到 20000」——server echo 即滿足，無需特定主動週期；斷線另需距上次自送 >10s（`sub_5E77E0` 逐行）；MVP echo＋12s 主動推送 | 已收案 |
 | 8 | **coder+24 等未引用常數** | codec 路徑未使用（+16/+20/+24/+28…），疑屬帳號加密/重連模組 | 保留常數表、忽略 |
@@ -2604,7 +2609,9 @@ interleaved 6000 packets: OK
 
 | # | 項目 | 現況 |
 |---|---|---|
-| 1 | **live E2E 未涵蓋流** | 已涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流→問答→信箱→公會流（6440/6450/6452——r50 盤點訂正）→**觀戰通道（r51：第二 TCP 握手＋9000→9008＋比賽 9005 鏡像 checksum 驗證）**→**錦標賽族（r52：8412 進入→8370 78B＋8367 變長列表走訪→8366/8389/8391/8368/8369/8406/8411/8423 demo 鏈）**（150 斷言）→**好友細欄/信箱變長/偏好欄（r55）**（154 斷言）→**P2P UDP 全深度（r56：轉譯/空重送/NOP/tag 契約/壞 checksum，13 check）**（161 斷言，連跑冪等）**——「未 live」全數清空** |
+| 1 | **live E2E 未涵蓋流** | 已涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流→問答→信箱→公會流（6440/6450/6452——r50 盤點訂正）→**觀戰通道（r51：第二 TCP 握手＋9000→9008＋比賽 9005 鏡像 checksum 驗證）**→**錦標賽族（r52：8412 進入→8370 78B＋8367 變長列表走訪→8366/8389/8391/8368/8369/8406/8411/8423 demo 鏈）**（150 斷言）→**好友細欄/信箱變長/偏好欄（r55）**（154 斷言）→**P2P UDP 全深度（r56：轉譯/空重送/NOP/tag 契約/壞 checksum，13 check）**（161 斷言，連跑冪等）**——「未 live」全數清空**；**r84–r90 增補**：觀戰上傳落庫＋replay 全鏈
+（9004 上傳→close 落庫→重啟 REPLAY_ROW→9005 timed 重播——`e2e-replay.py` 自管 server 雙 phase，
+節奏實測命中；觀戰段增上傳/O2 重註冊 check）——**live 主鏈現 229 checks** |
 | 2 | ~~邊界~~ **已完成（r50＋r53）** | 9000B/16000B（r50 integration 7.5）＋**40008B >ring 0x7fff 拒收＝ring full destroy、sibling session 隔離**（r53 7.6）＋**三 session 並發**握手/ALIVE/20000B（r53 7.7）。餘：無（live 側三 client 並發屬部署測試，wire 契約已覆蓋） |
 | 3 | ~~重連~~ **已收案（r61）** | MVP 同帳二登 → 舊 session 收 1004 `[i32 −18]`（4B）→ 50ms 後關閉；integration 7.9＋live E2E（kick/EOF/重登 entry/聊天）全綠。−19 實機觸發點未錄（保留 LOGIN_RECONNECT_ALT），列 §15.5 #4 對照 |
 

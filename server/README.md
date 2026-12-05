@@ -36,16 +36,20 @@ server/
     net/log.ts              log 分級（P0-5：info 生命週期/稽核＋dbg 逐包 VERBOSE=1＋warn/error）
     net/alive.ts            ALIVE 20000（echo＋12s 推送；契約見 MD §5.2 r54 定案）
     net/p2p.ts              P2P UDP host（§10：20005＋忠實 relay/translate＋足球權威）
-    net/observer.ts         觀戰 TCP host（§11：9000 族＋比賽 9005 鏡像）
-  net/replay.ts           replay 回放器（r85 P2-15：FSRE decode → 9005 序重播＋loop 壓測）
+    net/observer.ts         觀戰 TCP host（§11：9000 族＋比賽 9005 鏡像＋9004 上傳 buffer
+                            ——r84 close 落庫 hook）
+    net/replay.ts           replay 回放器（r85 P2-15＋r88：FSRE v2 decode → 9005 序重播——
+                            timed/fixed 排程＋loop 壓測）
     index.ts                node:net 接線（三 listener）
     integration.ts          in-memory client ↔ TcpSession 全握手/邊界/並發測試
   test-support.ts           offline suite 共用骨架（makeClient/login/assert/finish；r74 集中）
-  e2e-live.py               跨語言 live E2E（python 參考 codec，228 checks）
+  e2e-live.py               跨語言 live E2E（python 參考 codec，229 checks）
+  e2e-replay.py             replay 全鏈 live E2E（自管 server 雙 phase：9004 上傳→檔案 db→
+                            重啟 REPLAY_ROW →9005 timed 重播；r85/r88）
   db/schema.sql             SQLite schema v3＋v4 friend_edges（r73，由 state/store.ts 建表＋灌種子＋查詢）
 ```
 
-## 測試（14 套 offline＋codec selftest；`npm run smoke:bun`＝Bun 全套）
+## 測試（15 套 offline＋codec selftest；`npm run smoke:bun`＝Bun 全套）
 
 ```bash
 npm run selftest        # 6000 筆交錯加密 round-trip＋tag 破壞檢查
@@ -61,14 +65,16 @@ npm run test-event      # 事件彈窗 6901/8306/8309＋字典 9171/9177＋4014/
 npm run test-misc       # r43 misc C→S log handlers（5001 club 斜線指令等）
 npm run test-tournament # r52 錦標賽族：A.5 builders＋24 C→S demo 鏈
 npm run test-p2p        # P2P UDP host：20005＋relay/translate＋tag 契約（r53）
-npm run test-observer   # r51 觀戰：握手＋9000→9008＋9005 鏡像＋9004
+npm run test-observer   # r51 觀戰：握手＋9000→9008＋9005 鏡像＋9004（r84 §6 上傳落庫 hook）
+npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fixed＋loop＋stop）
 ```
 
 ## Live E2E
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 228 checks；連跑冪等（再跑一次應 0 FAIL）
+python3 e2e-live.py              # 229 checks；連跑冪等（再跑一次應 0 FAIL）
+python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 npm run soak                     # 上兩者串跑（~3 分鐘總入口）

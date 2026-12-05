@@ -24,7 +24,7 @@
 cd server
 npm start                    # Node 22（tsx）：三 listener TCP 52200 ＋ P2P UDP 52201 ＋ 觀戰 TCP 52202
 npm run start:bun            # 或 Bun 1.4.5（同代碼零改動；藍圖 TS 7.1 + Bun 1.4.5 已實證）
-npm run smoke                # 14 套 offline suites（selftest/integration/各族 unit tests）
+npm run smoke                # 15 套 offline suites（selftest/integration/各族 unit tests）
 python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪等可重跑）
 ```
 
@@ -53,7 +53,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   clamp ≤2000ms，v1 向後相容）；fsdissect P2P UDP dissect（r89：§10 [0xD1][inner]
   datagram 解剖＋20005 ALIVE 雙向欄位＋tag 契約＋peers 統計，CLI --p2p）；fsre2pcap（r90：
   FSRE blob → 合成 pcap，fsdissect 閉環互證——落庫重播與 wire 捕獲等價）。
-- **測試板**：14 套 offline suites＋codec selftest＋live E2E 228 checks（冪等×2）＋兩支 soak
+- **測試板**：15 套 offline suites＋codec selftest＋live E2E 229 checks（冪等×2）＋e2e-replay
+  全鏈 E2E＋兩支 soak
   （`npm run soak`）＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
   低信心欄位群、真 db 值、db 整合檢核）。
