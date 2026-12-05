@@ -1,0 +1,55 @@
+# FreeStyleU DEVM（TW 2013-04-16）逆向＋MVP server
+
+本 repo 兩件事：
+
+1. **`FREESTYLE_PACKET_PROTOCOL.md`** — 客戶端網路協定完整逆向文檔（Hex-Rays＋Capstone 交叉驗證；
+   wire 定案／流程細節／分派器對照／殘餘清單 §15）。
+2. **`server/`** — 依該文檔實作的 zero-dependency TypeScript MVP server（`node:net`＋`node:sqlite`），
+   已可讓原版 client 走完登入→大廳→房間→比賽→觀戰→P2P 的完整 wire 流。
+
+## 目錄
+
+| 路徑 | 內容 |
+|---|---|
+| `FreeStyleU_DEVM.exe` / `.exe.c` | 逆向本體：原始 PE＋Hex-Rays 反編譯輸出（1,898,268 行） |
+| `FREESTYLE_PACKET_PROTOCOL.md` | 協定文檔（開頭有「閱讀路線」；§15＝唯一殘餘清單） |
+| `server/README.md` | server 布局／測試／現況（**先讀這個再動 server**） |
+| `server/src/` | MVP server 本體（handlers／codec／net／state） |
+| `server/db/schema.sql` | SQLite schema v3（`state/store.ts` 建表＋灌種子＋查詢） |
+| `reference/fscodec_reference.py` | wire 協定的 Python 參考實作（跨語言驗證用） |
+
+## 快速開始
+
+```bash
+cd server
+npm start                    # Node 22（tsx）：三 listener TCP 52200 ＋ P2P UDP 52201 ＋ 觀戰 TCP 52202
+npm run start:bun            # 或 Bun 1.4.5（同代碼零改動；藍圖 TS 7.1 + Bun 1.4.5 已實證）
+npm run smoke                # 14 套 offline suites（selftest/integration/各族 unit tests）
+python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪等可重跑）
+```
+
+原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
+
+## 現況（r77）
+
+- **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
+  房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 34 個 S→C opcode 全數有
+  客端分派器對照，C→S router 註冊 98（r75 import 程式計數：97 具名 key＝room 34/misc 15/tournament 24/auth 6/guild 5/mailbox 8/friend 5＋ALIVE echo；plain 握手 10/12 在 TcpSession 內部）。殘餘語義僅剩 §15.1 低信心清單（均已證實無害或需實機值）。
+- **server**：zero-dependency TypeScript（node:net＋node:sqlite）；db schema v3＋store 演練走通
+  （seed＝種子載入器）；比賽結束落 match_results（FSRE 容器）；重連族（同帶二登 kick 1004 −18）；
+  ALIVE echo＋12s 推送＋120s 踢除（真時鐘 soak 驗證 131s/124s EOF）。
+- **測試板**：14 套 offline suites＋codec selftest＋live E2E 195 checks（冪等×2）＋兩支 soak
+  （`npm run soak`）＋TOC 15/15 程式驗證。
+- **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單（六項：P2P 欄位語義、RakNet 0x0A、ENet 週期、
+  低信心欄位群、真 db 值、db 整合檢核）。
+- **Server 2.0 進度**：r71 完成 ROADMAP **P0-1～4**（DB_PATH 檔案 db＋登入持久化 accounts/
+  characters/sessions＋graceful shutdown＋--help）；r72 Bun 1.4.5＋TS 7.1 strict 落地；
+  r73 完成 **P1-6 好友寫操作**（6335/6347/6349/6385 真 handler＋friend_edges 落庫＋對端推送）；
+  r74 整理輪完成 **P0-5 log 分級**（net/log.ts：VERBOSE=1 開逐包 debug＋32118 err_reports 落盤）
+  與全域去重（codec/wire.ts＋test-support.ts）——**P0 全數收案**；r75 完成 **P1-7 信箱寫操作**
+  （6316 刪除→6317／6309 領禮→5202／6310 寫信→線上收件人 6314；mails.recipient/claimed 落庫）；
+  剩 P1-8～11、P2–P3（見 `server/ROADMAP.md`）。
+
+## 沙盒邊界
+
+真 client 的 ENet shim、真 db 資料、低信心欄位語義需實機錄包——作業清單見文檔 **§15.5**。

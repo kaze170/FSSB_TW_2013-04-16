@@ -1,0 +1,140 @@
+// Observer/replay channel (spec §11): second TCP listener.
+// Wire = SAME 8-byte frame + SAME 10/11/12 handshake as the main channel —
+// client-side evidence: observer connect sub_C6E870 → sub_C72710 sends hello 10,
+// CTCPClient::ProcessCoderPacket (0xC72F40) installs keys on packetNum 11 and
+// acks 12, THEN sub_B0AEE0 sends 9000 greeting (§11).
+//
+// MVP (zero-invention, §11 table):
+//   C→S 9000 greeting (empty)        → register observer + reply 9008 UI hint
+//   C→S 9002 (payload)               → log
+//   C→S 9004 [u8 type][u32 time][inner 5B packet] → replay upload (stored per session)
+//   C→S 9009 (empty)                 → log
+//   S→C 9006 stream start (empty) / 9007 stop (empty) / 9008 UI hint (empty)
+//   S→C 9005 [u8 type][u32 GetTickCount()][inner 5-byte packet（含 header）]
+//        → broadcast9005(op, payload) wraps a match frame as the inner packet;
+//          RoomManager taps playing-state broadcasts into this (r51).
+
+import { createServer, type Socket } from 'node:net';
+import { TcpSession, type PacketHandler } from '../transport/tcpSession.ts';
+import { InnerComposer, innerDecompose } from '../codec/inner.ts';
+
+export interface ReplayChunk { type: number; time: number; op: number; payload: Uint8Array; }
+
+export class ObserverHost {
+  readonly port: number;
+  private server = createServer();
+  private sessions = new Set<TcpSession>();
+  private replay = new Map<TcpSession, ReplayChunk[]>();
+  private log: (m: string) => void;
+  private randQueue: number[] = [];
+
+  constructor(port: number, log: (m: string) => void = () => {}) {
+    this.port = port;
+    this.log = (m: string) => log(`[observer] ${m}`);
+    this.server.on('connection', (sock: Socket) => this.onConnection(sock));
+  }
+
+  start(): void {
+    this.server.listen(this.port, '0.0.0.0', () =>
+      this.log(`listening on 0.0.0.0:${this.port}`));
+  }
+
+  stop(): void {
+    for (const s of this.sessions) s.terminate();   // r72: public teardown
+    this.server.close();
+  }
+
+  get observerCount(): number { return this.sessions.size; }
+
+  /** match-frame tap (RoomManager onMatchFrame while matchState==='playing').
+   *  Observer failure must never break the match handler — swallow + log. */
+  tapMatchFrame(opcode: number, payload: Uint8Array): void {
+    if (this.sessions.size === 0) return;
+    try {
+      this.broadcast9005(opcode, payload ?? new Uint8Array(0));
+    } catch (e) {
+      this.log(`tapMatchFrame op=${opcode} failed: ${e}`);
+    }
+  }
+
+  /** S→C 9005: [u8 type][u32 time][inner 5-byte packet] — self-adaptive throttle uses time delta */
+  broadcast9005(innerOp: number, innerPayload: Uint8Array, type = 0): void {
+    const time = (Date.now() >>> 0) & 0x7fffffff;
+    const inner = new InnerComposer(innerOp).putBlob(innerPayload).seal();
+    const p = new Uint8Array(5 + inner.length);
+    p[0] = type;
+    const dv = new DataView(p.buffer);
+    dv.setUint32(1, time, true);
+    p.set(inner, 5);
+    this.broadcast(9005, p);
+  }
+
+  /** S→C 9006/9007/9008: stream start / stop / UI hint — all empty payloads (§11) */
+  broadcast9006(): void { this.broadcast(9006); }
+  broadcast9007(): void { this.broadcast(9007); }
+  broadcast9008(): void { this.broadcast(9008); }
+
+  private broadcast(opcode: number, payload: Uint8Array = new Uint8Array(0)): void {
+    for (const s of this.sessions) {
+      if (s.state === 'ENCRYPTED') s.send(opcode, payload);
+    }
+  }
+
+  private onConnection(sock: Socket): void {
+    const router = this.makeRouter();
+    const session = new TcpSession(
+      (data) => sock.write(Buffer.from(data)),
+      () => sock.destroy(),
+      (op, p, s) => router(op, p, s),
+      (m) => this.log(`session ${sock.remoteAddress}:${sock.remotePort}: ${m}`),
+      () => (this.randQueue.length ? (this.randQueue.shift() as number) : (Math.random() * 0x100000000) >>> 0),
+    );
+    (session as any).destroy = () => sock.destroy();
+    this.sessions.add(session);
+    sock.on('data', (buf: Buffer) => session.onData(new Uint8Array(buf)));
+    sock.on('error', () => {});
+    sock.on('close', () => {
+      this.sessions.delete(session);
+      this.replay.delete(session);
+    });
+    this.log(`connection from ${sock.remoteAddress}:${sock.remotePort}`);
+  }
+
+  private makeRouter(): PacketHandler {
+    const dispatch: PacketHandler = (op, payload, s) => {
+      switch (op) {
+        case 9000:   // greeting (empty, sent right after handshake) → register + UI hint
+          this.log(`9000 greeting — observer registered (${this.sessions.size} total)`);
+          if (s.state === 'ENCRYPTED') s.send(9008);
+          return;
+        case 9002:   // data-block upload (payload opaque in MVP)
+          this.log(`9002 data block (${payload.length}B)`);
+          return;
+        case 9004: { // stream/replay upload: [u8 type][u32 time][inner 5B packet]
+          if (payload.length >= 9) {
+            const type = payload[0];
+            const time = new DataView(payload.buffer, payload.byteOffset).getUint32(1, true);
+            const d = innerDecompose(payload.subarray(5));
+            if (d) {
+              const chunk: ReplayChunk = { type, time, op: d.packetNum, payload: d.payload };
+              const buf = this.replay.get(s) ?? [];
+              buf.push(chunk);
+              if (buf.length > 1000) buf.shift();      // cap: replay buffer 1000 chunks
+              this.replay.set(s, buf);
+              this.log(`9004 upload type=${type} time=${time} inner op=${d.packetNum} (${d.payload.length}B) [buf=${buf.length}]`);
+              return;
+            }
+          }
+          this.log(`9004 malformed (${payload.length}B)`);
+          return;
+        }
+        case 9009:   // empty (sub_B0BE50)
+          this.log('9009 keepalive/empty');
+          return;
+        default:
+          this.log(`opcode ${op} (${payload.length}B) — no handler`);
+      }
+    };
+    return dispatch;
+  }
+}

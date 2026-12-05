@@ -1,0 +1,201 @@
+// Mailbox-family tests (§13.4 item 11): builder byte-exactness + 6316/6307 flows.
+// Run: node --experimental-strip-types server/src/test-mailbox.ts
+import { Router } from './handlers/router.ts';
+import { RoomManager } from './state/rooms.ts';
+import { roomHandlers } from './handlers/lobby.ts';
+import {
+  build6773, build6306, build6308, build6315, build6317, build5202, mailById,
+} from './handlers/mailbox.ts';
+import { MVP_MAILS } from './state/seed.ts';
+import { makeClient, login, assert, finish, type TestClient } from './test-support.ts';
+
+
+// ---------- unit ----------
+function unitTests(): void {
+  const text = MVP_MAILS[0], gift = MVP_MAILS[2];
+  assert(build6773(1, MVP_MAILS.filter((m) => !m.gift)).length === 8 + 96,
+    '6773 type1 2 mails = 104B (12×u32 each)');
+  assert(build6773(2, [gift]).length === 8 + 20, '6773 type2 1 mail = 28B (5×u32)');
+  {
+    const f = build6773(1, [text]);
+    const dv = new DataView(f.buffer);
+    assert(dv.getUint32(0, true) === 1 && dv.getUint32(4, true) === 1, '6773 type=1 count=1');
+    assert(dv.getUint32(8, true) === 1, '6773 rec0 dword0=id');
+  }
+  {
+    const f = build6306(text);
+    assert(f.length === 4 + text.text.length, `6306 = 4+len (got ${f.length})`);
+    assert(f[0] === 0 && f[1] === 1, '6306 subkind=0 id=1');
+    assert(f[2] === text.text.length && f[3] === 0, '6306 len u16le');
+    assert(new TextDecoder().decode(f.slice(4)) === text.text, '6306 text@4');
+  }
+  {
+    const f = build6308(gift);
+    // 1(subkind)+1(id)+2(len) + text + 24 + 4 + 2×8
+    assert(f.length === 4 + gift.text.length + 24 + 4 + 16, `6308 len (got ${f.length})`);
+    assert(f[0] === 1 && f[1] === 3, '6308 subkind=1 id=3');
+    const dv = new DataView(f.buffer, f.byteOffset, f.byteLength);
+    const base = 4 + gift.text.length;
+    assert(dv.getUint32(base + 24, true) === 2, '6308 gift n=2');
+    assert(dv.getUint32(base + 28, true) === 20 && dv.getUint32(base + 32, true) === 100,
+      '6308 gift0 kind=20 val=100');
+    assert(dv.getUint32(base + 36, true) === 21 && dv.getUint32(base + 40, true) === 1,
+      '6308 gift1 kind=21 val=1');
+  }
+  assert(build6315(gift).length === 41, '6315 = 41B');
+  {
+    const f = build6315(gift);
+    assert(f[0] === 1, '6315 kind=1');
+    assert(new TextDecoder().decode(f.slice(1, 3)).replace(/\0+$/, '') === 'GM', '6315 from@1');
+    assert(new TextDecoder().decode(f.slice(16, 21)).replace(/\0+$/, '') === 'Gift', '6315 title@16');
+    assert(new DataView(f.buffer).getUint32(37, true) === 3, '6315 id@37');
+  }
+  {
+    const f = build6317(1, [3, 4]);
+    assert(f.length === 5, `6317 2 ids = 5B (got ${f.length})`);
+    assert(f[0] === 2 && f[1] === 1 && f[2] === 2 && f[3] === 3 && f[4] === 4, '6317 wire');
+  }
+  {
+    const f = build5202(0, 3);
+    assert(f.length === 8, `5202 = 8B (got ${f.length})`);
+    assert(new DataView(f.buffer).getUint32(0, true) === 0
+      && new DataView(f.buffer).getUint32(4, true) === 3, '5202 flag=0 id=3');
+  }
+  assert(mailById(3)?.gift !== undefined, 'mailById(3) is gift');
+  assert(mailById(1)?.gift === undefined, 'mailById(1) is text');
+}
+
+// ---------- flow ----------
+
+async function main(): Promise<void> {
+  unitTests();
+
+  const mgr = new RoomManager((s, opcode, payload) => s.send(opcode, payload));
+  const allSessions = new Set<any>();
+  const router = new Router().register(roomHandlers(mgr, allSessions));
+
+  const A = makeClient(router, { register: allSessions });
+  login(A, 'Alice');
+  A.sendRaw(3001);
+  {
+    const ops = A.got.filter((f) => [6301, 6302, 6773, 6315].includes(f.opcode)).map((f) => f.opcode);
+    assert(JSON.stringify(ops) === JSON.stringify([6301, 6302, 6773, 6773, 6315]),
+      `A entry mailbox ops=${JSON.stringify(ops)}`);
+  }
+
+  // 6307 single open: id 3 → 6308 only（先開信再刪）
+  {
+    const before = A.got.length;
+    A.sendRaw(6307, Uint8Array.of(3));
+    const ops = A.got.slice(before).map((f) => f.opcode);
+    assert(JSON.stringify(ops) === JSON.stringify([6308]), `A 6307 ops=${JSON.stringify(ops)}`);
+  }
+  // 6307 unknown id → no response
+  {
+    const before = A.got.length;
+    A.sendRaw(6307, Uint8Array.of(99));
+    assert(A.got.length === before, '6307 unknown id = no response');
+  }
+
+  // 6305 [u32 id] 訊息頁籤開信: id 1 → 6306（r75：與 6307 同語義、u32 欄）
+  {
+    const before = A.got.length;
+    const p = new Uint8Array(4);
+    new DataView(p.buffer).setUint32(0, 1, true);
+    A.sendRaw(6305, p);
+    const ops = A.got.slice(before).map((f) => f.opcode);
+    assert(JSON.stringify(ops) === JSON.stringify([6306]) && A.got[before].payload[1] === 1,
+      `A 6305 ops=${JSON.stringify(ops)} (6306 id=1)`);
+  }
+
+  // 6309 領禮: id=3 禮物信 → 5202 [0][3]＋claimed 落庫；重領 → 仍 5202（SQLite changes 冪等）
+  {
+    const before = A.got.length;
+    const p = new Uint8Array(4);
+    new DataView(p.buffer).setUint32(0, 3, true);
+    A.sendRaw(6309, p);
+    const ops = A.got.slice(before).map((f) => f.opcode);
+    assert(JSON.stringify(ops) === JSON.stringify([5202]), `A 6309 ops=${JSON.stringify(ops)}`);
+    const q = A.got[before].payload;
+    assert(q.length === 8 && new DataView(q.buffer, q.byteOffset, q.byteLength).getUint32(0, true) === 0
+      && new DataView(q.buffer, q.byteOffset, q.byteLength).getUint32(4, true) === 3, '5202 [0][3]');
+    const p2 = new Uint8Array(4);
+    new DataView(p2.buffer).setUint32(0, 1, true);
+    const before2 = A.got.length;
+    A.sendRaw(6309, p2);
+    assert(A.got.length === before2, '6309 text mail = no reply');
+  }
+
+  // 6316 = button_del_choice 刪除勾選信（r75 翻案）：[1,2] 訊息信 → 6317 flag=0 n=2
+  {
+    const before = A.got.length;
+    A.sendRaw(6316, Uint8Array.of(7, 2, 1, 2));   // [u8 a][u8 b][sel×n]
+    const ops = A.got.slice(before).map((f) => f.opcode);
+    assert(JSON.stringify(ops) === JSON.stringify([6317]), `A 6316 ops=${JSON.stringify(ops)}`);
+    const p = A.got[before].payload;
+    assert(p[0] === 2 && p[1] === 0 && p[2] === 2 && p[3] === 1 && p[4] === 2,
+      '6316 -> 6317 [2][0][2][1][2]');
+    assert(!mailById(1) && !mailById(2), 'mails 1/2 deleted from store');
+  }
+  // 6316 禮物信 [3] → 6317 flag=1；重刪已刪 id → n=0 不回
+  {
+    const before = A.got.length;
+    A.sendRaw(6316, Uint8Array.of(7, 2, 3));
+    const p = A.got[before].payload;
+    assert(A.got[before].opcode === 6317 && p[1] === 1 && p[2] === 1 && p[3] === 3,
+      '6316 gift delete -> 6317 flag=1 id=3');
+    const before2 = A.got.length;
+    A.sendRaw(6316, Uint8Array.of(7, 2, 1, 2, 3));
+    assert(A.got.length === before2, '6316 re-delete = no reply (n=0 path)');
+  }
+
+  // 6310 寫信 → Bob 在線收 6314；Bob 開信 6306；Bob 刪信 6317
+  const B = makeClient(router, { register: allSessions });
+  login(B, 'Bob');
+  {
+    const p = new Uint8Array(39 + 12);
+    p[0] = 1;                                          // kind
+    p.set(new TextEncoder().encode('Bob'), 1);         // char15 to
+    p.set(new TextEncoder().encode('Hello'), 16);      // char21 title
+    p[37] = 11; p[38] = 0;                             // u16 len
+    p.set(new TextEncoder().encode('from Alice!'), 39);
+    const bBefore = B.got.length;
+    A.sendRaw(6310, p);
+    const pushes = B.got.slice(bBefore).filter((f) => f.opcode === 6314);
+    assert(pushes.length === 1 && pushes[0].payload.length === 41, 'B got 6314 notify 41B');
+    const np = pushes[0].payload;
+    const mailId = new DataView(np.buffer, np.byteOffset, np.byteLength).getUint32(37, true);
+    assert(new TextDecoder().decode(np.slice(1, 6)).replace(/\0+$/, '') === 'Alice'
+      && new TextDecoder().decode(np.slice(16, 21)).replace(/\0+$/, '') === 'Hello' && mailId >= 1,
+      '6314 [Alice][Hello][id] (seed deleted earlier -> id 回繞)');
+    // Bob 開信（收件人可見）→ 6306
+    B.sendRaw(6307, Uint8Array.of(mailId));
+    const bops = B.got.slice(bBefore).filter((f) => f.opcode === 6306);
+    assert(bops.length === 1, 'B 6307 composed mail -> 6306');
+    // A（非收件人）看不到 → 不回
+    const aBefore = A.got.length;
+    A.sendRaw(6307, Uint8Array.of(mailId));
+    assert(A.got.length === aBefore, 'A cannot open B-only mail');
+    // Bob 刪除 → 6317；id 釋放（下輪 MAX+1 回繞）
+    const bBefore2 = B.got.length;
+    B.sendRaw(6316, Uint8Array.of(7, 2, mailId));
+    const dp = B.got[bBefore2].payload;
+    assert(B.got[bBefore2].opcode === 6317 && dp[1] === 0 && dp[2] === 1 && dp[3] === mailId,
+      'B delete composed -> 6317 flag=0');
+  }
+
+
+  // 6065 / 6727 / 6729 accepted (no response)
+  {
+    const before = A.got.length;
+    A.sendRaw(6065);
+    const gp = new Uint8Array(4);
+    new DataView(gp.buffer).setUint32(0, 9, true);
+    A.sendRaw(6727, gp);
+    A.sendRaw(6729, new TextEncoder().encode('Alice'));
+    assert(A.got.length === before, '6065/6727/6729 = no response');
+  }
+
+finish('MAILBOX');
+}
+await main();

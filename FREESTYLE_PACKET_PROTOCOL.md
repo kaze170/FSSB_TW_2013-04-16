@@ -1,0 +1,3393 @@
+# FreeStyle 街頭籃球（台灣版 2013-04-16）網路封包協定完整逆向報告
+
+> 來源：`FreeStyleU_DEVM.exe`（14.7 MB，VC++ 32-bit）之 IDA Hex-Rays 9.5 反編譯輸出 `FreeStyleU_DEVM.exe.c`（1,898,268 行）。
+> 所有關鍵結論均以 **Capstone 直接反組譯原始 PE** 交叉驗證（Hex-Rays 偽碼在位元組重排處曾出現失真，已全部以組譯碼校正）。
+> 本文件之最終目的：作為以 **TypeScript 7.1 + Bun 1.4.5 + SQLite** 重寫完整 Server 的協定規格書。
+
+> **閱讀路線**（不必讀全文）：
+> - 只想知道**怎麼連**：§1（框）→ §3–§4（加密/握手）→ §6（inner）→ §9.1（登入流程）。
+> - 要**實作 server**：§13（藍圖/schema/現況）→ §9（各族流程細節）→ §7/附錄（分派對照）。
+> - 要看**還缺什麼**：§15（registry）＋ §15.5（實機錄包作業清單）。
+> **慣例**：`rNN`＝工作輪次標記（§14 交叉驗證紀錄＝輪次日誌 rows 30–111）；~~刪線~~＝已收案；
+> `A.1–A.5`＝分派器 opcode→handler 對照表；「低信心」＝形狀已定、欄位語義待實機錄包（§15.1）。
+
+---
+
+## 目錄
+
+1. [總體架構](#1-總體架構)
+2. [TCP 傳輸層：8-byte 線路框格式](#2-tcp-傳輸層8-byte-線路框格式)
+3. [加密器 CTCPPacketCoder 完整規格](#3-加密器-ctcppacketcoder-完整規格)
+4. [握手流程（opcode 10 / 11 / 12）](#4-握手流程opcode-10--11--12)
+5. [TCP 連線管理（環形緩衝、keep-alive、斷線）](#5-tcp-連線管理環形緩衝keep-alive斷線)
+6. [內層封包格式（CPacketComposer，5-byte header）](#6-內層封包格式cpacketcomposer5-byte-header)
+7. [Opcode 分派體系與完整對照表](#7-opcode-分派體系與完整對照表)
+8. [用戶端送出之 Opcode 全清單](#8-用戶端送出之-opcode-全清單)
+9. [關鍵流程封包細節](#9-關鍵流程封包細節)
+   - 9.1 登入 · 9.2 角色資訊 · 9.3 房間（.0/.1/.2/.3） · 9.4 比賽開始/結束 · 9.5 聊天
+   - 9.6 戰績/排名（.1 團體戰） · 9.7 其他已確認 · 9.8 VS 大廳（.1 小遊戲族） · 9.9 大廳（.1 遊戲中 9xxx 補遺）
+   - 9.10 商店/公會圖層（.1–.5 資源/管線） · 9.11 公會族 · 9.12 郵件族
+   - 9.13 房間分派器殘餘（.1 A.2 全量路由 r45） · 9.14 大廳分派器殘餘（.1 C→S 覆蓋稽核 · .2 A.3 全量路由 r46）
+   - 9.15 遊戲分派器殘餘（A.1.1 87 組 r44）
+10. [P2P 即時對戰層（ENet / RakNet）](#10-p2p-即時對戰層enet--raknet)
+11. [觀戰/重播通道（第二條 TCP，opcode 9000 系列）](#11-觀戰重播通道第二條-tcpopcode-9000-系列)
+12. [其他通道與雜項](#12-其他通道與雜項)
+13. [Server 重寫藍圖（TypeScript 7.1 + Bun 1.4.5 + SQLite）](#13-server-重寫藍圖typescript-71--bun-145--sqlite)
+14. [交叉驗證紀錄](#14-交叉驗證紀錄)
+15. [缺口與疑慮總表](#15-缺口與疑慮總表r49-全盤點為本文件唯一的殘餘清單)
+
+---
+
+## 1. 總體架構
+
+### 1.1 連線拓撲
+
+```
+                     ┌──────────────────────────────┐
+   FSLauncher.exe ──▶│  登入/伺服器列表（HTTP，於 Launcher 內） │
+                     └──────────────┬───────────────┘
+                                    │ 交出 server addr/port + 認證 cert
+                                    ▼
+   ┌────────────────────────────────────────────────────────────────┐
+   │ FreeStyleU_DEVM.exe                                            │
+   │                                                                │
+   │  TCP Client #1 (CTCPClient @ global 0x11FAA60)                 │
+   │    └─ 主通道：登入 → 選角 → 大廳 → 房間 → 比賽協調            │
+   │                                                                │
+   │  TCP Client #2 (CTCPClient @ global 0x11FAA68)                 │
+   │    └─ 觀戰/重播通道（opcode 9000 系列，內含 5-byte 內層封包）   │
+   │                                                                │
+   │  P2P 即時對戰：FSP2PNetPlugin → ENet(主)/RakNet(備)  UDP       │
+   │    └─ 房間 host 開 UDP port，內層封包（5-byte header）跑即時數據│
+   └────────────────────────────────────────────────────────────────┘
+```
+
+- 兩條 TCP 都使用**同一套** `CTCPClient`（0xC71420 附近類別）+ `CTCPPacketCoder`（0xC782E0）加密器。
+- 伺服器位址/埠來自遊戲狀態物件：`state+2384`（server 名稱字串）、`state+3408`（port，u32）——由 Launcher/伺服器列表填入（`sub_5A7D50` @0x005A7D50 讀取，`sub_620760`/`sub_6208C0` @0x00620760/0x006208C0 執行 `gethostbyname`+連線）。
+- DEVM 開發版另支援從 XML 直連設定：`./root/server_option/server_addr`、`./root/server_option/server_port`、`./root/host_config/host_port`、`./root/client_option/client_port`、`./root/client_option/connection_addr` 等（MSXML COM 讀取，函式 0x00B1A520）。
+
+### 1.2 封包接收迴圈（各遊戲階段一組）
+
+| 階段 | 迴圈函式 | 分派器 | 說明 |
+|---|---|---|---|
+| 登入/大廳 | `sub_5E77E0` @0x005E77E0 | `sub_5ECE70` @0x005ECE70 | 55 個 opcode case（if/else+switch 鏈） |
+| 房間 | `sub_A28430` @0x00A28430 | 自身內联 | 4 張 jump table，674 個 opcode 槽位 |
+| 遊戲中 | `sub_A60CD0` @0x00A60CD0 | 自身內联 | 11 張 jump table，1,620 個 opcode 槽位 |
+| 觀戰通道 | `sub_B0B290` @0x00B0B290 | 自身內联 | case 9001/9005/9006/9007/9008 |
+| P2P 內層 | `sub_A4BE60` @0x00A4BE60 | 自身 | 72 個內層 opcode（1000–1304 等） |
+
+### 1.2.1 UI 圖層分派器（vtable+172 機制）— 第二層分派
+
+`sub_5E77E0` 在呼叫 `sub_5ECE70`（邏輯層分派）之後，還會呼叫**當前作用中 UI 圖層**的虛擬函式
+slot 172（= `CInterfaceLayer::ProcessTCPPacket(opcode, payload, len)`），即同一封包會被
+「邏輯分派器 → UI 圖層分派器」兩層處理。全部 21 個具名 UI 圖層分派器：
+
+| 函式 | 位址 | 圖層 |
+|---|---|---|
+| `CInterfaceLayer_Login::sub_72AE20` | 0x0072AE20 | **登入**（見 §9.1） |
+| `CInterfaceLayer_IDCheck::sub_6AD9F0` | 0x006AD9F0 | ID 驗證 |
+| `CInterfaceLayer_Channel::sub_617160` | 0x00617160 | **頻道/選角**（見 §9.2） |
+| `CInterfaceLayer_Lobby::sub_6F4690` | 0x006F4690 | 主大廳 |
+| `CInterfaceLayer_Room::sub_80D250` | 0x0080D250 | 房間 UI |
+| `CInterfaceLayer_Room_AI::sub_951980` | 0x00951980 | AI 房 |
+| `CInterfaceLayer_ClubList::sub_635580` | 0x00635580 | 公會列表 |
+| `CInterfaceLayer_ClubLobby::sub_642EC0` | 0x00642EC0 | 公會大廳 |
+| `CInterfaceLayer_MyClub::sub_72F360` | 0x0072F360 | 我的公會 |
+| `CInterfaceLayer_ItemShop::sub_6CD310` | 0x006CD310 | 商店 |
+| `CInterfaceLayer_MySkillShop::sub_75C0F0` | 0x0075C0F0 | 技能商店 |
+| `CInterfaceLayer_SkillShop::sub_856660` | 0x00856660 | 技能商店 |
+| `CInterfaceLayer_CoachCardShop::sub_8D82B0` | 0x008D82B0 | 教練卡商店 |
+| `CInterfaceLayer_RandomCardShop::sub_452800` | 0x00452800 | 隨機卡商店 |
+| `CInterfaceLayer_Item::sub_AF4640` | 0x00AF4640 | 道具 |
+| `CInterfaceLayer_Rank::sub_7D2BF0` | 0x007D2BF0 | 排名 |
+| `CInterfaceLayer_ReplayRoom::sub_7EC0B0` | 0x007EC0B0 | 重播 |
+| `CInterfaceLayer_MySpecialTeam::sub_771450` | 0x00771450 | 特殊隊伍 |
+| `CInterfaceLayer_PopupInviteTournament::sub_89EA60` | 0x0089EA60 | 錦標賽邀請 |
+| `sub_5EB290` / `sub_5EB9C0` | 0x005EB290/0x005EB9C0 | 錦標賽前置 hook |
+| `CInterfaceLayer_Tournament::sub_8A9510` | 0x008A9510 | 錦標賽（見附錄 A.5） |
+
+每個分派器的 case 清單已由 jump-table/switch 解析腳本逐一解出並與本文件各節交叉比對；
+遊戲階段判定以 opcode 區段＋圖層狀態為準，重寫 server 時只需保證 opcode 語意正確。
+
+### 1.2.2 登入/大廳迴圈的 5202 直通分支
+
+`sub_5E77E0` 對 **opcode 5202** 不經 `sub_5ECE70`，直接呼叫 `sub_5E9320` @0x005E9320：
+
+```
+payload: [u32 flag][u32 a]
+flag == 0 → 取得 layer36（信箱層 CInterfaceLayer_PopupMailBox）、虛呼叫 slot 160 (參數 7, &a)；
+            若 dword_11B6A1C != 0 → 回送 opcode 6221（空 payload）
+flag != 0 → 不處理
+```
+**＝信箱 subkind7（領禮結果）的 S→C 載體**（r41 定案）：`5202`（flag==0、a=mail id）→ layer36 cmd7。
+
+opcode 6221/6385 在兩個含 0x1839–0x1913 大範圍保留區的分派器
+（`CInterfaceLayer_MySpecialTeam::sub_771450` @0x00771450、
+`CInterfaceLayer_SpecialTeamList::sub_867CB0` @0x00867CB0）中皆為「直通不處理」——
+client 只送不收，重寫 server 可將其視為 fire-and-forget 探測包。
+
+### 1.4 P2P/ENet 通道的框格式（FSP2PNetEnet*，0xC6FBE0/0xC70120）
+
+ENet **channel 0**（r53 訂正，見 §10.1）的資料載荷首 byte 為 tag：
+
+| 首byte | 意義 | 後續 |
+|---|---|---|
+| 209 (0xD1) | 應用封包（**唯一發送前綴**，r53 定案） | `payload = data[1..]`（長度−1）→ 事件 6（client 收） |
+| 210 (0xD2) | 應用封包（接收端保留變體；**全 client 掃描零發送點**，r53） | 同上 → 事件 7 |
+
+> **r53 定案**：client/server/RakNet 三條發送路徑（`sub_C6FB40`/`sub_C6FF70`/`sub_C70CE0`）**全部 prepend
+> `v7 = −47`＝0xD1**（早期把 −47 符號誤換算成 0xD3＝−45，實為 0xD1——P2P 區間 0xC6E000–0xC78000 掃描
+> 211/212/−45/−44 常數**零命中**）。ping/斷線**不存在應用層 tag**：由 ENet 事件層驅動
+> （`sub_C77880`＝enet_host_service wrapper，事件 1=connect／2=disconnect／3=receive）。
+
+server 側送出（`IFSP2PNetServer::sub_C6FF70` @0x00C6FF70 / 定向 `sub_C70010` @0x00C70010）
+一律在 payload 前 prepend **0xD1（−47）** —— 即「P2P 通道上的每一筆資料都多一個前綴 byte」（r53 定案；
+原記「0xD3 (−47)」為符號換算錯誤：−47＝209＝0xD1）。client→server 方向同理
+（`FSP2PNetRaknetClient::sub_C70CE0` 亦 prepend −47＝0xD1）。
+回呼事件代號（兩 pump `sub_C6FBE0`/`sub_C70120` 一致，r53 逐行）：**4＝peer 斷線**（ENET type 2，
+空 payload＋清理；原記「4=可靠資料」誤）、**5＝RakNet 資料**（`sub_C6FDE0`：首 byte 0x0A
+OpenConnectionReply 過濾後整段）、**6＝0xD1 資料**、**7＝0xD2 資料**（tag 後整段＝payload，
+sockaddr 尾隨）。connect 完成量測 `GetTickCount()−*(this+56)` 存 *(this+52)（connect RTT）＋connected=1；
+重連 gate＝5 秒（0x1388ms）且未連線（`sub_C704E0`）。
+
+`FSP2PNetPacketQueue::sub_AEABB0`（0x00AEABB0）入隊結構（4,108+16 bytes）：
+
+```
+[0..3]   u32 kind      （來源事件）
+[4..7]   u32 size      （≤0x1000，否則記 0）
+[8..]    u8  data[size]
+[4108..4123] 16-byte ENet peer 資訊（addr+port）
+```
+
+佇列單筆配置 0x101C bytes；出隊時 `sub_AEADC0` 會把 `data[0]`（=0x2A `'*'`，RakNet 標頭）
+轉成 kind=5，其餘 kind 原樣（0→0）。server 重寫時 P2P 埠可忽略此層細節，
+僅需在遊戲資料前綴 0xD1/0xD2、對 ping 回 0xD3。
+
+每個迴圈的共同骨架（以 `sub_5E77E0` 為例）：
+
+1. 先排水斷線事件佇列 `sub_C6E6D0` → 事件碼 `5` = TCP 斷線。
+2. `sub_C6E5E0()`（= `sub_C71FA0`）把 socket 資料收進 0x8000 環形緩衝。
+3. 迴圈 `sub_C6E6A0`（= `sub_C72330`）：PeekPacket → DecodePacket → 取得 (opcode, payload)。
+4. opcode `20000` = ALIVE ping（只更新時間戳，其餘交分派器）。
+5. 分派器處理後回到 3，直到沒有完整封包。
+
+---
+
+## 2. TCP 傳輸層：8-byte 線路框格式
+
+### 2.1 框格式（加密後，線路上實際位元組）
+
+封送函式 `CTCPClient::SendPacket = sub_C72AF0` @0x00C72AF0：
+先組出 `[8-byte 前綴][opcode u16][len u16][payload]`，再呼叫 `EncodePacket`（sub_C78BA0）就地加密。
+
+**關鍵發現（兩方向的前綴位元組排列不同！）** — 這是本次逆向最重要的結構性結論：
+
+#### 方向 A：Client → Server（依 client `EncodePacket` 0xC78BA0 之組譯碼）
+
+```
+offset 0: tag[0]        (seq ^ K 之第 0 byte, LSB)
+offset 1: opx_lo        = opcode_low  ^ enc_w_lo
+offset 2: tag[2]
+offset 3: tag[1]
+offset 4: lnx_hi        = len_high    ^ enc_w_hi
+offset 5: tag[3]
+offset 6: opx_hi        = opcode_high ^ enc_w_hi
+offset 7: lnx_lo        = len_low     ^ enc_w_lo
+offset 8..: payload（見 3.4 payload 加密）
+```
+
+（組譯證據：`00C78BF9 mov al,[edx+0x24]`→P0、`00C78C02 dl,[ecx+0x25]`→P3、
+`00C78C0B cl,[eax+0x26]`→P2、`00C78C14 al,[edx+0x27]`→P5、
+`00C78C1D dl,[ecx+4]`→P1、`00C78C26 cl,[eax+5]`→P6、`00C78C2F al,[edx+6]`→P7、`00C78C38 dl,[ecx+7]`→P4；
+tag 位元組取自 coder+36..39。）
+
+#### 方向 B：Server → Client（依 client `DecodePacket` 0xC78740 之組譯碼）
+
+```
+offset 0: opx_hi
+offset 1: tag[2]
+offset 2: lnx_lo
+offset 3: tag[0]
+offset 4: lnx_hi
+offset 5: tag[3]
+offset 6: opx_lo
+offset 7: tag[1]
+offset 8..: payload
+```
+
+（組譯證據：`00C78836 mov al,[ebp-9]`＝prefix[3]→tag[0]、`[ebp-5]`＝prefix[7]→tag[1]、
+`[ebp-0xB]`＝prefix[1]→tag[2]、`[ebp-7]`＝prefix[5]→tag[3]；
+opcode＝`(P6 | P0<<8) ^ dec_w`（`00C788DE/00C788E4/00C788F0`）；
+len＝`(P2 | P4<<8) ^ dec_w`（PeekPacket 0xC78660：`movzx` 自 `readPos+2` 與 `readPos+4`，`xor word[coder+0x76]`）。）
+
+> 注意：client 的 Encode 與 Decode 排列**互為不同排列**——原廠 server 端實作的排列即如此。
+> 重寫 server 時：**送給 client 用排列 B、收 client 來的用排列 A**，兩者不可混用。
+> 已用 Python 逐位元組實作 + 3000 筆隨機長度/內容交錯往返測試驗證（見 §14）。
+
+### 2.2 明文模式（加密器未啟用時）
+
+`EncodePacket`/`DecodePacket` 開頭檢查 coder+4（encode 旗標）/ coder+8（decode 旗標）；
+未啟用時**整包不動**，此時線路格式為：
+
+```
+[00 00 00 00][opcode u16 LE][len u16 LE][payload]   ← 前綴 4 bytes 恆為 0（memset）
+```
+
+（PeekPacket 在未啟用時直接讀 `P6|P7<<8` 為 len。）
+
+---
+
+## 3. 加密器 CTCPPacketCoder 完整規格
+
+類別建構子 @0x00C782E0，虛表 `0x10C2578`。以**byte offset** 記錄欄位（下表偏移即位元組位址）。
+
+### 3.1 欄位表
+
+| 偏移 | 意義 | 初值 |
+|---|---|---|
+| +0 | vftable | — |
+| +4 | encode 啟用旗標 | 0 |
+| +8 | decode 啟用旗標 | 0 |
+| +16 | 常數 | 1726171 (0x1A522B) |
+| +20 | 常數 | 947603 (0xE75B3) |
+| +24 | = ROR32(1942215 ^ skey, 7)（SetServerKey 寫入；本 codec 未再使用） | — |
+| +28 | 常數 | 556267 (0x87D4B) |
+| +36 | **送出 tag 暫存（4 bytes，= send_seq ^ K，PreEncode 0xC78E90 寫入）** | 0 |
+| +40 | 常數 | 17 |
+| +44 | 常數 | 0 |
+| +48 | 常數 | 887267 (0xD8A83) |
+| +52 | **ckey（SetClientKey 0xC73480 寫入）** | — |
+| +60 | **skey（SetServerKey 0xC73420 寫入）** | — |
+| +64 | 常數 | 23297 (0x5B01) |
+| +68 | 常數 | 331 (0x14B) |
+| +84 | **K = skey ^ ckey**（dword） | — |
+| +88 | 常數 | 740951 (0xB4E17) |
+| +92 | **enc byte key b1**（餘數 1 byte XOR）= (K^0xAAAAAAAA)>>5 & 0xFF | — |
+| +94 | **enc word key w**（opcode/len XOR；餘數 2 bytes）= (K^0xAAAAAAAA)>>9 & 0xFFFF | — |
+| +96 | 常數 | 0 |
+| +100 | **enc byte key b2**（餘數第 3 byte XOR）= (K^0xAAAAAAAA)>>17 & 0xFF | — |
+| +104 | **enc dword key d**（payload 主密鑰）= (ckey>>21) \| ((K^0xAAAAAAAA)<<11) | — |
+| +108 | 常數 | 224947 (0x36F33) |
+| +116 | **dec byte key b1** = (K^0x55555555)>>3 & 0xFF | — |
+| +118 | **dec word key w** = (K^0x55555555)>>7 & 0xFFFF | — |
+| +120 | **dec byte key b2** = (K^0x55555555)>>2 & 0xFF | — |
+| +124 | 常數 | 51169 (0xC7E1) |
+| +128 | 常數 | 1999993 (0x1E7AD9) |
+| +132 | **dec dword key d** = (skey>>5) \| ((K^0x55555555)<<27) | — |
+| +136 | 常數 | 397 (0x18D) |
+| +140 | **送出序號 send_seq**（CheckTag/PreEncode 用） | (K & 0xFFF) ^ 0xCCC |
+| +144 | **接收序號 recv_seq** | K & 0xFFF |
+| +148 | 常數 | 1229 (0x4CD) |
+| +152 | 常數 | 1942215 (0x1DA267) |
+| +156 | 常數 | 0xFFFFFF80 |
+| +164 | 常數 | 25（ROR 量，SetServerKey） |
+| +168 | 常數 | 127 |
+| +172 | 常數 | 0xFFFFFF00 |
+| +176 | 常數 | 7（ROR 量，SetServerKey） |
+| +180 | 常數 | 40543 (0x9E9F) |
+| +184 | 常數 | 975991 (0xEE037) |
+| +192 | 常數 | 153 |
+| +196 | 常數 | 0xFFFFF800 |
+| +200 | 常數 | 21 |
+| +204 | 常數 | 23 |
+| +208 | 常數 | 2047 |
+| +216 | 常數 | 11 |
+| +224 | 常數 | 31 |
+| +232 | 常數 | 9241 (0x2419) |
+| +236 | 常數 | 9011 (0x2333) |
+| +240 | 常數 | 123 |
+| +244 | 常數 | 198 |
+| +248 | **enc b1 遞增量**（byte） | 5 |
+| +250 | **enc w 遞增量**（word） | 1 |
+| +252 | **enc b2 遞增量**（byte） | 9 |
+| +256 | 常數 | 8 |
+| +260 | 常數 | 24 |
+| +264 | **enc d 遞增量**（dword） | 1023 |
+| +268 | **dec b1 遞增量**（byte） | 31 |
+| +270 | **dec w 遞增量**（word） | 12 |
+| +276 | **dec b2 遞增量**（byte） | 3 |
+| +280 | **dec d 遞增量**（dword） | 11 |
+| +284 | 常數 | 1 |
+| +288 | 常數 | 2 |
+| +292 | 常數 | 5（shift） |
+| +296 | 常數 | 9（shift） |
+| +300 | 常數 | 17（shift） |
+| +304 | 常數 | 31 |
+| +308 | 常數 | 11（shift） |
+| +312 | 常數 | 21（shift） |
+| +316 | 常數 | 73 |
+| +324 | 常數 | 4 |
+| +328 | 常數 | 9 |
+| +332 | 常數 | 0xFFFF0000 |
+| +340 | 常數 | 255 |
+| +344 | 常數 | 3（shift） |
+| +352 | 常數 | 7（shift） |
+| +356 | 常數 | 2（shift） |
+| +360 | 常數 | 527419 (0x80C7B) |
+| +364 | 常數 | 27（shift） |
+| +368 | 常數 | 5（shift） |
+| +372 | 常數 | 487 |
+| +376 | 常數 | 5 |
+| +384 | 常數(byte) | 0 |
+
+### 3.2 金鑰安裝
+
+```
+SetServerKey(skey)  @0x00C73420:
+    coder[+60] = skey
+    coder[+24] = 1942215 ^ skey
+    coder[+24] = ROR32(coder[+24], 7)          ; (x>>7)|(x<<25)
+
+SetClientKey(ckey)  @0x00C73480:
+    coder[+52] = ckey
+    coder[+84] = skey ^ ckey                   ; K
+    coder[+140]= K ^ 0xAAAAAAAA                ; 暫存 ka
+    coder[+144]= K ^ 0x55555555                ; 暫存 kb
+    coder[+92] (byte) = ka >> 5
+    coder[+94] (word) = ka >> 9
+    coder[+100](byte) = ka >> 17
+    coder[+104](dword)= (ckey >> 21) | (ka << 11)
+    coder[+116](byte) = kb >> 3
+    coder[+118](word) = kb >> 7
+    coder[+120](byte) = kb >> 2
+    coder[+132](dword)= (skey >> 5) | (kb << 27)
+    coder[+144] = K & 0xFFF                    ; recv_seq 初值（覆寫 kb）
+    coder[+140] = (K & 0xFFF) ^ 0xCCC          ; send_seq 初值（覆寫 ka）
+```
+
+> 在 client 內：encode（C→S）使用 ka/ckey 系金鑰，decode（S→C）使用 kb/skey 系金鑰。
+> server 端鏡像：送出（S→C）用 dec 系（初值同上 decode 欄位），序號 send_seq 初值 = K&0xFFF；
+> 接收（C→S）用 enc 系（初值同上 encode 欄位），序號 recv_seq 初值 = (K&0xFFF)^0xCCC。
+
+### 3.3 序號與 Tag（CheckTag 0xC78E50 / PreEncode 0xC78E90）
+
+```
+送出（每包前）：send_seq += 1 (dword)；tag = send_seq ^ K（4 bytes LE 放入前綴 tag 位元組）
+接收（每包前）：recv_seq += 1 (dword)；驗證 recv_seq == (K ^ tag_from_wire)
+失敗 → DecodePacket 回 -1 → 上層斷線（記錄 "CheckTag(ulSequenceNumber) Number=%ld"）
+```
+
+### 3.4 Payload 加密（Encode 0xC78BA0 後半 / Decode 0xC78740 後半，兩側對稱）
+
+```
+以 4-byte 重複金鑰 d 對 payload 做 XOR：
+  while 剩餘 >= 8：  payload[i..i+3] ^= d ; payload[i+4..i+7] ^= d ; i += 8
+  if 剩餘 >= 4   ：  payload[i..i+3] ^= d ; i += 4
+  剩餘 1：payload[i]   ^= b1
+  剩餘 2：payload[i..i+1] ^= w (u16 LE)
+  剩餘 3：payload[i..i+1] ^= w ; payload[i+2] ^= b2
+（len=0 時不做 XOR，但金鑰遞增照常執行）
+```
+
+### 3.5 每包後金鑰遞增（組譯碼已驗證 0xC78A8E–0xC78B86）
+
+```
+方向金鑰 += 遞增量；遞增量隨後 += 1（各自寬度內繞回）：
+  byte key b1 : += inc_b1 (mod 256)
+  word key w  : += inc_w  (mod 65536)
+  byte key b2 : += inc_b2 (mod 256)
+  dword key d : += inc_d  (mod 2^32)
+enc 側初值 (5, 1, 9, 1023)；dec 側初值 (31, 12, 3, 11)
+```
+
+### 3.6 PeekPacket 0xC78660（供環形緩衝判斷完整包）
+
+```
+啟用時：len = ((P2 | P4<<8) ^ dec_w) & 0xFFFF
+未啟用 ：len = (P6 | P7<<8)
+若 len > avail-8 → 回 -1（封包未收齊）
+回值 = len + 8（線路總長）
+```
+
+### 3.7 參考實作（已驗證之 Python 版，可直接移植 TS）
+
+```python
+M32 = 0xFFFFFFFF
+
+def _crypt(buf, d, w, b1, b2):          # §3.4
+    out = bytearray(buf); i = 0; n = len(out)
+    while n - i >= 8:
+        for k in (0, 4):
+            v = int.from_bytes(out[i+k:i+k+4], 'little') ^ d
+            out[i+k:i+k+4] = v.to_bytes(4, 'little')
+        i += 8
+    if n - i >= 4:
+        v = int.from_bytes(out[i:i+4], 'little') ^ d
+        out[i:i+4] = v.to_bytes(4, 'little'); i += 4
+    r = n - i
+    if r == 1: out[i] ^= b1
+    elif r == 2:
+        v = int.from_bytes(out[i:i+2], 'little') ^ w; out[i:i+2] = v.to_bytes(2, 'little')
+    elif r == 3:
+        v = int.from_bytes(out[i:i+2], 'little') ^ w; out[i:i+2] = v.to_bytes(2, 'little'); out[i+2] ^= b2
+    return bytes(out)
+
+def head_A(opcode, ln, w, tag):         # client→server 前綴（§2.1 方向 A）
+    wl, wh = w & 0xFF, (w >> 8) & 0xFF
+    opx = ((opcode & 0xFF) ^ wl, ((opcode >> 8) & 0xFF) ^ wh)
+    lnx = ((ln & 0xFF) ^ wl, ((ln >> 8) & 0xFF) ^ wh)
+    t0, t1, t2, t3 = tag & 0xFF, (tag >> 8) & 0xFF, (tag >> 16) & 0xFF, (tag >> 24) & 0xFF
+    return bytes([t0, opx[0], t2, t1, lnx[1], t3, opx[1], lnx[0]])
+
+def head_B(opcode, ln, w, tag):         # server→client 前綴（§2.1 方向 B）
+    wl, wh = w & 0xFF, (w >> 8) & 0xFF
+    opx = ((opcode & 0xFF) ^ wl, ((opcode >> 8) & 0xFF) ^ wh)
+    lnx = ((ln & 0xFF) ^ wl, ((ln >> 8) & 0xFF) ^ wh)
+    t0, t1, t2, t3 = tag & 0xFF, (tag >> 8) & 0xFF, (tag >> 16) & 0xFF, (tag >> 24) & 0xFF
+    return bytes([opx[1], t2, lnx[0], t0, lnx[1], t3, opx[0], t1])
+
+class Endpoint:                          # is_server=True 即為重寫 server 所需狀態
+    def __init__(self, skey, ckey, is_server=False):
+        self.K = (skey ^ ckey) & M32
+        ka = (self.K ^ 0xAAAAAAAA) & M32
+        kb = (self.K ^ 0x55555555) & M32
+        enc = dict(b1=(ka>>5)&0xFF, w=(ka>>9)&0xFFFF, b2=(ka>>17)&0xFF,
+                   d=((ckey>>21)|(ka<<11)) & M32, inc=[5,1,9,1023])
+        dec = dict(b1=(kb>>3)&0xFF, w=(kb>>7)&0xFFFF, b2=(kb>>2)&0xFF,
+                   d=((skey>>5)|(kb<<27)) & M32, inc=[31,12,3,11])
+        if not is_server:
+            self.send = dict(layout='A', seq=((self.K & 0xFFF) ^ 0xCCC), **enc)
+            self.recv = dict(layout='B', seq=(self.K & 0xFFF), **dec)
+        else:
+            self.send = dict(layout='B', seq=(self.K & 0xFFF), **dec)
+            self.recv = dict(layout='A', seq=((self.K & 0xFFF) ^ 0xCCC), **enc)
+        self.enabled = False
+
+    def _adv(self, st):                  # §3.5
+        k,i = (st['b1']+st['inc'][0]) & 0xFF, (st['inc'][0]+1) & 0xFF; st['b1'],st['inc'][0] = k,i
+        k,i = (st['w'] +st['inc'][1]) & 0xFFFF, (st['inc'][1]+1) & 0xFFFF; st['w'],st['inc'][1] = k,i
+        k,i = (st['b2']+st['inc'][2]) & 0xFF, (st['inc'][2]+1) & 0xFF; st['b2'],st['inc'][2] = k,i
+        k,i = (st['d'] +st['inc'][3]) & M32, (st['inc'][3]+1) & M32; st['d'],st['inc'][3] = k,i
+
+    def encode(self, opcode, payload=b''):
+        if not self.enabled:
+            b = bytearray(8+len(payload)); b[4:6]=(opcode&0xFFFF).to_bytes(2,'little')
+            b[6:8]=len(payload).to_bytes(2,'little'); b[8:]=payload; return bytes(b)
+        st = self.send
+        st['seq'] = (st['seq']+1) & M32
+        tag = st['seq'] ^ self.K
+        head = (head_A if st['layout']=='A' else head_B)(opcode, len(payload), st['w'], tag)
+        body = _crypt(payload, st['d'], st['w'], st['b1'], st['b2'])
+        self._adv(st)
+        return head + body
+
+    def decode(self, wire):
+        if not self.enabled:
+            return int.from_bytes(wire[4:6],'little'), wire[8:], True
+        P, body = wire[:8], wire[8:]
+        st = self.recv
+        if st['layout']=='A': tag = (P[0] | P[3]<<8 | P[2]<<16 | P[5]<<24) & M32
+        else:                 tag = (P[3] | P[7]<<8 | P[1]<<16 | P[5]<<24) & M32
+        st['seq'] = (st['seq']+1) & M32
+        ok = st['seq'] == ((self.K ^ tag) & M32)
+        opcode = (((P[1] | P[6]<<8) if st['layout']=='A' else (P[6] | P[0]<<8)) ^ st['w']) & 0xFFFF
+        plen   = (((P[7] | P[4]<<8) if st['layout']=='A' else (P[2] | P[4]<<8)) ^ st['w']) & 0xFFFF
+        payload = _crypt(body[:plen], st['d'], st['w'], st['b1'], st['b2']) if plen else b''
+        self._adv(st)
+        return opcode, payload, ok
+```
+
+---
+
+## 4. 握手流程（opcode 10 / 11 / 12）
+
+`CTCPClient::Connect = sub_C72710` @0x00C72710：
+
+```
+1. client ── opcode 10（空 payload，明文）──────────▶ server
+2. server ── opcode **1497**（16-byte payload，明文）────▶ client
+3. client 收到 1497 → CTCPClient::ProcessCoderPacket @0x00C72F40：
+     - 檢查 len >= 16 且 opcode == 1497，否則斷線
+     - skey = *(u32*)(payload+3) ^ 0x45364919
+     - ckey = *(u32*)(payload+7) ^ 0x178177B2
+       （常數來源 sub_5C8D60 @0x005C8D60；payload 其餘 8 bytes 不使用）
+     - InitializeInstance @0x00C73070 → SetServerKey(skey) → SetClientKey(ckey)
+     - 解碼啟用（coder+8 = 1）
+4. client ── opcode 12（空 payload，仍為明文）──────▶ server
+     - 編碼啟用（coder+4 = 1，在送出 12 之後才設）
+5. 此後雙向所有封包皆為加密框格式（§2.1）
+```
+
+**Server 端必做**：收到 opcode 10 後產生兩個隨機 dword R1、R2，
+組 16-byte payload：`payload[3..6]=R1 LE`、`payload[7..10]=R2 LE`（其餘位元組任意），
+以明文送 opcode 1497；隨後以 `skey=R1^0x45364919, ckey=R2^0x178177B2` 初始化 §3 的 coder，
+並等待明文 opcode 12 作為 ACK（收到後啟用雙向加密）。
+
+**第二段握手（選角→大廳之間）**：頻道圖層處理中，client 會收到
+opcode **11**（S→C，經 UI 分派 `sub_72DF40`/`sub_622A10` 族），payload 首個 dword
+為旗標（`*(u32*)(p+4)`）：非 0 → `T_MSG_NET_048` 彈窗+斷線（`sub_C6E5C0`）；
+0 → 繼續進入（`sub_5E0F20`）。此 11 與加密握手之 11 同號但發生在加密啟用後，
+屬應用層「重複登入/斷線檢查」回應。
+
+握手常數：
+
+| 常數 | 值 | 用途 |
+|---|---|---|
+| SKEY_XOR | `0x45364919` | payload+3 之 dword XOR 後 = skey（S→C 方向金鑰種子） |
+| CKEY_XOR | `0x178177B2` | payload+7 之 dword XOR 後 = ckey（C→S 方向金鑰種子） |
+
+---
+
+## 5. TCP 連線管理（環形緩衝、keep-alive、斷線）
+
+### 5.1 CTCPClient 物件佈局（部分）
+
+| 偏移 | 意義 |
+|---|---|
+| +4 | 連線旗標 |
+| +8 | CWSASocket 物件指標（+4 = SOCKET） |
+| +12 | 本機 IP 字串（16 bytes，`getsockname`） |
+| +30 | 0x8000 (32768) bytes **接收環形緩衝** |
+| +32798 | u16 緩衝讀取位置 |
+| +32800 | u16 緩衝寫入位置（累計 recv 量，索引取 `& 0x7FFF`） |
+| +32804 | critical section |
+| +32832 | lock 物件 |
+| +32860 | **CTCPPacketCoder m_PacketCoder** |
+| +33248 | 握手前暫存封包佇列 |
+
+> Hex-Rays 型別噪音對照：`SchedulingRing::SetOwningNode(x,v)` 實為 `*(u32*)(x+4)=v`、
+> `streambuf::unbuffered(x,v)` 實為 `*(u32*)(x+8)=v`（物件小結構 setter）。
+
+| 符號名 | 位址 |
+|---|---|
+| `CTCPClient::Connect` | 0x00C72710 |
+| `CTCPClient::Disconnect` | 0x00C728F0 |
+| `CTCPClient::SendPacket` | 0x00C72AF0 |
+| `CTCPClient::SendError` | 0x00C72940 |
+| `CTCPClient::GetPacket` | 0x00C72330 |
+| `CTCPClient::recv-loop` | 0x00C71FA0 |
+| `CTCPClient::ProcessCoderPacket` | 0x00C72F40 |
+| `CTCPClient::InitializeInstance` | 0x00C73070 |
+| `CTCPClient::SetServerKey` | 0x00C73420 |
+| `CTCPClient::SetClientKey` | 0x00C73480 |
+| `CTCPPacketCoder::ctor` | 0x00C782E0 |
+| `CTCPPacketCoder::EncodePacket` | 0x00C78BA0 |
+| `CTCPPacketCoder::DecodePacket` | 0x00C78740 |
+| `CTCPPacketCoder::PeekPacket` | 0x00C78660 |
+| `CTCPPacketCoder::CheckTag` | 0x00C78E50 |
+| `CTCPPacketCoder::PreEncode` | 0x00C78E90 |
+| handshake 常數安裝 | 0x005C8D60 |
+
+### 5.2 Keep-alive / ALIVE
+
+- opcode **20000 (0x4E20)**：ALIVE。client 每 **20 秒**送一次（空 payload，`sub_5E77E0`）；
+  收到 server 的 20000 只更新時間戳。若 **120 秒**未收到 server 的 20000 → 視為斷線
+  （記錄 `"SYS_CHECK_ALIVE TCPClientDisconnected"`）。
+  → **server 必須每 <120s 回/送一次 opcode 20000**，且須回應 client 的 20000。
+- **r54 定案（`sub_5E77E0` 主 pump 逐行）**：client 於 pump 迴圈內 gate
+  `timeGetTime() > *(this+152) + 20000`（20s）自送 20000；**收到 20000 即 `*(this+156)=timeGetTime()`**
+  ——server **echo 即滿足契約，無需特定主動週期**。斷線條件＝
+  `*(this+156)!=0 && Time > *(this+156)+120000` **且** `Time > *(this+152)+10000`（再等最後一次
+  自送後 10s）→ `sub_C6E5C0()` 斷線＋（比賽中）`"SYS_CHECK_ALIVE TCPClientDisconnected!"` log。
+  MVP：echo＋12s 主動推送（額外保險）＋server 側 120s 未收 client 20000 踢除（`net/alive.ts`）。
+  **r62 真時鐘 live 驗證**：`soak-alive-kick.py` 兩跑——登入後不 echo，EOF 於 131.1s/124.0s（=120s 門檻後第一個 12s 掃描相位，(120,132] ✓）、期間 10 次週期推送間隔規律、EOF 後同帳重登成功（註冊表已清，r61 重連族不誤傷新 session）。
+
+### 5.3 斷線
+
+- DecodePacket 失敗（tag 不符）→ 立即斷線（記錄 `..._LogOut_DecodePacket_returns_Fail.log`）。
+- recv 回 0 / WSA 錯誤（非 10035）→ 斷線，並將**事件碼 5** 推入事件佇列（`sub_C72E70(this,5)`）。
+- 上層迴圈 `sub_C6E6D0` 取出事件 5 → 執行斷線處理。
+- 事件佇列僅有此一事件碼（u16 值 5），**非線路 opcode**。
+
+### 5.4 Send 失敗回報
+
+- `sub_C72940` @0x00C72940：送出 **opcode 32118 (0x7D76)**，payload 10 bytes：
+  `[u16 失敗的 opcode][u32 已送出位元組數][u32 WSA 錯誤碼]`。
+  全 client 共 **949 個**呼叫點（每個 send 包裝皆附帶）。payload 長度固定 10。
+
+### 5.5 登入憑證的 MD5 自檢（防第三方 server 機制，續）
+
+client 登入成功後對 `state+1416`（登入憑證塊，即 1003/1031 送出的帳號/密碼欄）計算 MD5
+（`CMD5Checksum`），經 `sub_9F3D30` 送入 IM/好友子系統。好友名單 opcode 3408 之每筆
+51-byte 記錄亦附 MD5hex，任一不符即斷線（§9.1）。重寫 server 必須照抄此 MD5 附帶機制。
+`CMD5Checksum::FinalHex`（0x009AB4F0）輸出為小寫 `%02x` 連字 32 hex；MD5 本體為 RFC1321
+（Transform /`sub_9AB980` Update、`sub_9AB790` Final）。
+
+---
+
+## 6. 內層封包格式（CPacketComposer，5-byte header）
+
+用於：P2P UDP 封裝、觀戰/重播通道（9004/9005 之內容）、DEVM 測試。
+類別：`CPacketComposer`（0x00C6F3E0 起）/ `CPacketDecomposer`（0x00C6EDA0 起），緩衝 0x4000。
+
+```
+offset 0: checksum (u8) = sum(bytes[1 .. 4+len]) mod 256   （封裝完成時由 Seal 計算）
+offset 1: packetNum (u16 LE)                               ← 內層 opcode
+offset 3: len (u16 LE) = payload 長度（= 寫入位置-5）
+offset 5: payload
+總長 = len + 5；len 合法範圍 [0, 0x4000-5]；解封時 len<5 → 拒絕
+```
+
+- `Seal = sub_C6F4C0` @0x00C6F4C0：填 len、重算 checksum。
+- `Decompose = sub_C6EF10` @0x00C6EF10：驗 checksum（sum(bytes[1..4+len]) == byte[0]）。
+- 讀取游標初值 = 5；Get 與 Put 系列函式一覽（皆 @0xC6F0xx–0xC6F8xx）：GetByte/GetWord/GetDword/GetBlob、PutByte/PutWord/PutDword/PutFloat/PutBlob。
+- 另有 16-byte 欄位（coder 內 `sub_C6F380/3B0` set/get @+0x400C）— 與 coder session key 相關的暫存，未參與線路格式。
+
+---
+
+## 7. Opcode 分派體系與完整對照表
+
+### 7.1 opcode 編號慣例（觀察所得）
+
+| 區段 | 推測功能域 |
+|---|---|
+| 2 | 特殊（登入前？） |
+| 1000–1304 | 帳號/認證/角色（1003/1023 登入、1004/1024 登入回應、1031 認證登入、1302 伺服器資訊） |
+| 1501–1541 | 系統公告/ENTER（1502、1504、15401）；**15301 = 房間準備 toggle（§9.3.2）** |
+| 3001–3141 | 大廳基本（3003 大廳資訊、3005/3007 頻道、3015） |
+| 3401–3511 | 社群/好友/黑名單（3407、3450、3460）＋**團體戰積分族 3501–3511（§9.6.1，非商城！）** |
+| 4001–4131 | 邀請/快速訊息（**4001/4005/4017=房間邀請族 §9.12**、4003=房間邀請 §9.3.2；4015/4129/4131=遊戲內空包觸發） |
+| 5001–5060 | 聊天/喊叫（5031–5051、5315/5316/5318） |
+| 5201–5241 | 公會/Club（5201–5263） |
+| 5501–5562 | GM/公告（5503–5509、5552、5562） |
+| 6006–6495 | **房間/比賽協調主體**（6017 名單、6030 詳細、6301/6302 信箱庫重建/禮物庫〔r39 翻案〕、6330/6343/6345 聊天、6411/6413 公會視窗開/關、6486+、6495 club；房間進出走 3001/3003/3005/3007 §9.3.0） |
+| 6501–6705 | 房間進階/比賽設定 |
+| 6751–6762 | 比賽載入（6758/6760/6762） |
+| 6767–6773 | **特殊服裝店（layer90）入口/清單**（6767 開、6773 批次＋6065 ACK；r40 翻案）＋6741 C→S=MySpecialTeam 空包通知（r41） |
+| 7018–7111 | 商店/道具（7018–7111） |
+| 7301–7415 | 任務/成就（7301–7422） |
+| 8001–8104 | 大廳社交（8001–8082、8061 觀戰資料回傳） |
+| 8201–8263 | 公會戰/團體戰 |
+| 8304–8551 | **比賽核心**（8304 開賽資料、8306–8432 比賽事件、8497–8508 結果） |
+| 8600–8760 | 觀戰/重播（8600–8760） |
+| 8800–8805 | 系統 |
+| 9000–9009 | 觀戰通道（第二條 TCP） |
+| 9100–9450 | **遊戲進行中即時 TCP 事件**（9100/9102 載入/準備完成〔C→S〕、9111/9120 角色、9130–9147 NPC 族、9157–9199 回合、9230–9273 小遊戲、9300–9366 答題/結算；精確對照見附錄 A.1.1，細節 §9.8/§9.9.1） |
+| 10010–10024 | 廣播喊叫（10023/10024） |
+| 12001 | 交易？ |
+| 15001–15020 | 排名/戰績（15005/15006/15010 詳見 §9.6） |
+| 20000/20002 | ALIVE / error.log 上傳 |
+| 3408/3407 | 好友名單下發（S→C，MD5 防竄改，§9.1）/ 好友 ACK（C→S，`sub_727FB0` @0x00727FB0、`sub_72BBB0`） |
+| 6221/6385 | C→S 探測（6221 僅 `sub_5E9460` @0x005E9460 於 5202 直通分支；6385 五處，見附錄 B） |
+| 32101–32118 | 系統錯誤回報（32118 = Send 失敗回報） |
+| 40001/40002 | 特殊系統（連續函式群 0x00AE7560–0x00AE7B00） |
+
+### 7.2 分派器 opcode 完整涵蓋（由 PE jump table 解出，含預設值判定）
+
+**遊戲中分派器 `sub_A60CD0`（0x00A60CD0）** — 11 張表，共 1,620 個 case 槽位：
+
+| 區段 | case 範圍 | 數量 |
+|---|---|---|
+| 1 | 5002–5051 | 50 |
+| 2 | 5314–5562 | 249 |
+| 3 | 6009–6222 | 214 |
+| 4 | 6301–6392 | 92 |
+| 5 | 6753–6828 | 76 |
+| 6 | 7018–7112 | 95 |
+| 7 | 7301–7422 | 122 |
+| 8 | 8006–8072 | 67 |
+| 9 | 8304–8551 | 248 |
+| 10 | 8610–8760 | 151 |
+| 11 | 9111–9366 | 256 |
+| 12（cmp 鏈） | 8704→`sub_A6C920`、10021→`sub_A6BA10`(hash 校驗群 0xA6BF30/0xA6C000/0xA6C0D0) | 2 |
+| 13 | 15005、15006（→`sub_A61518`/15010/15011/15013/15015） | 5 |
+| 14（cmp 鏈） | 15401→`sub_A617BA`、32102/32104/32106/32108/32110/32112/32114（→忽略區塊）、32118→`sub_A61942`(錯誤回報彙整 `sub_A65B60`) | 9 |
+| 15 | 15010–15016 | 7 |
+
+未落於上表的 opcode 走 default（忽略）。非 default 的 202 個 opcode → 處理函式對照見附錄 A.1。
+
+**房間分派器 `sub_A28430`（0x00A28430）** — 4 張 byte-selector 表（r45 逐位元組定案）：
+6199–6390（192）、6017–6220（204）、7019–7071（53）、8204–8450（247）＋顯式 cmp 樹
+（6392、8014/8017、8432、8805、9303、9450、15005/15006/15010、6758/6760 等）。
+**handled ≈60 全數 payload 級定案、其餘 ~622 落 default IGNORE**（對照見附錄 A.2＋§9.13.1）。
+
+**大廳分派器 `sub_5ECE70`（0x005ECE70）** — cmp 樹 39 葉＋三張 selector 表（base 5032/6758/8302）；
+**handled 62 全數 payload 級定案**（r46 訂正：6084/8805＝DEFAULT-ignore；見附錄 A.3＋§9.14.2）。
+
+**觀戰分派器 `sub_B0B290`** — case 9001（轉發請求→以主通道送 8061）、9005（內層封包+時間同步）、
+9006（開始串流旗標）、9007（停止）、9008（UI 提示）；細節 §11。
+**遊戲分派器 `sub_A60CD0` 內層 switch 87 組已 100% payload 級（r44）**；P2P `sub_A4BE60` 72 case 已 payload 級全量（r48，§10.2/A.4；u32v＝u32 r56），細欄位待實機錄包。
+
+**P2P 內層分派器 `sub_A4BE60`** — 72 個 case：1000–1047、1060、1101–1103、1200、1230、
+1240–1245、1300/1301/1304、5014、5015、6612–6633、6660、6702–6705、20005（見附錄 A.4）。
+
+---
+
+## 8. 用戶端送出之 Opcode 全清單
+
+擷取自全部 `sub_C6E600`（送主通道）/`sub_C6E8E0`（送觀戰通道）/`sub_C6E650`（32118）呼叫點，共約 250 種：
+
+（完整明細見附錄 B。要點：32118 有 949 個呼叫點＝每個 send 的錯誤回報包裝；20000＝ALIVE；5318＝心跳；1003/1023/1031＝登入系列；3001/3003/3005/3007＝房間列表/建房/加入（§9.3.0）；6061/6101/6151＝開背包/技能店/排名視窗；6069＝離開房間。）
+
+---
+
+## 9. 關鍵流程封包細節
+
+### 9.1 登入（Login 圖層，分派器 `CInterfaceLayer_Login::sub_72AE20` @0x0072AE20）
+
+登入圖層分派器只處理 7 個 opcode：1004、1501、3408、5202、5555、7114、20001。
+
+| opcode | 方向 | payload | 說明 |
+|---|---|---|---|
+| 1031 (0x407) | C→S | 172 bytes | 認證登入（`sub_620B10` @0x00620B10）：`[0]=dword(state+1412)`、`[4..44]=41B(state+1416)`、`[45..48]=dword(state+3860)`、`[49..69]=21B(state+3864)`、`[70..84]=15B(state+4057)`、`[85..117]=33B(state+1457)`、`[118..154]=37B(state+1527)`、`[155..171]=16B+\\0 常數 "A187FC0631150D53"` |
+| 1003 (0x3EB) | C→S | 246 bytes | 登入（含本機 IP）：205-byte 認證塊（同上結構）+ `[16B 本機IP字串][4B server群組byte][21B 機器碼]`（`sub_623490` @0x00623490） |
+| 1023 (0x3FF) | C→S | 230 bytes | 同 1003 但不含 16-byte IP |
+| 1004 (0x3EC) | S→C | 見下 | **登入結果**（`sub_72AF20` @0x0072AF20，完整結構如下） |
+| 1497 (0x5DD) | S→C | `[u32 already]` | 重複登入檢查（`sub_72DF40`）：`already != 0` → `T_MSG_NET_048` 彈窗+斷線；0 → 進入頻道/選角 |
+| 3408 (0xD50) | S→C | 見下 | **好友名單+MD5 防竄改**（`sub_72BBB0` @0x0072BBB0） |
+| 20001 (0x4E21) | S→C | — | 要求上傳 `error.log`（`sub_72C230` 讀檔 → 以 **20002** 送出，內容含 DirectX/顯卡/驅動資訊） |
+| 5555 (0x15B3) | S→C | `[u8 N][N × {u8 slot; 300B 廣告塊}]` | 轉交 `sub_622A10`（公告圖示 `button_notice_icon_%d`，結構見 §9.2） |
+| 7114 (0x1BCA) | S→C | `[12×u32][4×31B 字串]` | 登入額外資訊（`sub_72C5F0`；4 段 31-byte 字串寫入 `state+2512`，每段 31B stride） |
+
+**opcode 1004 完整結構（登入結果）**：
+
+```
+[0..3]   i32 resultCode
+ resultCode != 0 → 錯誤彈窗後離開：
+     -51 → T_MSG_NET_044
+     -50 → 彈窗文字 = payload[4..131] 的 128-byte 自訂字串（server 可自訂錯誤訊息！）
+     -31 → T_MSG_NET_048
+     -11 → T_MSG_NET_005
+     -3  → T_MSG_NET_008
+     -2  → T_MSG_NET_003（設斷線旗標 state+440）
+     其他 → T_MSG_NET_004
+ resultCode == 0 → 登入成功，payload 繼續：
+[4..24]    char userName[21]     → sub_5A7EA0 存入 state
+[25..28]   u32  userGrade        → sub_B25CB0(state, val)
+[29..32]   u32  cashPoints       → sub_5B86A0(state, val)
+[33]       u8   pcBangGrade      → 0<v<100 時存 state+3857
+[34]       u8   ageFlag2         → 0<v<3 時存 state+3858
+[35..38]   u32  serverCount = N
+[39 + 8*k] N × { u32 serverId; u32 load }   → sub_5A3000（server 列表負載）
+[39+8N ..] 37 bytes → state+1527（登入憑證回填，對應 1003/1031 送出之同區塊）
+[+37]      u8   adultFlag        → (==1) → state 旗標（實名/成人認證）
+```
+
+接著 client 對 `state+1416`（登入憑證塊）計算 **MD5**，連同 userGrade/pcBangGrade/ageFlag2
+送入 IM/好友子系統（`sub_9F3D30`）→ 顯示 loading（`T_MSG_LOAD_004`）→ 進入頻道選擇。
+（若 `state+4842 == 0` 則改走 Loading id 106。）
+
+**opcode 3408（好友名單，含 MD5 防竄改）**：
+
+```
+[0..3]   u32 count = N（0 → T_MSG_NET_031 錯誤流程：回登入畫面 textinput_login_id）
+[4..]    N × { 51-byte 好友記錄; 33-byte MD5hex 字串(32 hex+'\0') }
+  對每筆 51-byte 記錄計算 MD5，與附帶 hex 字串 strcmp 比對；
+  任一不符 → T_MSG_NET_005 + 斷線。
+  全部通過 → client 回 opcode 3407（好友清單 ACK）。
+  ★ 51-byte 記錄內容 client **不解析**（逐 byte 餵 CMD5 後丟棄）——對 client 是不透明 blob，
+    server 重寫時可自訂內容（唯一約束：MD5 必須吻合）。
+  3407 ACK payload = [u32 this[113]]（登入層快取的計數）。
+```
+
+> 重寫 server：3408 的每筆記錄必須附「該 51-byte 記錄的 MD5」之 hex 字串。
+> `CMD5Checksum::FinalHex`（`sub_9AB4F0` @0x009AB4F0）以 `sprintf("%02x", byte)` 逐 byte 格式化
+> → 為**小寫** 32-hex（無分隔），strcmp 直接比對。MD5 輸入即該 51-byte 記錄原樣。
+
+> `"A187FC0631150D53"` 為硬編碼 16 字元 client 認證字串（0x00620B10/0x00623490 皆出現）。
+
+### 9.2 角色資訊（Channel/選角圖層，分派器 `CInterfaceLayer_Channel::sub_617160` @0x00617160）
+
+頻道/選角圖層分派器處理 41 個 opcode（完整 case 清單已由腳本解出並逐一核對），
+與 server 重寫直接相關者：
+
+| opcode | 方向 | payload | 說明 |
+|---|---|---|---|
+| 1004 | S→C | 同 §9.1 1004 | 進入頻道後再收（`sub_620DF0`：`T_MSG_NET_003` 等錯誤彈窗） |
+| 1032 (0x408) | S→C | — | `sub_6209D0`（選角頁旗標） |
+| 1501 | S→C | — | 連線關閉通知（`sub_625F30`：`T_MSG_NET_048`） |
+| 1502 (0x5DE) | S→C | — | `sub_602DA0`（`T_MSG_ENTH_012`：伺服器滿/入口關閉） |
+| 1503 (0x5DF) | S→C | — | `sub_602ED0`（`T_MSG_ENTH_013`） |
+| **3506** (0xDB2) | S→C | `[u32 count][u32 season][u32 flag][u32 pageToken]` + `count × 28B` 記錄（詳 §9.6.1） | 團體戰積分榜（`sub_6258A0` → GroupBattle 層 `sub_8FBA70`；flag==1 時 pageToken→singleton+16，3507 回送） |
+| 3504/3508/3510 | S→C | — | `sub_625E00`/`sub_625D70`/`sub_625E90`（團體戰資訊 UI 其他訊息，`button_groupbattleinfo` 族） |
+| 5057 (0x13C1) | S→C | — | `sub_622F90`（`T_EVENT_LOGIN_01`：進入頻道完成事件） |
+| 5202 (0x1462) | S→C | — | 無 case：分派器直通（channel 內不做處理） |
+| 5205 (0x1455) | S→C | `[u32 flag]` | `sub_5F50A0` @0x005F50A0：flag != 0 → 把值 1 加入 `state+1687` 去重串列（`sub_5B8D00`）；大廳邏輯分派器 `sub_5ECE70` case 0x1455 亦轉同一 handler |
+| **5555** (0x15B3) | S→C | 原樣 | **公告/通知**（`sub_622A10` @0x00622A10，見下） |
+| 6007 (0x1777) | S→C | — | `sub_6181C0` |
+| 6009 | S→C | — | 聯賽公告（`T_MSG_LEAGUE_012/020`） |
+| 6013 | S→C | — | 角色建立結果（`T_MSG_CHAR_002`；`[u32 kind]`，kind==1 → 彈窗） |
+| 6070 | S→C | — | 道具通知（`T_MSG_ITEM_010/024`） |
+| **6077** (0x17BD) | S→C | `[u32 x][u32 a][u32 b]` | **點數更新**：邏輯層 `sub_5F5110` @0x005F5110 → `state+1416+2500=a`、`state+1416+2496=b`；UI 層 `sub_6216D0` @0x006216D0 → `text_userinfo_sp`/`text_userinfo_bp`。大廳分派器 case 0x17BD、`CInterfaceLayer_SpecialTeamList` case 0x17BD 同 handler |
+| 6080 | S→C | — | `sub_621A30` |
+| 6082 | S→C | — | `T_MSG_NET_009` |
+| 6100 (0x17D4) | S→C | — | `T_MSG_ERROR_001` |
+| **6135** (0x1807) | S→C | `[u32 a][u32 b][u32 c][u32 d]` | **角色建立/選擇完成**（`sub_61E530` @0x0061E530：Channel UI 物件 +252=a、+240=b、+332=d；c 供 3 次迴圈使用；旗標寫全域 `state+6688/6689/6690`、dword `state+6692`） |
+| 6206 (0x184E) | S→C | — | `sub_621840` |
+| 6212 (0x184C) | S→C | — | 角色鎖定/刪除（`button_charlock`/`button_delete_character`） |
+| 7110/7112/7114 | S→C | 7114 同 §9.1 | 登入額外資訊族 |
+| 7418 | S→C | — | `sub_624120` |
+| 8039 (0x1F67) | S→C | — | 角色名/帳號提示（`T_MSG_CHAR_016`） |
+| 8308 | S→C | — | 比賽入口（與 §9.4 同族） |
+| 8311 (0x2077) | S→C | — | 遊戲次數通知（`sprite_notifyplaycount`） |
+| 8318 | S→C | — | `sub_61B200` |
+| 8354 (0x20A2) | S→C | — | 比賽完成彈窗（`T_EVENT_POPUP_COMP_*`） |
+| 8505 (0x2139) | S→C | — | 網咖錯誤（`T_PCBANG_ERROR_01/02`） |
+| 8551 (0x2167) | S→C | — | 頻道頂部文字（`sprite_channel_top_textinfo_5_1/5_2`） |
+| 8741 | S→C | — | `sub_618070` |
+| 9181/9185 | S→C | — | 錦標賽公告（`T_MSG_MATCH_034`/`T_MSG_LEAGUE_004`） |
+| 15402 (0x3C2A) | S→C | — | `sub_618250` |
+
+**opcode 5555 公告/廣告結構（`sub_622A10` @0x00622A10，已反組譯逐行確認）**：
+
+```
+[0]        u8  count = N（> 5 → 整包忽略）
+之後 N 組：
+[+]        u8  slotId（0..?，決定 UI 槽位）
+[+1..+300] 300-byte 廣告塊（0x12C）→ 存入 layer+6197+300*slotId
+每組建立 CInterfaceLayer_Ad（0x48 bytes）並以
+sprintf(name, "button_notice_icon_%d", slotId) 註冊 UI。
+```
+
+即 `5555 = [u8 N][N × {u8 slot; 300B 廣告內容}]`（N≤5；slot 0..4 各 300B 原始 blob 存
+channel 層 +6197+300×slot、槽旗標 +7697，建構時清零）。channel 分派器直接轉發原始 payload，
+login 圖層亦轉發同一 opcode。Ad 物件帶隨機輪播（`sub_626730`：清單非空時 `rand()%N` 抽一則強制顯示）。
+
+**opcode 6070（`sub_621AE0` @0x00621AE0）**：`[u32 kind][u32 a][u32 b][kind==2 ? u32 c : −][u32 d][u32 e]`，
+依 kind 分四種 UI 彈窗分支（道具/活動通知族，`T_MSG_ITEM_010/024`）。
+
+### 9.2.1 VS 大廳角色資訊
+
+- `CLogicLayer_VSLobby::ProcessTCPPacket_CharacterInfo` — VS 大廳角色資料（見 §9.8 9111）。
+- 內層 P2P opcode 1000/1001 等（附錄 A.4）為場上角色同步。
+
+### 9.3 房間
+
+房間圖層分派器 `CInterfaceLayer_Room::sub_80D250` @0x0080D250 處理 107 個 opcode
+（完整清單見附錄 A）；重要者：
+
+| opcode | 方向 | payload | 說明 |
+|---|---|---|---|
+| 6199 (0x183F) | S→C | `[u32 count][count × {char name[15]; u8 team}]`（逐行確認 `sub_A3DFC0`：名單下發時先 `sub_5BCE60(state, count, 1)` 重置，再逐筆 `sub_5BCF50(name, team)`） | 房內成員名單 |
+| 6017 | S→C | — | `CInterfaceLayer_Room::Process_RoomUserList`（room user list UI，源檔 `InterfaceLayer_Room.cpp`） |
+| 6021 | S→C | — | 練習房錯誤（`T_MSG_PRACTICEROOM_ERR_02/03`） |
+| 6041 | S→C | — | 地圖資訊（`text_map`/`Stage%d`） |
+| 6054 | S→C | — | 房間密碼（`textinput_roompass`/`T_MSG_CHAR_005`） |
+| **3007** (0xBBF) | C→S | 見 §9.3.2 | **加入房間/快速加入**（`sub_648920` @0x00648920） |
+| 6061 (0x17AD) | C→S | `[u32 tab]` | **開啟道具背包視窗**（lobby `button_item` 空、隨機卡商店處 tab=1） |
+| 6101 (0x17DD) | C→S | 空 | **開啟技能商店視窗**（`button_skill`/`button_myskill`） |
+| 6151 (0x1807) | C→S | 空 | **開啟排名視窗**（`button_rank`） |
+| **6402/6410/6412/6414/6416** | S→C | — | 房間/社交事件族（遊戲側直通；房間側 0x1839–0x1913 保留區） |
+| 6063 (0x17AF) | **C→S** | 空 | **更正：非廣播**——郵件/提示收取 ACK（`sub_74C250` @0x0074C250、ItemPopup `sub_6DB870`、道具層 `sub_AF9340`） |
+| 6065 (0x17B1) | **C→S** | 見下 | **更正：非廣播**——**郵件開啟確認**（`CInterfaceLayer_PopupMailBox::sub_7AE380` @0x007AE380 收取、`sub_725140` @0x00725140 大廳 case 0x1A75 轉發 layer90 後 ACK、`sub_6BCD20` 道具彈窗） |
+| 6067 (0x17B3) | **C→S** | `[u32 src][u32 a][u32 b]` = 12B（`sub_711C50`）；**公會大廳用 20B 變體** `[u32 key][12][0]`（`sub_643C50`） | **更正：非廣播**——社群/信箱視窗開啟 ACK（大廳 case 0x1BA5→`sub_711C50`、ClubLobby `sub_643C00` 完成後 ACK） |
+| **6069** (0x17B5) | **C→S** | `sub_45AF10`：`[u32 0][u32 1][u32 a1][u32 -1][u32 -1]` = 20B；其他 30 個呼叫點 | **離開房間/退出**（30 個呼叫點，各 UI 退出按鈕；lobby case 0x1A75 族） |
+| 6132 (0x1804) | S→C | — | 房主變更（`T_MSG_CHIEF_001`） |
+| 6144 | S→C | — | 裝備設定（`T_MSG_SETITEM_001/002`） |
+| 6301 (0x189D；原記 0x18AD＝6317 之誤) | S→C | `[u8 N]`+N×42B | **訊息庫批次重建**（§9.12 前表 r39 翻案；「依 state+4740 切換 UI」原記歸屬未定，待重驗） |
+| 6392 | S→C | — | （room 分派器顯式處理 `sub_A2F910`） |
+| 6803/6807/6835 | S→C | — | 房間事件流 |
+| 6495 | C→S | — | 檢視全部公會（`button_view_all_myclub`） |
+
+### 9.3.0 房間列表/進出房間 C→S 請求（大廳側，逐行反編譯）
+
+| opcode | 送出者 | payload | 說明 |
+|---|---|---|---|
+| **3001** (0xBB9) | `sub_713560` @0x00713560 / `sub_713B10` | `[u32 anchor][u32 dir]` = 8 bytes | **房間列表分頁**。呼叫參數 `(listType, a3, dir)`：listType 9→`anchor=a3`；10/11/12→`anchor = 列表頭/尾 roomKey ± 1`（無列表時 0）；`dir`：1=下頁、-1=上頁、0→1。列表型別 9/10 ↔ 11/12 依 `button_Filter_new` 互換 |
+| **3003** (0xBBB) | `sub_60A9C0` @0x0060A9C0 / `sub_60AD60` | `[u32 kind]`（實測值 2） | 房間列表刷新/類別請求 |
+| **3005** (0xBBD) | `sub_7121C0` @0x007121C0 / `sub_655180`（建房對話框 OK=`sub_849850`） | `[u32 0][u32 0][char title[33]][char pwd[17]][u32 mode][u32 levelLimit][`(`byte_11B6A99` 時 `[u8 pcbangFlag]`)`][u32 -1][u32 -1]` = 66 (+1) bytes | **建立房間**。實名：title←`textinput_roomtitle`（`sub_585E40` 消毒）、pwd←`textinput_roompass`、**mode←對話框 +220**（`text_gamemode` 選擇；建房 UI 初始 4）、**levelLimit←+272**（`vartexgroup_text_level` 下拉 501 回調；值=選擇+1，選 −1/7 → 送 −1）、pcbangFlag←+193 |
+| **3007** (0xBBF) | `sub_648920` @0x00648920 / `sub_7127C0` @0x007127C0 | `[u32 spectate][u32 quickFlag][u32 roomKey][u32 -1][u32 -1]` = **20 bytes** | **加入房間**：spectate=(layer+161==2 觀戰模式)；指定房 `quickFlag=0, roomKey=實際key`；**快速加入** `quickFlag=1, roomKey=-1`（詳 §9.9 3002 段後附） |
+| 6073 | `sub_66239`→`sub_456890` 等多處 | 小 | 房間內操作（離開/準備族，含 6069=離開房間） |
+
+**3005 變體（大廳房列雙擊「建立」路徑）**：`sub_6F1310` @0x006F1310 對點擊的 3002 記錄 action==1 時改呼 `sub_7121C0`，payload 變體
+`[8B 0][char title 33][char mapName 17][u32 roomNo][u32 playerCount]`＋（`byte_11B6A99` 時 `[u8 flag = layer dword[612] 低字組]`）＋`[u32 -1][u32 -1]` ≈ 74/75B
+（title@4/map@37/roomNo@54/count@58 取自該 3002 記錄；**mapName 取代對話框路徑的 pwd 欄位**；action==2 → `sub_7127C0` = 3007 加入，見 §9.9）。
+
+**8005 快速加入/配對請求（0x1F45）與 3007 觀戰變體**（大廳列表 action==3 分支 `sub_6F1310`：`[u8 valid][u32 roomKey][u32 joinKind]`，valid==0 忽略）：
+
+| 呼叫端 | payload | 說明 |
+|---|---|---|
+| `sub_712AE0` @0x00712AE0（joinKind==1）roomKey==-1 | `dword_11B6A84` 時 `[u32 1][u8 recType][u32 rec[3+(rec[0]==6)]][u32 rec[5+(rec[0]==6)]][u8 a3]` = **14B**（r65 Capstone 訂正：尾欄＝第三參 **1 byte**，非 `[u32 0]`——r31 的 17B 係 Hex-Rays 堆疊失真），否則 `[u32 1]` = 4B | **快速配對**：rec=自我記錄（`sub_6FCC70`），rec[3]/rec[5]＝偏好 mode/levelLimit（rec[0]==6 時位移 +1） |
+| `sub_712AE0` roomKey!=-1 | `[u32 0][u32 roomKey]` = 8B | **指定房配對**（subcmd 0） |
+| `sub_645C50` @0x00645C50（公會隊伍 `sub_644C40`/`sub_646950`） | a1==-1 && a2!=-1：`[u32 1][u32 a2]` = 8B；a1!=-1：`[u32 0][u32 a1][u32 a3]` = 12B | 公會版快速/指定 |
+| `sub_69F880` @0x0069F880（遊戲內 `CInterfaceLayer_Game::sub_685F30`） | `[u8 f][u32 key][u32 mode]`→ mode==1：8005 `[u32 0][u32 key]` = 8B；mode==0：**3007** `[u32 0][u32 0][u32 key][u32 -1][u32 -1]` = 20B（普通加入） | 遊戲內快捷 |
+| **3007 觀戰變體** `sub_7131B0` @0x007131B0（joinKind==2；另 `sub_7076C0` 等呼叫） | a1==-1：`[u32 1][u32 1][u32 -1][u32 a2][u32 a3]`；a1!=-1：`[u32 1][u32 0][u32 a1][u32 a2][u32 a3]` = 各 20B | **首 dword=1＝觀戰**（對照 sub_7127C0 首 dword=spectate）：quickFlag=1/roomKey=-1 快速觀戰，或 quickFlag=0/roomKey=指定 |
+
+**S→C 8006 — 配對結果（r31 逐行定案 `sub_A2D860` @0x00A2D860，房間分派器直入）**：`[u32 a][u32 result][u32 c][u8 d]` = **13B**。
+a3 讀取序：a3[0]→a（存入遊戲層記錄）、a3[1]→result、a3[2]→c、a3+12 的 byte→d（→state+4828；state+4824=0）。
+result==0 → 進房路徑：`sub_805F10(layer5, 1)`＋layer3 cmd4＋layer3(14)/layer5 UI 切換；result==−21 → `sub_42FF80(...,"T_MSG_MATCH_072")` 彈窗
+（其餘負值僅落入預設路徑——無個別彈窗）。MVP：成功回 `[0][0][roomKey][0]`、指定房不存在回 `[0][-21][roomKey][0]`。
+
+### 9.3.1 房間核心 S→C 記錄（`CInterfaceLayer_Room::sub_80D250` UI 層，逐行反編譯）
+
+**opcode 6017 — RoomUserList（`sub_813C60` @0x00813C60，欄位名來自 `RoomUserList.log` 字串）**：
+
+```
+[0..3]  u32 kind
+[4..7]  u32 iTeamID          （隊伍/座位編號；kind2 變更時 log `iTeamID = %d`）
+kind == 1（Add User，150 + 4N bytes）：欄位名由 RoomUserList.log/房間人物卡渲染器（sub_83FD40 族）實名
+  [char GameID[15]]
+  [u32 iChief]               （房主旗標；sub_834880 即回傳此欄）
+  [u32 iReady]               （user[176]；==1 時自我同步 room+1852；button_teamchange 以此擋已準備者）
+  [u16 newMail]              （==1 且 state+6699 → 彈 button_mailbox）
+  [u16 actGate]              （user+710；**遊戲內動作允許旗標**：byte==0 → 禁止
+                              sub_53BA50 碰撞路徑動作（FSM!=25、sub_4A1110 條件鏈；0x005207F0/0x004A1690））
+  [u8  btUserSex]
+  [u8  btInPCRoom]           （房間人物卡顯示 PCBang 圖示+文字）
+  [u32 iLevel]               （user[171]）
+  [u32 iClass]               （user[244]；1..8 → T_INFO_DATA_529..536，人物卡以數字+名稱顯示＝階級）
+  [u32 ?]                    （user[173]；round-13 全域 grep：無讀取點，僅存儲）
+  [u32 iPosition]            （user[172]；→ T_INFO_DATA_317..323 位置名）
+  [u32 iCharacterType]       （user[6]）
+  [u32 iFace]                （user[7]）
+  [u32 iHeight]              （user[8]；身高 cm，actor scale = iHeight/100.0，PC房模式上限 215）
+  [u32 itemCount N]          （user[10]＝裝備數；→ DGrpActor+36 串列，逐筆 sub_557630 查 item 建外觀）
+  N × [u32 itemID]
+  [u32 iClubNum][u32 iEmblemNum][u32 iClubGrade][u32 iUniformNum]
+  [char ClubName[17]]        （user+952）
+  [u32 Mission1..Mission6]   （user[232..237]，人物卡俱樂部徽章區 6 位數字）
+  [u32 iClubLogo]            （user[12]）
+  [u32 iSlotNum]             （user[174]）
+  [u32 ?]                    （user[230]；round-13：無讀取點，僅存儲）
+  [u32 iTitleID]             （user[231]；→ "T_TITLE_NAME%d" 稱號名）
+  [u32 pcbangItemType]       （user[248]；>0 且 PCBang 有效 → sub_8F5E60(type,id) 加一件道具到裝備串列）
+  [u32 pcbangItemID]         （user[249]）
+kind == 2（Update User，43 bytes）：只刷新下列欄位（其餘沿用 kind1 舊值）
+  [char GameID[15]][u32 iChief][u32 iReady][u16 newMail][u16 ?][u32 iClubLogo][u32 iSlotNum]
+kind == 3（Delete User，23 bytes）：[char GameID[15]]（移除；模式4 顯示 T_MSG_MATCH_005 離開訊息）
+kind == 4（Clear All，8 bytes）：清空房間名單
+```
+
+> **iTeamID 是表頭第 2 個 dword**（先前誤標 userKey）。kind2 同時承載房主移交/準備切換/郵件提示，
+> 是 15301（準備 toggle）與 6020（換隊）之後 server 的標準回應。
+
+**opcode 6030 — 房內玩家狀態廣播（`sub_816B00` @0x00816B00，逐欄）**：
+
+```
+[u32 count N]
+N × {                                   （每筆 113 bytes；r25 以原始碼逐行計數更正：
+                                         name15+boost u8×2+5×u32+14×u32+5×u32=113；
+                                         原「121」誤植）
+  char name[15]                         （查 room 名單物件；為自我時同步能力值）
+  u8  boostCount                        （user+712 → 遊戲物件+2344：**boost 剩餘次數**；
+                                         UI `vartex_boost`/`vartexgroup_count`/`text_time`/`T_MSG_BOOST_01`；
+                                         遊戲 FSM state6 且 >0 → 發動 sub_5217E0(25,107|169)＝boost 狀態，用後 −1）
+  u8  boostFlag                         （user+713 → 遊戲物件+2348：boost 顯示/發動旗標，與次數同 UI 區塊）
+  u32 eventFlag                         （user[179] → 遊戲物件[248]：**季節事件旗標**；==1 → `call_event_xmas`）
+  u32 mailCount?                        （user[5]）
+  u32 iTeamID                           （user[4]；0/1 兩隊——自動分隊統計用）
+  u32 iHeight                           （user[8]，同 6017）
+  u32 ?                                 （讀入 v31 後丟棄）
+  14 × u32                              （user[13..26]；自我時逐筆寫 state+4096+4j
+                                         ＝基礎能力值12+2格間隙，對齊 §9.3.3）
+  5 × u32（順序固定）：
+      v33 → user+186 清單 slot3         （sub_5B94E0 先清空；sub_5B9560 逐格插入）
+      v35 → user+186 清單 slot4
+      v34 → user+202 清單 slot0
+      v32 → user+202 清單 slot1
+      v36 → user+202 清單 slot2         （+186/+202 = 兩組裝備外觀 id 清單，2格/3格）
+}
+[u32 cnt][cnt × { u32 a; u32 b }]        （前 3 組 a → state+6932/6944 兩個 3-dword 區）
+[u32 v]                                  （→ 全域 singleton+84）
+（其後 client 統計兩隊名單：iTeamID==0 與 ==1 的 userKey 集合 →
+  global+40/+44 = 兩隊人數；同值重複 ≥2 → global+32 = 1（分隊異常旗標））
+```
+這是房間內「隊伍/身高/能力值/裝備外觀」的權威刷新封包（換隊 6020、道具變裝後 server 重送）。
+
+**其他房間核心**：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **4010** (0x0FAA) | `sub_812930` @0x00812930（欄位名由建房/加入對話框實名） | `[u32 roomKey][char title[33]][char pwd[17]][u32 roomNo][u32 playerCount][u32 capacity][u32 →room+1300][u32 →room+1400][u8 →room+1388→room+224][u32 winW][u32 winH][u32 →room+1308][u16 →room+1304][u16 →room+1306]` + `playerCount × {u32; u16; u32}`（★wire 10B/人——sub_812930 逐行：+4/+2/+4；儲存至 this+1312 為 12B stride 含 2B padding；r25 更正原「12B/人」）+ `[u32 matchFlags（wire 值不使用！）]` + `[u32 跳過 dword（Src+=4 未存儲；r25 逐行發現）]` + `[u32 →state+4752][u32 subMode 0/1/2→state+1190][u32 →state+4768]` + (PCbang build 再 `[u32 →room+1384]`)；總長 = 91+10P+20（+4 pcbang） | **房間完整資訊**（建房/加入回應）。實名：`text_roomid`←roomNo(wire@54→room+1288)、roomKey(@0→room+1232，同 3002 記錄鍵)、title(@4)、**pwd(@37，非地圖！`textinput_roompass` 顯示、`strlen!=0`→room+232 有密碼)**、playerCount(@58→state+4616)、**capacity(@62，6/10；滿員判斷 `count<=capacity`)**；winW/winH(@75/@79→state+7348/7352，resize 判斷)；@83→room+1308：`state+7240 = (state+3888%100!=2) && room+1308!=0`。**@66/@70/@74/@87/@89 與 state+4752/+4768 皆「僅存儲、client 全域無讀取點」**（round-13 全域 grep 定案）。matchFlags 由 client 本地重算存 state+4740：房間層型態5→16、`byte(state+4828)==4`→128、否則 0（**wire dword 讀了就丟**）；`state+4828==6` 或 capacity==6 → subMode 強制/選擇 1，capacity==10 → 2（`sub_5A79D0`→state+1190） |
+| **4006** (0x0FA6) | `sub_8306A0` @0x008306A0 | `[char myName[15]][char newChief[15]]` = **30 bytes** | **房主移交**：newChief == 我的 GameID（`state+4057`）→ 我變房主（1893=1）+UI 切換；否則 `T_MSG_MATCH_006` 彈窗 |
+| **4014** (0x0FAE) | `sub_8239F0` @0x008239F0 | `[u32 kind][u32 err][char name[15]]` = **23 bytes** | `err == -1` → `T_MSG_MATCH_040` 彈窗（加入/操作失敗） |
+| **5002** (0x1392) | `sub_819DD0` @0x00819DD0 | `[u32 kind][u8 flag][char sender[15]][u32 param][asciiz message]`；kind==5 時 name 前多一個 `[u32 extra]` | **房間聊天**。kind 0/4/9 受防洗版過濾（`state+4752>=6` 時整段改寫）；param 經 `sub_585E40` 轉換（表情/道具碼）後重算長度 |
+| **6047** (0x179F) | `sub_819600` @0x00819600 | `[u8 kind]` | **房內事件系統訊息**→`textscroll_chat`：kind0→（roomUI mode word this+1228==5 時 `T_MSG_MATCH_055` 否則 `029`）、kind1→（==5 時 `056` 否則 `024`）、kind≥2→`T_MSG_MATCH_012`。附帶 UI：mode==4 → 顯示 `button_quickinventory`/`button_skillbag`（自身查詢 `sub_834880(→state+4057)`==2 再顯示控制項448）；掃 `vartexgroup_ping` 0–9 隱藏 |
+
+### 9.3.2 邀請/準備/踢人/離開（C→S 精確 payload，逐行反編譯）
+
+| opcode | 送出者 | payload | 說明 |
+|---|---|---|---|
+| **6411** (0x190B) | `button_club`（10 個呼叫點：0x00457080/0x00463520/0x006D2230 等） | **空** | **開啟公會視窗**（非邀請！） |
+| **6413** (0x190D) | `CInterfaceLayer_ClubList::sub_63AEC0`（button_back）、`sub_63B720`（button_icon_goback）、`sub_636530`（進入公會頁時 `state+4736`==3/4 附帶送出） | **空** | **關閉公會視窗**（8 個呼叫點；`state+5764`/`5715` 由 S→C `sub_5F2CE0`（1-byte `state+5764` 寫入）驅動） |
+| **6415** | （不存在送出） | — | — |
+| **6038** (0x179E) | `sub_45A560` @0x0045A560（`button_myinfo` 名片開啟族） | `[u16 kind][u32 (kind==1或5)][char name[15]][kind==1 ? u32 : −]` | **名片/詳細資訊請求**（kind 1/5 帶 dword，其餘只有名字；15B 名字尾隨） |
+| **6069** | 30 個呼叫點 | 見 §9.3 表 | **離開房間** |
+| **6121** (0x17E9) | `sub_5E9130` @0x005E9130（公會頁進入前置檢查）、`CLogicLayer_VSLobby::sub_A72440` @0x00A72440（6412 公會加入成功後） | **空** | **公會資訊請求**（非準備！） |
+| **6122** (0x17EA) | S→C | 遊戲分派器 → `sub_A71A60` @0x00A71A60 轉 layer62 slot172(6122) | 公會資訊回應 |
+| 6095 (0x17CF) | 大廳初始化（`CInterfaceLayer_Lobby` 內，載入後立即送） | **空** | 大廳就緒/拉取（`sub_45F6D0` 亦於 SpecialClothesShop 開啟時送） |
+| **6017** (0x1781) | S→C（room 邏輯 `sub_A2E430` @0x00A2E430） | `[u32 flag]`；flag!=0 → 清名單旗標；flag==0 → `[char name[15]][u32×12]`（**room 邏輯層的簡式 RoomUserList：64B**），建 layer(5) 人物物件 | 與 UI 層 6017（§9.3.1）同名不同層：**S→C 兩種形態並存** |
+
+**邀請進房（更正：有 C→S 邀請！）**：`sub_825E40` @0x00825E40（玩家彈窗選單）與 `sub_702D30`
+（房內名單）的 **"invite"** 按鈕：
+
+```
+C→S 4003: [u32 roomKind][char GameID[15]] = 19 bytes
+  roomKind 依 room layer 模式（layer[307]）：0→0、1→1、5→2、其他 −1（不送）
+```
+
+server 收到後對**目標 client** 送邀請彈窗（`T_MSG_FRIEND_007` 收件格式；S→C **6039 `[u32 0]`** 顯示——
+r37 MVP 依此證據實作），對方接受後 client 自行走 **3007** 加入（`sub_648920` @0x00648920，即 button_mailbox
+脈絡的兩個送出點——受邀加入走同一條路）。4001/4005/4017 為同族送出端（r37 MVP：4005 同 4003 流程送 6039、
+4001/4017 僅記錄）。
+
+**踢人（更正：有 C→S 踢人！）**：同兩個函式的 **"kick"** 按鈕：
+
+```
+C→S 5503: [char GameID[15]] = 15 bytes（僅名字）
+```
+
+r37 MVP：房主送 5503 → server 對房內 target 強制離開（同 6069 流程）＋ target 收 **4014 `[u32 kind][u32 err=-1][char15 kicker]`=23B**
+（T_MSG_MATCH_040）。**r66：5503 專用 S→C 不存在**（五處反證：A.1/A.2/A.3/room cmp 樹/lobby 5500s 家族表皆無 5503 handler；三送出端 C→S 單向）——kicker 端回饋＝既有 6017 kind3＋3002 房況廣播，MVP 行為正確、假設解除。
+
+**準備/就緒（更正：有 C→S 準備！）**：房間 UI `button_Ready`/`button_ReadyCancel`
+（`sub_823C60` @0x00823C60 → `sub_812190` @0x00812190）：
+
+```
+C→S 15301: 空 payload（準備/取消準備 toggle，同一 opcode）
+```
+
+server 標準回應 = **6017 kind2（Update User）** 更新該玩家 iReady 欄（§9.3.1）。
+
+**開賽/取消/換隊（房間按鈕 → C→S 一覽，`sub_823C60`）**：
+
+| 按鈕 | opcode | payload |
+|---|---|---|
+| `button_Ready` / `button_ReadyCancel` | 15301 | 空 |
+| `button_gamestart` | 6022 | `[u32 0]`（送出後 room+1853=1） |
+| 取消開賽（`sub_812240(0)`，cancelteamgame 族） | 6046 | `[u32 0]` |
+| `button_teamchange`（`sub_8120C0`） | 6020 | `[u32 newTeam]`（= 1 − 目前隊伍） |
+| `button_autoteamselect` | 8027 | `[u32 3]` |
+| `button_automatch` | 7093 | 依模式（多個送出點） |
+| `button_change_pass` | 6053 | 房間密碼修改 |
+| `button_invite` / `button_teaminvite` | 4003 | `[u32 roomKind][name15]`（見上） |
+| `button_quickinventory` | 6141 | 空 |
+| `button_skillbag` | 6145 | 空 |
+| `button_exit` 族 | 6069 | 見 §9.3 表 |
+
+**自我狀態 6110 — 兩種形態（更正：155B 為房間層；大廳層 159B 含等級）**：
+
+```
+大廳層 sub_5ECE70 case 6110 → sub_5F4120 @0x005F4120（159 bytes）：
+  [char GameID[15]][u32 level → state+4236][u32 ?][u32 ?]
+  [u32×12 基礎能力值 → state+4096]
+  [u32×14 裝備加成 → state+4152]
+  [u16×14 訓練加成 → state+4208]
+房間層 sub_A28430 case 6110 → sub_A2A7F0 @0x00A2A7F0（155 bytes）：
+  [char GameID[15]][u32 ?][u32 ?]        （兩個 dword 讀入 scratch 後丟棄——Capstone 驗證）
+  [u32×12 → state+4096][u32×14 → state+4152][u16×14 → state+4208]
+```
+
+兩個「?」dword（大廳形態 4 個中的後 3 個、房間形態 2 個）client 均不使用；
+大廳形態第 1 個 dword 實名為 **level**（`sub_45B5C0` 以 `"%s(Lv.%d)"` 渲染 state+4236）。
+房間分派器 case 6110 另呼叫 `sub_A29DC0`+`sub_A29FD0`（UI 退場）。
+
+### 9.3.3 自我狀態塊（state+4056 基底）欄位用途 — `CInterfaceLayer_PopAbility` 實名
+
+能力值彈窗 `sub_7807E0` @0x007807E0（建構 `sub_7801C0` 的貼圖名）給出 12 項基礎能力的**確切順序**：
+
+| index | 貼圖名 | 台版慣稱 |
+|---|---|---|
+| 0 | `stat_run` | 跑動 |
+| 1 | `stat_jump` | 彈跳 |
+| 2 | `stat_str` | 身體對抗 |
+| 3 | `stat_pass` | 傳球 |
+| 4 | `stat_dribble` | 運球 |
+| 5 | `stat_rebound` | 籃板 |
+| 6 | `stat_block` | 火鍋 |
+| 7 | `stat_steal` | 抄截 |
+| 8 | `stat_2point` | 兩分/中距離 |
+| 9 | `stat_3point` | 三分 |
+| 10 | `stat_drive` | 灌籃/帶球上籃 |
+| 11 | `stat_close` | 籃下近投 |
+
+```
+state+4057           char name[15]      （自我 GameID）
+state+4096 + 4*i     u32 base[i]        （i=0..11 基礎能力值；伺服器權威值）
+state+4152 + 4*i     u32 equip[i]       （i=0..13；前 12 項=裝備/道具加成，+12/+13 未顯示）
+state+4208 + 2*i     u16 train[i]       （i=0..13；前 12 項=訓練加成，+12/+13 未顯示）
+state+4236           u32 level          （"%s(Lv.%d)"；房間等級限制、≤15 教學檢查皆讀此）
+```
+
+彈窗三條 bar：`base` / `base+equip` / `base+equip+train`（最終值 = 三者相加；
+`equip+train < 0` 時第一條改顯 `base+train`）。寫入者：`sub_5F4120`（6110 大廳形態，
+含 level）、`sub_A2A7F0`（6110 房間形態）、6030 自我列（state+4056 區塊同步）。
+
+### 9.4 比賽開始/結束
+
+| opcode | 方向 | payload | 說明 |
+|---|---|---|---|
+| 8304 (0x2070) | S→C | `[u32 a][u32 b][u32 c]` | **遊戲內事件記錄 push（r66 翻案，非「開賽資料」）**：兩寫入端（lobby `sub_5EEFA0`/game `sub_A73FE0`）把 12B 原樣 `sub_5B89D0(state,a,b,c,0,0,0)` upsert 進事件表（state+1512 vector、6 dword/記、key1=a 重插去重 `sub_5B8B20`）；game layer `sub_6887F0` 輪詢 `sub_5B8930(state,kind)`＝按記錄[1]（b）查記錄[2]（c）——kind==1/3 且 c>0 → `ui_ingame_event.bml` 彈窗＋`vartexture_ingame_event_high` 帶計數。（r39「三 key＝比賽週期」誤名訂正：a＝記錄 upsert 鍵、b＝事件 kind、c＝值/計數；MVP [roomKey,roomNo,count] 客端查找無匹配＝無害 no-op，wire 12B 保留）。大廳側 `sub_5EEFA0` @0x005EEFA0 同構 |
+| 8306/8309/8496/8551/8610–8615/8701–8760/9201/9211/9256/9301/9303/9363 | S→C | — | 遊戲分派器全部落 **`sub_A65B60` @0x00A65B60 = `this[100]=1`**（單一旗標 setter，**不解析 payload**） |
+| 6301 (0x189D) | S→C | `[u8 count N]` + `N × { u8 kind; u8 unread; char sender[15]; char title[21]; u32 id }` = **42B/筆** | **訊息庫（信件通知緩衝）批次重建**（r39 翻案，原「比賽載入名冊」係誤解）：`sub_A73C50`（遊戲分派器 A60CD0 case6301）與 `sub_64FDB0`（大廳分派器 0x189D）皆先 `sub_5C4270` **清空 state+1376 訊息庫**再逐筆 new(0x30) 插入。記錄 48B：+0=kind、**+4=id(u32)**、+8=unread、+9=寄件者15、+24=標題21；排序鍵 `CompareFunction`＝[rec[7]&0xF desc][rec+4 desc][rec[0]]。容器＝{u32 mode; u32; u32 count; ptr[]} qsort 陣列（`sub_45D6C0` 插入）。原 0x18AD hex 標註＝**6317 之誤**（6301=0x189D） |
+
+**GameENDPacket（`sub_A2C910` @0x00A2C910，比賽結束總入口）**：
+
+- **不解析 payload**；第一參數為「重編碼後的 opcode」。
+- log `"GameENDPacket------"` + `"GameEnd Gamemode: %d"`（= `state+5708`）。
+- 幂等：`state+990` 已置位 → 直接 return。
+- 共同前置：layer(14) + `CLogic/Render/InterfaceLayerCommand(4, 0)`（離場三連指令）。
+- 依 `dword_11B687C`（比賽進行中旗標）與 gamemode 選擇 layer57 或 layer2，然後 switch：
+
+| 重編碼 opcode | 線路 opcode | 行為 |
+|---|---|---|
+| 8064 | 8064 | layer(3) + 置 `+996` 旗標（正常結束） |
+| 8107 | 8107 | 清 `state+6604/4824`、layer(3) + `sub_805F10(1)`（r38 MVP：builder 已備，未觸發） |
+| 8280 | **76**（0x4C） | **`T_MSG_NET_045` 彈窗**（layer19）+ layer(57) + `+996`（異常/強制結束）（r38 MVP：**比賽中離場 → 廣播 76**＋resetMatch——test-room 15/e2e forced-end 段驗證） |
+| 8405 | **201** (0xC9) | log `S2C_TOURNAMENT_GAME_END`；錦標賽結束流程 + `+996`（r38 builder 已備，錦標賽流未做） |
+| 7013 | 7013 | 落 default：layer(3) + `+996` |
+| default | 其他 | layer(3) + `+996` |
+
+最後置 `state+905 = 0`。**room 分派器的小 opcode 重編碼表**（`sub_A28430` 內層 switch）：
+`2→8204(vt+316)`、`48→8252(vt+308)`、`60→8264(vt+320)`、`76→8280(GameEND)`、
+`102→sub_A2A6F0`、`201→8405(GameEND)`、`227→sub_601100`、`229→sub_A29B20`、`246→layer436 vt+236`；
+大 opcode 直入：`8202→vt+304`、`8501→sub_A380E0`、`8006→sub_A2D860`、`8058→sub_A2AE10`（r40 定案：`[u32 val]`→`state+4740`==0→layer5、==0x10→layer60（Capstone 實證僅兩分支）→slot160(cmd51, val)）、
+`6110→sub_A2A7F0`、`6172→vt+292`、`7112→sub_A2E1F0`、`7075→sub_A29FD0`、
+`8715→vt+340`、`8803→vt+324`、`9158→vt+268`、`9502→sub_A40CC0`、`10022→sub_A2EEA0`、`10023→sub_A2EFA0`。
+**4002 定案（r40）**：遊戲分派器內層 switch case 4002 → `vt+332`＝`CLogicLayer_Game::sub_9850E0`（**空函式**，vftable 0x10B00D4 slot83 實證）＝客端**完全忽略**；payload 不存在任何解析。原記「原樣轉發/stored-only」過於寬鬆；server 端無需處理。
+
+**結算往返（逐行反編譯）**：
+
+| opcode | 方向 | 送出者/payload | 說明 |
+|---|---|---|---|
+| **8499** (0x2133) | **C→S** | `CLogicLayer_Game::sub_A37200` @0x00A37200（**遊戲分派器 case 139**；r39 更正類別歸屬）：`[u32 this+1228][u32 this+1236][u32 this+1240][u32 (*(mgr+70)+16+1)/2][char name[15]][u32 mgr+580][u32 mgr+560][u32 mgr+276]` = **43 bytes**（r27 逐行：v8 偏移 0/4/8/12/16..30/31/35/39。gate：`(this+884→vt+92)+4740`==0、`mgr+70`!=0、`dword_11B6800`!=0） | **比賽結果回報**（host 上報；r39 語義）：頭 3 dword＝`CLogicLayer_Game+1228/+1236/+1240`——同族欄位（+1227/+1228/+1236/+1240）由 `sub_5AA590` 解析 **`game.cfg`**（`fopen(this+5333)`）寫入，鍵名實測 `root/key/skill_s_2`/`skill_d_1`/`skill_d_2`/`skill_w_*`/`skill_c_*`（VARIANT→int `sub_5A5A70`）＝**該模式技能鍵配置值**；`[12]=(proc+16+1)/2`＝**目前半場**（proc=mgr+70 start-process，+16=round/quarter 數；MVP half==1 中場 → 7019 換邊與此一致）；`[16..30]`=mgr+564 15B 名字＋`[31]`=mgr+580（setter `sub_AF0000`；ctor 初值 −1）；`[35]/[39]`=mgr+560/+276＝`sub_AEF150`（遊戲啟動呼叫）之 a10/a2（啟動 session 欄；同款組合亦用於 type-48 診斷 log 包 `[u32 +276][u32 tick][u32 +560][15B +316]`） |
+| **8504** (0x2138) | C→S | `sub_623EE0` @0x00623EE0（channel 圖層） | **空**——結算確認 ACK |
+| **8502** (0x2136) | C→S | `sub_899200` @0x00899200（PCBang 圖層） | **空**——加成確認 |
+| **8506** (0x213A) | C→S | `sub_899130` @0x00899130：`[u32 v]` | 4B 數值回報 |
+| **8508** (0x213C) | C→S | `sub_898FA0` @0x00898FA0：`[char name[15]][u32×3]` = **27B**（`sub_C59880(state+92)` 取名） | 結算資訊回傳 |
+| **8309/8496/8551** | S→C | — | 遊戲分派器 → `sub_A65B60` 旗標 setter（不解析） |
+
+**團體戰結果列表（`CInterfaceLayer_GroupBattleResult::sub_4492D0` @0x004492D0，a2==0 入口）**：
+
+```
+[u32 count N]
+N × {
+  u32 a; u32 b; u32 c;      （8×u32 交叉寫入）
+  u32 d; u32 e; u32 f; u32 g; u32 h;
+  char name1[15]; char name2[15]; char name3[15]
+}   （每筆 69 bytes，三個 15B 名字）
+```
+
+**8xxx 系統配置族（更正：非結算畫面）**：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| 8497 (0x2131) | `sub_5EEEE0` @0x005EEEE0 | `[u8 flag]` | `state+4504 = flag` |
+| **8498** (0x2132) | `sub_5EEDF0` @0x005EEDF0 | `[u32 mode][u32×5]` = **24 bytes** | `state+3888=mode`、`state+3892..3911`=5 dwords（**賽制配置**；4010 房間資訊引用 `state+3888%100`） |
+| 8500 (0x2134) | `sub_5EEC50` @0x005EEC50 | `[u32 v]` | `state+6732 = v` |
+| 8501 (0x2135) | `sub_A380E0` @0x00A380E0 | `[u32 kind]` + kind 0/1→`[u32]`、kind 2/3→`[char name[15]]`、kind 4→直勝流程（log `call_straight_victory` → `sub_A152F0`） | 轉發 layer5 slot160(**68**) |
+| **8503** (0x2137) | `sub_8996E0` @0x008996E0 | `[u32 a][u32 b][u32 xmlId][u32 percent][u32 N][N × u32]` | **PCBang 加成**：顯示 `customize\item\c%d.xml`、加成條 percent/100 |
+| **8507** (0x213B) | `sub_8995E0` @0x008995E0 | `[u32 v][u32][u32]` | 三位數數字 UI（`v/100`、`v%100/10`、`v%10`） |
+| **8509** (0x213D) | `sub_8992B0` @0x008992B0 | `[i16 kind]` | -1 → `T_MSG_CHAR_012` 彈窗；-2 → 另一錯誤流程 |
+| 8505 (0x2139) | `sub_623140` @0x00623140（channel 圖層） | — | `T_PCBANG_ERROR_01/02` |
+
+### 9.5 聊天
+
+**C→S 主通道＝5001（r77 翻案定案）**：r26/r68 的 6330/6343/6345 降級為副訊號（見下）。
+`sub_5E8D70` @0x005E8D70——11 呼叫端全查：ClubLobby `sub_652190`／Lobby `sub_702D30`／MyClub
+`sub_734180`，聊天分頁由 `GetNumBorrowedCores` 決定（0=大廳、1=公會、2=隊伍）：
+```
+5001 密語（kind3）: [u32 kind=3][char15 target][u32 textLen][asciiz text]
+5001 其餘:          [u32 kind][u32 textLen][asciiz text]
+（name 欄只有 kind3 存在——11 呼叫端中僅 whisper 傳名；textLen=size_t 4B 寫入，文字上限 0x400；
+kind 0=大廳一般／2=公會／3=密語／12=隊伍）
+```
+密語 UI＝輸入 **`//名字 訊息`**（`sub_652190` @0x00303965 解析：首空白前 ≤14B 為對象名，
+`sub_5E8D70(3, text, name)` 後輸入框本地留 "//name"——**發送者不需伺服器回幀**；
+`button_chat_whisper`（`sub_648BE0`）把輸入框預填 `//<上次對象> `，對象名記憶於 `byte_11B13F0`）。
+MVP（r77）：kind3 → `onlineByName` 精準投遞 5002 kind3 `[char15 sender][u32][text]`（離線→靜默＋dbg；
+發送者無回幀）；kind0→5002 kind1 廣播、kind2→kind2、kind12→kind4（kind 對照為 MVP 對應，與 r39
+S→C kind 語義表一致）。
+
+**副訊號 6330/6343/6345**（r26 Capstone 逐行 `sub_45B170` @0x0045B170 / `sub_63EEA0` @0x0063EEA0 /
+`sub_657170` 三層同構；輸入事件 `[u8 flag][u32 receiver][u32 kind][char15 @+9]`，kind 由呼叫端選
+**opcode**、不在 payload）：
+```
+6330:          [u8 receiverLo][char15][u8 flag?（receiver==1 時）]  = 16/17B
+6343/6345:     [char15][u8 flag?（receiver==1 時）]                 = 15/16B
+```
+guard＝`receiver!=0 || cmdArg[0]!=0`——**一般聊天（receiver=0/flag=0）根本不送**（r65 已證；
+r26「6330=一般文字」誤讀降級）。15B 來源分流：大廳側＝輸入事件 @+9；room 側 `sub_45B170` 來源
++288＝S→C 6331（`sub_459EA0` case 0x18BB）寫入的名字＝6331 彈窗（T_MSG_FRIEND_004）確認
+callback 13 的回應流。伺服器對三者的真實回應未知——MVP 維持 r26/r68 廣播/回顯行為（主通道 5001）。
+
+**S→C 5002 kind 語義（r39 逐行 `sub_819DD0` 房內聊天顯示驗證）**：`1`=一般（`textscroll_chat`）、
+`2`=公會（格式 `"(Club:%s) %s"`）、`3`=密語（`T_INFO_DATA_025` 格式＋`T_MSG_MATCH_036` 帶 sender；r68 大廳側消費端 `sub_459EA0` 前身函式再驗，雙端一致）、`4`=`"%s : %s"`、
+`5`=系統訊息（`T_MSG_CHAT_001`，payload 帶 extra dword）、`0/4/9` 於 ≥6 人房走 `textscroll_chat_team` 過濾。
+MVP 對應：6330→kind1、6343→kind2、6345→kind3（與解碼證據一致；r68 消費端雙端再驗——kind2 本地回顯 "(Club:%s) %s" 同格式）。wire：`[u32 kind][u8 flag][kind==5? u32][char15 sender][u32][text NUL-terminated 變長]`。
+
+**S→C 廣播 = opcode 5002（全 UI 圖層共用，同一解析）**：
+
+房間 `sub_819DD0`、排名 `sub_7D8C30` @0x007D8C30、商店 `sub_6DD320`、公會列表 `sub_63CD70`、
+我的公會 `sub_73A4F0`、遊戲中 `sub_A68840` @0x00A68840 — **全部同一結構**：
+
+```
+[0..3]  u32 kind
+[4]     u8  flag     （dword_11B6ADC==0 時強制 0）
+kind == 5 → [u32 extra]
+[char sender[15]]
+[u32 param]
+[asciiz message]      （param 經 sub_585E40 表情碼轉換後重算長度）
+kind == 3 → 以自己名義（state+4057）+ T_INFO_DATA_025 格式化顯示
+kind 0/4/9 受防洗版過濾（state+4752 >= 6 時整段改寫）
+```
+
+輔助聊天類 opcode：
+- **9157**（遊戲層 `sub_A68BA0` @0x00A68BA0）— `[u32 flag][u32 bubble][char sender[15]][u32 param][asciiz text]`：`bubble!=0` → **頭上氣泡**（`T_MSG_CHAT_001` → `sub_A8EE00`）；否則文字經 `sub_585E40(param=0x3E8)` 表情碼轉換後入聊天窗（`(%s>%s:) %s`）。
+- **9158**（遊戲層 `sub_A68E50` @0x00A68E50）— `[u32 flag][char sender[15]][u32 param][asciiz text]`：`flag==0` → 聊天窗 `(%s>%s:) %s`（sender、state+4057、text）；`flag!=0` → 氣泡；`dword_11B68AC!=0` 且 sender 在好友清單（`sub_5B7900`）→ **整包忽略**。
+- **6172** — 公會聊天顯示（`T_MSG_CLUB_017`，所有 UI 圖層同 case）。
+- **10022/10023/10024** — 喊叫/大喇叭廣播（`T_MSG_SHOUT_002/004`；room 分派器 `sub_A2EEA0`/`sub_A2EFA0`，大廳 `sub_5F1830`/`sub_5F1BF0`，我的公會 `sub_73BFE0`）。
+- **9301/9303** — 髒話檢舉彈窗（`T_MSG_SWEARREPORT_03/04/05`；`sub_5FCCF0` @0x005FCCF0 / `sub_5FD2F0` @0x005FD2F0，**所有 UI 圖層皆註冊**）。
+
+### 9.6 戰績/排名（15005/15006/15010）
+
+大廳邏輯分派器 case：15005→`sub_5F4290`、15006→`sub_5F4800`、15010→`sub_5F4970`。
+
+- 15006 `sub_5F4800` @0x005F4800：`[u16 @0][u32 @2][u16 @6][u32 @8][float @12][u16 @16]`（個人記錄/評分）。
+- 15005/15010 同族（名單/詳細）。
+
+**排名圖層 `CInterfaceLayer_Rank::sub_7D2BF0` @0x007D2BF0（29 case）要點**：
+
+| opcode | handler | 提示 |
+|---|---|---|
+| 6154 | `sub_7D3550` | `vartexgroup_text_total/season_category`（總計/賽季頁籤） |
+| **6158** | `sub_7D4820` @0x007D4820 | 排名獎勵道具顯示（`customize\item\c%d.xml` / `d%d%d.xml`） |
+| **6162** | `sub_7DA800` @0x007DA800 | 排名列表條目（`text_rank`/`text_club_name`） |
+| 6164 | `sub_7DB450` | 冠軍隊伍選擇（`sprite_selected_clubmark`/`button_rankerselect`） |
+| 6732 | `sub_7D9C00` | 特殊隊伍排名頁籤（`st_season/st_total_category`） |
+| 6734 | `sub_7DA260` | 特殊隊伍排名獎勵道具（同 6158 XML 家族） |
+| **8439** | `sub_7DC3A0` @0x007DC3A0 | 錦標賽排名（`T_MSG_TOURNAMENT_041` + `scroll_ranking_list`） |
+| 5002 | `sub_7D8C30` | 全域聊天（§9.5） |
+| 6306–6350 | `sub_7D81F0` 族 | 好友族轉發（§9.9 同構） |
+
+
+### 9.6.1 團體戰積分族（`CInterfaceLayer_GroupBattle`，0x008FBxxx — 先前誤標為道具商城分頁）
+
+**C→S（送出端全在 GroupBattle/頻道層）**：
+
+| opcode | 送出者 | payload | 說明 |
+|---|---|---|---|
+| 3501 | `sub_901440`/`sub_9031D0` | `[u32 kind]`（0/1/2 = 列表型別） | 團體戰列表切換 |
+| 3503 | `sub_8FB9A0` | `[u32 arg]` | 類別請求 |
+| 3505 | `sub_8FB660` | `[u32 arg]` | 類別請求 |
+| 3507 | `sub_8FB890` | `[u32 singleton+16]` | 翻頁/查詢（帶上次 3506 的 pageToken） |
+| 3509 / 3511 | `sub_8FB730`/`sub_8FB7E0` | 空 | 刷新/子分頁 |
+
+**S→C 3506 積分榜（`sub_6258A0` @0x006258A0 → `sub_8FBA70` @0x008FBA70；渲染 `sub_8F8530`）**：
+
+```
+[u32 count][u32 season][u32 flag][u32 pageToken]
+count × 7 個 wire dword：[u32 groupKey][u32 emblemIdx][u32 w3?][u32 per][u32 score][u32 bonus][u32 point]
+（client 記錄 13 dword、以 groupKey 去重；wire→rec 映射：
+  w1 groupKey→rec[5]、w2 emblemIdx→rec[7]、w3→rec[8]、w4 per→rec[9]、
+  w5 score→rec[10]、w6 bonus→rec[11]、w7 point→rec[12]；rec[6] 為 client 端空隙，從不寫入 wire）
+渲染實名（text_large_group%d_*）：emblem←rec[7]（vartexture_win/2nd/3rd/my_group_emblem）、
+  per←rec[9]、score←rec[10]、bonus←"+%d" rec[11]、point←rec[12]；
+  首列特殊：vartexture_season_index/season 樣式
+flag==1 → pageToken 寫入 singleton+16（sub_44AF40 全域）；3507 原樣回送
+```
+
+### 9.7 其他已確認
+
+| opcode | 說明 |
+|---|---|
+| 5318 (0x14C6) | 心跳（空 payload；`sub_44AD60` @0x0044AD60） |
+| 20000 | ALIVE（見 §5.2） |
+| 20002 (0x4E22) | 上傳 `error.log`（讀檔後送出，`sub_72C230` @0x0072C230） |
+| 6758/6760/6762 | 比賽/大廳切換相關（room 與 lobby 分派器都會收到） |
+| 8805、9303、9450、15005、15006、15010 | 跨階段系統訊息（9450 → `T_MSG_NOTICE_014` 公告） |
+| 8061 | 觀戰資料回傳（由觀戰通道 9001 觸發，經主通道送出） |
+
+### 9.8 VS 大廳角色/NPC 同步（遊戲中分派器 case 群，`CLogicLayer_VSLobby`）
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **9111** (0x2397) | `sub_A6A040` @0x00A6A040 | **`[u32 kind][u32 matchId?][u32 userKey][char szGameID[15]][u32 iCharacterType][u32 ×4 外觀參數][u32 iMiniGameAvatarState][u32 iTeamIDNumber]` + `[u32 itemCount]` + `itemCount × u32 itemID`（裝備外觀，同 6017）+ `[u32 pcbangItemType][u32 pcbangItemID]`（PCBang 啟用才套用 → `sub_8F5E60`）+ `[f32 x][f32 y][f32 z][u32 dir][f32 rotate][u32 emote]`（log `PosXYZ:%f %f %f dir:%d rotate:%f`；emote==45 特殊分支）——**變長 ≈ 91+4N bytes，非 60B** | **CharacterInfo**（VS 大廳角色進場/更新；`CLogicLayer_VSLobby::ProcessTCPPacket_CharacterInfo`）。log `szGameID/iMiniGameAvatarState/iTeamIDNumber`。kind==2 → NPCInfo（`sub_A70990`）；iTeamIDNumber != −1 時走隊伍分布 `sub_A74BF0` |
+| **9120** (0x23A0) | `sub_A69E60` @0x00A69E60 | `[u32 kind][u32 userKey]` = **8 bytes** | **VS 大廳角色離場**：userKey 查 actor（`sub_57B2B0`）→ 非自我時移除（layer cmd 62）/ 標記離場（+1766=1）；kind==2 → `sub_A706A0` 變體 |
+| **NPCInfo** | `sub_A70990` @0x00A70990 | `[u32 npcId][u16 ?][char name[15]@+2..+16][u32@23][u32@27][u32@31][u32@35][u32@39][u32@43][u32@47][u32@51][float count][count × float]…[float][float]` | 60+ bytes；由 9111 kind==2 子路徑呼叫（`sub_A6A0B6`） |
+| **9143** (0x23BF) | `sub_A71550` @0x00A71550 | `[u32 npcId][float rotate]` = **8 bytes** | **NPCMoveEnd** |
+| **9147** (0x23C3) | `sub_A6E770` @0x00A6E770 | `[u8 flag][u32 actorId][u32 x]` = **11 bytes** | 位置同步：flag==1 → 若 actor 不存在則建立，存在則 `sub_AC35F0(x, dir, 5.0)` 移動 |
+| **9132** (0x23BC) | `sub_A6C9E0` @0x00A6C9E0 | `[u8 kind]`；kind!=2 → `[u32×7][u8][u32][u32]` = 38 B；**kind==2 → 整包為 37-byte NPCMove** | **NPCMove**：kind==2 時 `sub_A71630` @0x00A71630 從 offset 0 讀 `[u32 actorId][u32][u32][u32][u32 iDir][float rotate][u32][u8][u32 mode][u32]`（log `"ProcessTCPPacket_NPCMove iDir:%d Rotate:%f"`；mode 1/2 走特殊路徑）。⚠ 線上首 byte 2 即 actorId 低 byte（Capstone 驗證 0x00A6CA28） |
+| **9332** (0x2484) | `sub_A63340` @0x00A63340 | — | 遊戲分派器鏈 case 0x2484（組譯確認 0xA61C23） |
+| **9334** (0x2486) | `sub_A62F60` @0x00A62F60 | — | 同上鏈 case 0x2486 |
+| **9338** (0x248A) | `sub_A6DD90` @0x00A6DD90 | `[u32][u32 team]` = **8 bytes** | **CharacterChangeTeam**：`*(u32*)(state+2628) = team`，播放 UI 音效 (45,112) |
+
+### 9.8.1 小遊戲族（VS 大廳 MiniGame；`CLogicLayer_VSLobby` 分派 + `CInterfaceLayer_VSLobbyMiniGame`）
+
+**S→C**：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| 9230 (0x240E) | `sub_A64E90` | **`[u32 state][u16 sel]` = 6B（r44 補尾 u16，原記漏）** | 小遊戲階段 → singleton+4；state!=0 → `sub_ADFC40(n-1)`＋`sub_AB0190(layer62,1,n)`；彈窗文案依 singleton+4 切 `T_MSG_VL_MINIGAME_016/017/018`（同 9318 kind 文案）；**sel==0 → popup kind1、sel==1 → popup kind5**（`sub_5E9920(layer65,…)`） |
+| 9233 (0x2411) | `sub_A64710` | `[u32 a][u16 sel@4][u32 c][u16 d]` = 12B | 進度/成績事件：sel 走 `byte_A64DB8[sel-1]` 關卡表（case 1..28）→ `T_MSG_VL_MINIGAME_014/012/…` 彈窗（layer65） |
+| 9235 (0x2413) | `sub_A65900` | `[u32 flag][u16 kind]` | 事件 kind 1..N switch（layer 65） |
+| 9237 (0x2415) | `sub_A65600` | `[u32 flag][u16 kind]` | 同上（另一組 kind） |
+| 9239 (0x2417) | `sub_A65220` | `[u32 flag]` | flag!=1 → `T_MSG_VL_MINIGAME_010` 彈窗 |
+| 9240 (0x2418) | `sub_A65470` | `[u32 v]` | **小遊戲類型選定**（1..5）→ `sub_A93A10(5,v)` + `sub_AE4990(v)`；singleton+8 ∈ {0,1} 才生效 |
+| 9242 (0x241A) | `sub_A64670` | **`[u32 flag]`（r44 更正，原記 u16）** | flag==1 → `T_MSG_VL_MINIGAME_002` 彈窗；其他忽略 |
+| 9250 (0x2422) | `sub_A652C0` | `[u32 state]` | **ChangeState**（log `"ChangeState: %d"`）→ singleton+8；state>=1 → `sub_A85A20(layer62,3,0)`＋`sub_AB3D80(layer62,0)`；state==0 且 singleton+8==0 → `sub_AB0190(layer62,0,0)` 回復 |
+| **9157** (0x23CD) | `sub_A68BA0` | `[u8 kind][u32 a][char15 who]` = 20B | 小遊戲角色事件（gate `dword_11B6ADC`；kind==0 時清 flag）——r44 補解 |
+| **9158** (0x23CE) | `sub_A68E50` | `[u8 flag][char15 from][u32][asciiz text…]`（**strlen 變長**） | 小遊戲頻道喊話：格式 `"(%s>%s:) %s"`（from、自己 state+4057、text 過濾 `sub_585E40` 1000 字）→ layer62＋`sub_A8EE00`；gate `dword_11B6ADC/11B68AC` |
+| **9254** (0x2426) | `sub_A64480` | `[u8 flag]` | **小遊戲結束**：flag==0 → 呼叫腳本 `call_endgame`（帶 `flt_11BB31C..` 三 float）；1 → `T_MSG_VL_MINIGAME_002` 彈窗；2 → 靜態字串 `byte_10B116C` 彈窗 |
+| **9256** (0x2428) | `sub_A65B60` | （payload 不讀） | 僅 `layer65+400 = 1`（旗標 set；r44 逐行——無任何 payload 解析） |
+| **9261** (0x242D) | `sub_A62C20` | `[u8 n]` + n×`[u32 a][u32 b][u32 c][char15 name]` = **1+28N** | **小遊戲成績榜**：逐筆 `sub_AE6440(layer65, idx, a, b, c, name)`（r44 新解） |
+| **9263** (0x242F) | `sub_A62DB0` | `[char15 toucher][char15 caught][u32 val]` = **34B** | **鬼抓人 Touch 事件**：log `"Touch: %s, Caught: %s"` → `sub_AE65A0(layer65, val, toucher, caught)` |
+| **9265** (0x2431) | `sub_A62D50` | （payload 未讀；Hex-Rays 疑丟行） | 僅回 `getLayer(62)`——實際儲存路徑不可見，**低信心：stored-only** |
+| **9267** (0x2433) | `sub_A6DB20` | `[u32 userKey][u32 ms]` = 8B | 以 userKey 查玩家（`sub_57B2B0`）→ **ms/1000.0 秒** → `sub_ADF140(world, actor+44, sec)`（定點/懲罰計時特效） |
+| **9269** (0x2435) | `sub_A62B70` | `[u32 result]` | **逃跑結果**：log `"Runaway_Result: %d"` → `sub_AE1710(layer65, result)` |
+| **9271** (0x2437) | `sub_A63450` | `[u32 flag]` | flag==1 → `sub_AB84A0(selfActor+40, 1)`（自我 actor 欄位 set） |
+| **9273** (0x2439) | `sub_A63410` | — | **thunk**（`return a1+4`；非真 handler——A.1.1 進入窗口映射誤差，r44 標註） |
+
+**9157/9158 補注**：二者的 gate `dword_11B6ADC`＝小遊戲模式全域旗標（0 → 大半 9230 族 handler 直接忽略 payload），與 `byte_11B13CC`（HackShield）同層級的全域模式鎖。
+
+**C→S**：
+
+| opcode | 送出者 | payload | 說明 |
+|---|---|---|---|
+| 9232 (0x2410) | `CInterfaceLayer_VSLobbyMiniGame::button_minigame_join`、`sub_913250`（`button_sg` 等遊戲內路徑）、`sub_AE5940`（scroll_mylist） | **空** | 加入小遊戲 |
+| 9234 (0x2412) | `sub_AE5870` | `[u32 arg]` | 列表選擇（scroll_mylist） |
+| 9236 / 9238 (0x2414/0x2416) | `sub_AE57C0`/`sub_AE5710` | **空** | scroll_mylist 分頁/刷新 |
+| 9315 (0x2463) | `button_giveup` | **空** | 棄權 |
+| 9257 (0x2429) | `CLogicLayer_VSLobby::sub_A5E4E0` 內 | （小 payload） | VS 大廳週期性狀態回報 |
+
+（以下回 §9.9.1 答題/回合表——接續 9312 之後的行）：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **9313** | `sub_A64010` @0x00A64010 | `[u32 iResult][u32 iResultType]` | **QuestionResult**（log 原文；依題型切換 layer65 子模式） |
+| **9314** | `sub_A63F70` @0x00A63F70 | `[u32]` | 轉 layer（`sub_55F230(v4, 47, 0)`） |
+| **9316** | `sub_A63880` @0x00A63880 | `[u32 v]` | 回合進度：v<3 → UI 8，否則 UI 9 + `sub_AE46B0(v)`；v==0 時設狀態機 +24=4 |
+| **9317** | `sub_A63930` @0x00A63930 | `[u32 a][u32 b]` | layer65 對數更新：`sub_AE4650(65層, a, b, 0)` → `layer65[105]=a、layer65[106]=b`＋重繪（`sub_AE32C0`；mode 1/2 只寫其中之一） |
+| **9318** | `sub_A635B0` @0x00A635B0 | `[u32 a][u32 kind][u32 b][u32 c]` | 階段公告：kind 1/2/3 → 文字取 `T_MSG_VL_MINIGAME_016/017/018`；`a!=0` → layer62 先彈 `T_MSG_VL_MINIGAME_031`；一律再顯示 `T_MSG_VL_MINIGAME_032`（參數 b、c、kind 文字） |
+| 9230–9250 | **§9.8.1 已逐欄定案** | 逐個 | 小遊戲族（S→C 8 個 + C→S 5 個全解析） |
+| **9346** | `sub_A639D0` @0x00A639D0 | `[u32 kind][u32 value]` | 小遊戲獎勵計數：kind==1 → `T_MSG_VL_MINIGAME_REWORD_02`＋`state+1416+2496 += value`；kind==2 → `REWORD_03`＋`+2500`；kind==4 → `REWORD_01`＋`+2504`（三個累計欄） |
+| **9348** | `sub_A63C70` @0x00A63C70 | `[u32 itemID]` | 獎勵道具展示：`sub_5E9BF0(layer62, itemID, out[44])`（以 itemID 查 **9177「item」資源字典**，找不到改查 `itemID+"1"`）＋ `T_MSG_VL_MINIGAME_REWORD_04` 訊息 |
+| **9350** | `sub_A62A40` @0x00A62A40 | `[u32 mode]` | 回合橫幅：`sub_AB0D90(層, mode==1?0:1, 1)`（兩種版式；0 → `T_MSG_VL_MINIGAME_042` 於 y=0、1 → 另版；字幕 10.0/12/160/色值參數） |
+| **9351** | `sub_A62AC0` @0x00A62AC0 | `[u32 a][u32 kind][u32 value]` | layer65 獎勵播報：`sub_AE2370(65層, a, kind, value)`（kind 1→`T_INFO_DATA_028`、2→`T_INFO_DATA_299`、4→`T_INFO_DATA_510` 帶 value；3/5 → 道具 `sub_5E9BF0`）＋橫幅 `T_MSG_VL_MINIGAME_052(a, kind 文字)` → `sub_C440E0(layer65[94])` |
+| **9352** | `sub_A625E0` @0x00A625E0 | `[u32 n][n × 15B 名字][u32 kind][u32 value]` | **小遊戲優勝者公告**：名字串接 `'n1,n2,…'`（n>5 時取前 5 名＋`T_MSG_VL_MINIGAME_REWORD_05` 附 n−5；n≤5 → `REWORD_06`）；kind 1/2/4 → `T_INFO_DATA_028/299/510(value)`、3/5 → 道具展示（同上）；layer65 `sub_AE4170` 播報 |
+| **獎勵 kind 共用語義** | （9348/9351/9352 同一 formatter） | kind 1/2/4=文字獎勵 | 1→`T_INFO_DATA_028`、2→`T_INFO_DATA_299`、4→`T_INFO_DATA_510`；**3/5=道具獎勵（欄位=itemID）** |
+| **9161** | `sub_A713A0` @0x00A713A0 | `[u8 state][u32 userKey]` | 遊戲中玩家狀態變更：以 userKey 找玩家節點（`sub_5CA900`）→ `*(node+1928)+68 = state`；**state==5** → `layer62+2264 = userKey` 並觸發 C→S **15015 `[u32 key]`**（`sub_A6ECA0`；key==0 時用 layer62+2264 存值） |
+| 15402 (0x3C2A) | `sub_A723B0` @0x00A723B0 | — | 遊戲內頻道事件（channel 圖層亦有同名 case） |
+| 32106 (0x7D6A) | `sub_A701B0` @0x00A701B0 | — | 遊戲內錯誤回報（32106 顯式 case；32102–32114 共用忽略鏈） |
+
+### 9.9 大廳（Lobby 圖層 `CInterfaceLayer_Lobby::sub_6F4690` @0x006F4690：房間列表與好友族）
+
+**opcode 3002 — 房間列表更新（`sub_709E00` @0x00709E00；欄位名由列表渲染 `sub_715B30` 實名）**：
+
+```
+[0..3]  u32 action   0 = 走道/頻道模式切換、1 = 房間項目操作
+[4..7]  u32 listKind
+ listKind == 0（模式切換）：
+   [u32 subkind]  action==1: 0→模式9、1→10、2→11、3→12；action==0: 0→1、1→2、2→3、3→4
+   若 mode != 10 / != 2：[u32 param]（頁碼；存 layer+572）
+   → 重整房間列表 UI（單人/團體兩套）
+ listKind == 1 或 2（房間項目；client 記錄 172B）：
+   [u32 roomKey/listFlag]   （v109[0]；listKind==1 → join 回調 roomKey（sub_7127C0 直接傳 3007）；
+                              渲染器另讀：!=0 → 該列啟用、==3 → 圖示樣式 3（listKind==2 之小型 type 值））
+   [char title[33]]         （列名）
+   [char mapName[17]]
+   [u32 roomNo]             （★列表顯示的「房號」；mode9 每頁 10 房以 roomNo 分頁）
+   [u32 playerCount]        （= 玩家記錄數）
+   [u32 filledSeats]        （已入座數 → 座位圖示以樣式 7 繪製）
+   [u32 ?]                  （v109[17]，round-13：無讀取點，僅存儲）
+   [u32 specialState]       （v109[42]；==6 → 整列以樣式 4 顯示）
+   [u8  hasPwd]             （LOBYTE v109[39]）
+   [u32 listIcon]           （v109[40]；列首圖示樣式，specialState==6 時被覆寫為 4）
+   [u32 ?]                  （v109[41]，無讀取點，僅存儲）
+   [u32 ?]                  （v109[19]，無讀取點，僅存儲）
+   [u16 state][u16 state2]  （v109[18] lo/hi，無讀取點，僅存儲）
+   playerCount × { u32 seatStyle; u16 ?; u32 ? }   ★**10 bytes/人**（u32=該玩家座位圖示樣式）
+   （wire：91 + 10×count ≤ 172；8 人時 171B）
+```
+
+**3007 更正（加入房間 payload 順序，`sub_7127C0` @0x007127C0）**：
+
+```
+3007: [u32 spectate][u32 quickFlag][u32 roomKey][u32 -1][u32 -1] = 20 bytes
+  spectate = (layer+161 == 2)（觀戰模式開關；quick join 時要求 !=0）
+  quickFlag = 1（a2==-1 快速加入）或 0（指定房）
+  roomKey = 指定房 key，快速加入時 -1
+```
+
+**opcode 3004 — 房間廣播信封（`sub_5FFB60` @0x005FFB60）**：`[u32 roomType][…]`，
+0/1/4/10/11 → 轉發整包給房列表 UI（slot160）；2/3/5–9/12/13 大廳不處理；14 僅當
+`state+5708==1` 才轉發。房間圖層亦註冊同一 3004（原樣轉發）。
+
+**好友族（大廳 UI）**：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **6302** (0x189E) | `sub_71E030` @0x0071E030（大廳 `sub_650170` 同構） | `[u32 flag]`；flag==1 → `[u8 N]` + `N × { u8 kind; u8 unread; char sender[15]; char title[21]; u32 id }`（**42 B/筆**）；flag==0 → 清空 | **禮物庫（禮物通知緩衝）批次下發/清空**（r39 翻案，原「好友名單下發」係與 6300/6340 好友容器混淆）：flag==0 → `sub_5C43B0` 清空 **state+1380 禮物庫**；flag==1 → 逐筆 `sub_604340` 插入 +1380（排序 `sub_604D80`＝[rec[7]&0xF][rec+4][rec[0]] 降冪）。記錄 48B 同 6301（+4=id、+8=unread、+9=寄件者、+24=標題）。好友名單實際容器＝`sub_5B71C0`（6300 批次/6340 presence 管理），不經 +1380 |
+| **6306** | `sub_71D6D0` | 原樣 | 轉發 layer36 信箱層 slot160(0) |
+| **6308** | `sub_71E220` | 原樣 | 轉發 layer36 信箱層 slot160(1) |
+| **6311** | `sub_71DB70` | 原樣 | 轉發 Layer(34) slot160(0) |
+| **6314** (0x18AA) | `sub_71DBD0` @0x0071DBD0（大廳 `sub_4597E0` 同構） | `[u8 kind][char sender[15]][char title[21]][u32 id]` = **41 bytes** | **新信件通知單筆**（r39 翻案，原「好友新增」）：new(0x30) 記錄 +0=kind、+4=id、**+8=0（新信必未讀）**、+9=寄件者15、+24=標題21 → `sub_45D6C0` 插入 **state+1376 訊息庫**，並 notify layer36 信箱層 slot160 kind3 val0 |
+| **6317** | `sub_71E280` | 原樣 | 轉發 layer36 信箱層 slot160(2) |
+| **6331** (0x18BB) | `sub_71B070` @0x0071B070 | `[u8 flag][char name[15]]`；flag==1 → `+ [u8 subkind][u8][u8][u32][u32]` | **好友上/下線通知**：subkind==1 → 開聊天頁籤；2/3/4 → 各種彈窗；**flag==0 → `T_MSG_FRIEND_004` 確認彈窗**（商店層副本 `sub_6DD6E0`：10 秒倒數、回調 13、`sub_78C890` 帶名字） |
+| **6336** | `sub_71C020` @0x0071C020（大廳 `sub_64FB80` 同構） | `[char name[15]]` | **被刪除通知**：自好友清單移除該名（`sub_5B7530`→+1388）＋ `T_MSG_FRIEND_005` 彈窗（r73 定案） |
+| **6340** (0x18C4) | `sub_71BAF0` @0x0071BAF0 | `[char name[15]][u8 a][u8 online][u8 b][u8 c][u8 d][u32][u32]` = **32 bytes** | **好友狀態更新**（online 與快取不符 → `T_MSG_FRIEND_016`）。欄位→記錄映射（商店層副本 `sub_6DD880` 28B，§9.10.3）：`@15→rec+23`（status）、`@16→rec+24`、`@17→rec+25`、`@18→rec+26`、`@19→rec+27`、`u32@20→rec+32`、`u32@24→rec+48`；status **1/5 → 主清單 upsert**、**4 → 移主清單→第二清單**、**其他 → 依名字刪除** |
+| 6341 | `sub_71BFC0` | 原樣 | 轉發 layer36 信箱層 slot160(5)（商店層副本 `sub_6DDD40`） |
+| **6344** | `sub_71C480` @0x0071C480（大廳 `sub_6559C0` 同構） | `[char name[15]][u8 result]`；result==2 → `+[u8 level][u8 rangeId]` = **18B**，其餘 16B | **加好友結果**（r73 result enum）：`2` → 好友容器插 `{status=5, online=0, icon=0, level@16, rangeId@17}`（`sub_5B71C0`，內建先 `sub_5B7840` 清黑名單）＋ `T_MSG_FRIEND_028`；`3/4` → `T_MSG_FRIEND_002`；`5` → `FRIEND_024`；`6` → `FRIEND_035`；`1` → 靜默不彈窗 |
+| **6346** | `sub_71CDC0` @0x0071CDC0（大廳 `sub_656190` 同構） | `[char name[15]][u8 result]`；result==2 → `+[u8 level]` = **17B**，其餘 16B | **黑名單結果**（r73 定案）：`2` → **黑名單容器**插 `{status=4, online=0, icon=0, level@16}`（`sub_5B7610`，內建先 `sub_5B7530` 清好友清單）＋ `T_MSG_FRIEND_030`；`3/4` → `T_MSG_CHAR_034`；`5` → `T_MSG_CHAR_035` |
+| **6348** | `sub_71C250` @0x0071C250（大廳 `sub_655790` 同構） | `[char name[15]]` | **刪除 ACK（發送方）**：自好友清單移除該名（`sub_5B7530`）＋ `T_MSG_FRIEND_032` 彈窗（r73 定案） |
+| **6350** | `sub_71CB90` @0x0071CB90（大廳 `sub_655F60` 同構） | `[char name[15]]` | **解除黑名單通知**：自黑名單容器移除該名（`sub_5B7840`→+1400）＋ `T_MSG_FRIEND_034` 彈窗（r73 定案） |
+
+**好友記錄 byte 23..27 語義（渲染器 `sub_888040` @0x00888040 內層 逐行；與 6340 wire @15..@19 一一對應）**：
+
+| rec+ | wire(6340) | 欄位 | 渲染行為 |
+|---|---|---|---|
+| +23 | @15 | **status** | 1 → join 鈕依 online 顯示（online==99 才亮）；2 → join 鈕啟用＋狀態 icon1；5 → join 鈕停用＋icon2；其他 → 無 join 鈕 |
+| +24 | @16 | **online/亮度** | 0 → alpha 76＋文字色 −7572395（暗）；1/2/3 → alpha 255（亮）；99 → alpha 76＋色 −12735328（特殊，如 GM/隱身） |
+| +25 | @17 | **狀態圖示類別** | 1→icon 4；3/4→icon 3；5/6/7/9→icon 2；其他→icon 0（`vartexgroup_friend_status`） |
+| +26 | @18 | **等級 (u8)** | `state+5714!=0` 且 ≥3 → 顯示 (v+1)/2−1（壓縮等級） |
+| +27 | @19 | **區間表 id** | `sub_5F7CD0(state+6064 表, id)` → 命中 `[lo,hi]` → 回傳 idx−1 → 圖示 index+1 |
+
+**8322（0x2082，`sub_5EECB0` @0x005EECB0）＝區間表下發**：`[u32 N][N × [u32 idx][u32 lo][u32 hi]]`（**wire 順序 idx→lo→hi**；12B/項）→ 清空後重建 `state+6064` 串列。`sub_5F7CD0`：id∈[lo,hi] → idx−1（idx≤0 或無命中 → 0）。
+
+**6302/6340 status（rec+23）enum 定案（client 證據全體）**：`1`=一般線上（join 依 online 顯示）、`2`=房內（join 鈕啟用＋icon1）、`4`=移入第二清單（好友邀請/等待確認類）、`5`=遊戲中（join 停用＋icon2）、**其他任何值 → 自主清單刪除**。server 端語義：0/離線不需送（直接刪）；故 enum 有限集合 = {0刪,1,2,4,5,其他刪}，client 不再提供更多資訊。
+
+**好友族 C→S 寫操作三兄弟（r73 定案；送出端 `sub_657690` @0x00657690 與 `sub_6F34B0` @0x006F34B0 兩 UI 副本同構，
+第三處 `0x739D00` 同發）**：UI 事件 `[u8 flag][u32][u32 subkind][char15 name@+9]` = 24B，`flag!=0` 才送；
+`subkind` **1 → 6335 / 2 → 6347 / 4 → 6349**，payload＝**`[char15 name]` 15B**（名稱暫存 UI this+640/628）。
+確認彈窗 builder `sub_657450` @0x00657450：`[u8 flag][char15 name]` 16B 事件 → flag 1/2/4 分別顯示
+`T_MSG_FRIEND_006/031/033` 確認文字，確定後 `sub_7855F0(..., command 15, 0, flag)` 回呼送出。
+
+| opcode | 語義 | 確認彈窗 | 成功回應（對請求方） | 對端效果 |
+|---|---|---|---|---|
+| **6335** | 加好友 | `FRIEND_006` | **6344** result=2（18B 攜 level/rangeId） | 對端在線 → 推 **6340** 新友卡 `{status=5, online=0}` |
+| **6347** | 加入黑名單 | `FRIEND_031` | **6346** result=2（17B 攜 level） | 對端好友邊解除；在線 → 推 **6336** |
+| **6349** | 刪除好友 | `FRIEND_033` | **6348** ACK（15B，自好友清單移除） | 對端好友邊解除；在線 → 推 **6336** |
+
+**6335 重加即解除黑名單**（server upsert kind=1 ↔ client `sub_5B71C0` 內建 `sub_5B7840` 清黑名單，兩端一致）。
+6344 result enum 全表：`1` 靜默 / `2` 成功 / `3` `4` 失敗（`FRIEND_002`）/ `5` 失敗（`FRIEND_024`）/ `6` 失敗（`FRIEND_035`）；
+6346 result：`2` 成功（黑名單）/ `3` `4` `CHAR_034` / `5` `CHAR_035`。**6385**＝0B payload 名單重整請求
+（`sub_624070` @0x00624070 等 5 處送出端；client 不在同函數處理回應）→ server 回 6300 名單＋8322 區間表＋6302 禮物庫。
+
+**好友容器分派（r73 定案，插清單的 type/status enum）**：6300 批次與各插入事件的 type 欄
+**`1`/`5` → 好友容器（state+1388；`sub_5B71C0` 插入/`sub_5B7530` 移除）**、
+**`4` → 黑名單容器（state+1400；`sub_5B7610` 插入/`sub_5B7840` 移除）**
+（分派點：6300 parser `sub_5B7xxx` @0x00265xxx 區、登入 push parser `0x006614xx`/`0x002947xx`）。
+6344 result=2 插入值 status=5（離線好友）、6346 result=2 插入值 status=4（黑名單）——與渲染器 enum 吻合。
+
+大廳其餘：5202/5317/5319/3506/3514/4010/5506/5508/5510（管理員換房密/踢全房/發紙條，`T_MSG_CHANGEENTRANCEPW`/`T_MSG_KICKALL`/`T_MSG_SENDPAPERALL`）、
+6039（`[u32 flag]`（parser `sub_64C520` @0x0064C520 實讀 byte0＝u8，0/1 值域相容）：0 → 好友邀請彈窗 `T_MSG_FRIEND_007`；**1 → payload 原樣轉發 ItemBag 控制項，§9.10.2**）、6062/6068/6102/6152/6168/6172（`T_MSG_CLUB_017`）/6220、
+6077（同 §9.2 點數）、6302–6350（上表）。
+
+---
+
+### 9.9.1 遊戲中 9xxx 補遺（`sub_A60CD0` 內層 switch 精確對照之深入，見附錄 A.1.1）
+
+**client 送出（空 payload）**：9100（`sub_A69440` @0x00A69440：載入完成）、
+9102（`sub_A694F0` @0x00A694F0：準備完成）——皆空 payload 包裝（失敗回 32118）。
+`sub_A71E80` @0x00A71E80 亦送 9100（UI 進度 100.0 後送出）。
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **9171** (0x23DB) | `sub_A695A0` @0x00A695A0 | `[u32 N][N × { u32 msgId; u32 len; char text[len] }]` | **比賽內系統訊息字典下載**（id→文字表），完畢置 `state+6612=1` |
+| **9177** (0x23E1) | `sub_A697B0` @0x00A697B0 | `[u32 A][A × { u32 baseId; u32 n; u32 len; char text[len]; u32 subN; subN × u32; u32 }][u32 B][B × { u32 id; u32 a; u32 b }]` | **比賽資源字典**（id = baseId + 模式偏移 5/0，寫入 `sub_881E90` 表） |
+| **9191** (0x23EF) | `sub_A72240` @0x00A72240 | 無 | `CInterfaceLayerCommand(3, layer63)` + `sub_A5D530(this,1)`（回合開始 UI 指令） |
+| **9310** | `sub_A63EB0` @0x00A63EB0 | `[u32 state]` | **RoundDetailState**：寫入遊戲狀態機 +24，轉發 layer65 |
+| **9311** | `sub_A64160` @0x00A64160 | `[u32 questionNo][char questionText[301]]` = **305 bytes** | **答題題目下發**：格式 `"%d.%s"` 送 layer65（優先級 999；亦作播報員訊息用） |
+| **9312** | `sub_A63D90` @0x00A63D90 | `[u8 answer]` = **1 byte** | 答題結果揭示：0 → `Answer X`（layer65 4/7/5）、1 → `Answer O`（3/6/4） |
+
+### 9.10 商店/公會圖層 case 要點（`cases_ui2` 腳本解出，字串提示為證）
+
+**商店 `CInterfaceLayer_ItemShop::sub_6CD310` @0x006CD310（40 case，全數列出）**：
+
+| opcode | handler | 備註 |
+|---|---|---|
+| 1501 (0x5DD) | `sub_6E1DB0` | `[u32 kind][u32 size]+資料流`：kind==1 → streambuf→文字層（MOTD 類訊息） |
+| 5002 (0x138A) | `sub_6DD320` | 訊息：`[u32][u8@4]`（kind==5 跳過 4B）`+ [15B 名字][u32][NUL 結尾字串]` → `sub_585E40` |
+| **6011** (0x177B) | `sub_6D57C0` @0x006D57C0 | **自我裝備特徵**（`Process_CharFeature`，3615 行號 log）→ §9.10.1 |
+| **6039** (0x1797) | `sub_6DBE60` | `[u32 flag]`：**1 → payload 原樣轉發 ItemBag 控制項 slot160(0)**（§9.10.2）；0 → `T_MSG_FRIEND_007` 彈窗 |
+| **6062** (0x17AE) | `sub_6D3520` | `[u32 result]` ACK：−2 → `T_MSG_NET_033`（cmds 3/5/1+14）；其他非 0 → `T_MSG_NET_029`；0 → 關閉 cmds（61/14/1） |
+| **6064** (0x17B0) | `sub_6DB4E0` | `[u32 result]==0` → 關閉 cmds（61/19/3×3）＋ `state+5708==1` ? cmd57 : cmd2 |
+| **6068** (0x17B4) | `sub_6D49D0` | `[u32 kind]` **道具 DB 重載**：1 → `sub_5575A0(db, this+5092, 0)`；4 → 重建＋`sub_557340`＋`sub_6DEBD0`；5 → 不讀 u32 |
+| 6070 (0x17B6) | `sub_6D7CB0` | 購買結果彈窗族（`T_MSG_ITEM_004/013`；§9.2 6070 同構） |
+| 6077 (0x17BD) | `sub_6D5450` | §9.2 點數同構 |
+| 6080 (0x17C0) | `sub_6D5020` | `T_MSG_ITEM_020/073` |
+| **6094** (0x17CE) | `sub_6DCC60` @0x006DCC60 | 身高變更結果（`T_MSG_ITEM_026` + `T_MSG_HEIGHT_001`） |
+| 6096 (0x17D0) | `sub_6DCA00` | （6094 同族 UI） |
+| **6102** (0x17D6) | `sub_6D3960` | `[u32 result]==0` → 關閉：`this+5168==1` → cmds 20/14/61；`==2` → 另一組關閉 cmds |
+| 6110 (0x17DE) | `sub_6DE9C0` | 房間核心 6110 同構（§9.3.1） |
+| **6152** (0x1808) | `sub_6D3E80` | `[u32 a][u32 b][u32 c]` 12B → 控制項7 `sub_7D6D50(a, b+2000, c)`（清單頁載入） |
+| **6172** (0x181C) | `sub_6D4180` | `[15B 名字][u8@15][u8@16]`：`state+4817!=0` 且 @15!=0 → `T_MSG_CLUB_017` 聊天訊息 |
+| 6190 (0x182E) | `sub_6DDDA0` | `[u32 kind][u32][u32]`：−2 → `T_MSG_ITEM_020`；−1 → 訊息框（送禮/贈品結果族） |
+| 6192 (0x1830) | `sub_6DE530` | `[u32 kind][u32][u32]`：−3 → `T_MSG_ITEM_098` 彈窗族 |
+| 6220 (0x184C) | `sub_6D5760` | 商店事件 |
+| 6306 (0x18A2) | `sub_6DC020` | 轉發 layer36 信箱層 slot160(0)（好友，§9.9 同構） |
+| 6308 (0x18A4) | `sub_6DC9A0` | 轉發 layer36 信箱層 slot160(1) |
+| 6311 (0x18A7) | `sub_6DC4E0` | 轉發 Layer(34) slot160(0) |
+| 6314 (0x18AA) | `sub_6DC540` | 新信件通知單筆 41B（§9.12；r39 翻案） |
+| 6317 (0x18AD) | `sub_6DD2C0` | 轉發 layer36 信箱層 slot160(2) |
+| **6331** (0x18BB) | `sub_6DD6E0` | `[u8 flag][15B 名字]`：**flag==0 → `T_MSG_FRIEND_004` 確認彈窗**（10 秒倒數 `sub_784EB0(.,10,1)`、回調 13、帶名字 `sub_78C890`） |
+| **6340** (0x18C4) | `sub_6DD880` | **好友狀態更新** 28B（欄位表 → §9.10.3） |
+| 6341 (0x18C5) | `sub_6DDD40` | payload 原樣轉發 layer36 信箱層 slot160(**5**) |
+| 6412 (0x190C) | `sub_6D3B80` | 商店事件 |
+| 6712 (0x1A38) | `sub_6DC780` | 商店事件 |
+| 6728 (0x1A48) | `sub_6DC080` | 商店事件 |
+| 6730 (0x1A4A) | `sub_6DC0E0` | 商店事件 |
+| 6736 (0x1A50) | `sub_6D3D00` | 商店事件 |
+| 6765 (0x1A6D) | `sub_6E1540` | 商店事件 |
+| 6767 (0x1A6F) | `sub_6E20B0` | 商店事件 |
+| 6813 (0x1A9D) | `sub_6CDA20` | 商店事件 |
+| 7112 (0x1BC8) | inline | cmd(21) + `sub_779C80(payload,len)`（§9.1 7114 同族） |
+| 7420 (0x1CFC) | `sub_6D4000` | 商店事件 |
+| 7422 (0x1CFE) | `sub_6D40C0` | 商店事件 |
+| 9301 (0x2455) | `sub_5FCCF0` | 遊戲層共用（§9.9.1 同構） |
+| 9303 (0x2457) | `sub_5FD2F0` | 遊戲層共用 |
+
+**`CInterfaceItemSlot::sub_60D250` @0x0060D250（道具槽按鈕分派，UI 內部命令 — 非線路 opcode）**：`button_buy`（gate state+3904==1；id∈{200000,200001,3910121,3911041} → 先 push slot8/9 cmd3；再轉發 slot114 **cmd1** 買確認彈窗，v21[22]==1 時帶 v69=8 修飾）；`button_present`（gate `state+3888%100!=0 || state+3908!=1` → 阻擋彈窗 T_MSG_CHAR_037/MENTOR_001；放行 → id 200000→state+6600=1,+6684=300、200001→+6684=307，轉發 slot114 **cmd4** 帶 v21[23]）；`button_iwantit`→slot114 **cmd21**；`button_moverandshop`→slot114 **cmd23** 帶 v21[112]（槽位）；`button_away`/`button_home`→切換 + `sub_610670(this, id, 0)`。買斷式付費仍走 ShellExecuteExA（§9.10 前述）。
+
+### 9.10.1 自我裝備特徵 6011（S→C，`sub_6D57C0` @0x006D57C0，逐行反編譯）
+
+`[u32 kind]`；**kind==1** → 表頭 **79B** + **N × 5B**：
+
+```
+[u32 kind=1]
+[u32 a][u32 b][u32 c]              // 尚未對到 UI
+[char 名字[15]]                     // 15B（showroom 顯示用）
+[u32 d][u32 e][u32 f][u32 g]       // 尚未對到 UI
+[u32 h][u32 i][u32 j][u32 k][u32 l]
+[u16 m][u16 n]
+[u32 count]                        // 裝備件數
+count × [u32 itemID][u8 flag]      // 5B/件
+```
+
+處理流程（全部 1067 行讀畢）：
+1. 每件 `sub_557630(itemDB, itemID, rec)` 取道具記錄；`state+4056` 基底之 **+28 容器 = 主裝備清單**（`sub_45D420`/`sub_45C800` 插入）。
+2. 舊清單（`this[1283]`）差集合併；`flag==3` → 累加 `rec[+4]` 位元值到遮罩 v233（→ `sprite_lobby_userinfo_accitem_apply_%d` 亮顯）；未見過且 `rec[+23]!=4` → 另入 `this[61]` 容器。
+3. **`rec[+4]` = 18 槽位遮罩**（槽位對照）：`0x20000→槽0`、`0x1→槽1`、`0x4→槽2`、`0x8→槽3`、`0x10→槽4`、`0x40→槽5`、`0x80→槽6`、`0x100→槽7`、`0x200→槽8`、`0x400→槽9`、`0x800→槽10`、`0x1000→槽11`、`0x2000→槽12`、`0x4000→槽13`、`0x8000→槽14`、`0x10000→槽15`、（`dword_11B6AE0==1` 時）`0x40000→槽16`、`0x80000→槽17`；`0x2` 未使用。
+4. UI：先歸零 18 組 `sprite_lobby_userinfo_item_blank_%d`/`item_%d`/`item_try_%d`；最終清單再掃描得遮罩 v220 → 亮 `sprite_lobby_userinfo_item_try_%d`；逐槽 `sub_B89280` 貼圖示＋`sub_C46080` 設提示。
+5. 尾段 `sub_90CC30(..., *(state+4056+16), ..., 裝備清單, 1, "InterfaceLayer_ItemShop.cpp", "Process_CharFeature", 3615)` 重建 showroom 模型（`SHOWROOM_1` 字串）。
+
+**C→S 6012**（0x177C，附錄 B 5 個發送點 0x6DB7A0/0x714EF0/0x74C180/…）：**Capstone 驗證 payload=`[u32]` 4B**（Hex-Rays「2014B 緩衝」為 0x2010 stack frame 假象；`sub_6EE640`/`sub_70D480`/`sub_7112E0` 皆以引數 0 呼叫）＝自我裝備特徵請求〔推〕，6011 為其回應。
+
+### 9.10.2 ItemBag（快速背包）— 6039 flag==1 → `CInterfaceLayer_PopupItemBag`
+
+UI `ui_popup_itembag.bml`；vtable **slot 40 = `sub_7A1CA0`**（命令處理；slot 172 ProcessTCPPacket 為空實作，網路封包經上層轉發）。
+C→S **6061**＝開背包（`button_myitem`）、**6141**＝快速背包（`button_quickinventory`）。
+
+- **6039 `[u32 flag]`**：flag==1 → 兩處（ItemShop 層 `sub_6DBE60`、遊戲層 `sub_A6C560`，後者多讀 `[u16]`）將 **payload 原樣**（含 flag dword）轉發 ItemBag 控制項 slot160(0)；flag==0 → `T_MSG_FRIEND_007` 彈窗（§9.9 好友邀請）。
+- slot40 cmd **1** → `[u32 ×5]`：以第 2 個 u32（itemKey）比對節點 `node[2]`，`sub_7A6730` 刪除＋`sub_7A7060` 重建＝**單筆移除**。
+- slot40 cmd **0** → `sub_7A20F0`，再以首 dword 分 subkind：
+  - **subkind 1**：`sub_7A7690(this+54)` 清空背包 UI。
+  - **subkind 2**：**單筆道具 upsert**，逐欄：
+
+    | off | 型別 | 欄位 | 用途 |
+    |---|---|---|---|
+    | 0 | u32 | subkind=2 | |
+    | 4 | u16 | slot | 背包槽位（尾段 `sub_7A69D0`/`sub_7A3300` 更新該槽） |
+    | 6 | u32 | itemKey | 實例 key（節點去重/刪除依據） |
+    | 10 | u8 | ? | |
+    | 11 | u32 | itemID | 模板 id（圖示/名稱查詢） |
+    | 15 | u8 | kind | 9 → 不更新 UI；∈{1,2,5} → 組期限/選項文字 |
+    | 16 | u8 | periodKind | 0 → 無期限欄；1 → `[u16 剩餘][u8][u8]`（5B）；2 → `[u32]`（4B） |
+    | 16+ | … | （periodKind 決定變長） | |
+    | P+0 | u16 | part | 7 或 701..799 → `T_INFO_DATA_014(v99[36])`；801..899/−1 → 跳過；>0 → 逐 attr 文案（P＝period 區塊結束處） |
+    | P+2 | u32 | setFlag | !=0 → 套裝：前 2 筆 attr 拼 `"1%d%d%d%d"`（attrId/10、%10）→ 先刪同 key 再入 `this+51` 清單 |
+    | P+6 | u32 | attrCount | ≤12 |
+    | P+10 | | attrCount × 12B | `[u32 attrId][u32 value][u32 ?]` |
+    | 尾 | u8 | newFlag | ==3 → `this[117]++`（新道具計數） |
+    | 尾+1 | u8 | ? | |
+
+    選項 attrId → 文案（`value` 帶入 `sprintf`）：**0→`T_INFO_DATA_065`、1→154、2→083、3→172、4→068、5→077、6→090、7→111、8→087、9→053、10→067、11→059**；**20/21**（part==0 時）→ `T_INFO_DATA_058`/`T_INFO_DATA_184`；**957** → `T_INFO_DATA_614`。
+    期限文案：kind==1 且剩餘==−1 → 空白；==0 → `T_INFO_DATA_017`；>0 → `T_INFO_DATA_008`；periodKind==2 → `T_INFO_DATA_014`。文字中的 `"+-"` 序列會位移刪 `+`。
+  - **subkind 4**：`sub_7A33F0(this, this[112], this[113], this[112], 0)` 重建頁面。
+
+### 9.10.3 好友狀態 6340 欄位表（ItemShop 層副本 `sub_6DD880`，28B）
+
+`[15B 名字][u8 status@15][u8 online@16][u8 @17][u8 @18][u8 @19][u32 @20][u32 @24]`
+（大廳層副本 `sub_71BAF0` 記 32B，多讀尾段；@0 起同名比對）
+
+寫入好友記錄（`sub_5B71C0`，記錄 +8=名字）：**`@15→rec+23`（=渲染器 status byte）、`@16→rec+24`、`@17→rec+25`、`@18→rec+26`、`@19→rec+27`、`u32@20→rec+32`、`u32@24→rec+48`**。
+依 `status`（@15）分派：
+- **1 或 5** → `sub_5B71C0`：主清單 upsert（全欄位）。
+- **4** → `sub_5B7610`：先自主清單移除（`sub_5B7530`）→ 寫第二清單（僅 rec+23..+26）。
+- **其他** → `sub_5B7530`：自主清單依名字**刪除**。
+`online`（@16）與快取 `rec+16` 不符 → `T_MSG_FRIEND_016` 聊天提示（先決條件 `state+4816!=0`）。
+
+### 9.10.4 資源格式：道具 DB（`ItemShop.txt`）與髮型→道具ID 映射
+
+**道具資料庫載入 `sub_598190` @0x00598190**：以腳本/INI 解析器（`sub_9B5050`/`sub_9B49D0`）讀 **`ItemShop.txt`**，section/key `"ItemCode"`、`"item"`、`"item_text"`；記錄存入雙 std::map（`sub_5575C0` map1 / `sub_5575F0` map2）。
+**查詢 `sub_557630(itemDB, itemID, out)`**：map1 命中 → `qmemcpy(out, node+8, 176)`；未命中 → 查 map2（亦 176B）。即**道具記錄 = 176B**（宣告 `_DWORD[45]`）。已知欄位（dword 索引）：
+- **`rec[4]`（byte+16）＝18 槽位遮罩值**（0x20000→槽0、0x1→槽1、0x4→槽2…0x80000→槽17；見 §9.10.1 槽位對照）
+- **`rec[23]`（byte+92）＝分類**；6011 以 `!=4` 過濾第二容器
+- `rec[8]`/`rec[12]`：好友記錄另用（§9.10.3 為好友記錄，非道具記錄，勿混淆）
+
+**髮型→預設髮型道具ID `sub_8F5E60(type, gender)`**：`itemID = 52110000 + 10*idx + (gender==1 ? 2 : 1)`；idx：`type∈{1,12}→0`、`{2,13}→1`、`3..11→type−1`、`14..17→type+8`。例：type=14/gender男 → `52110222`。呼叫點：大廳 userinfo `this+772`（0x00770922 等）、showroom。
+
+### 9.10.5 資源格式：`customize\item\*.xml` 角色模型管線（`sub_9041E0` @0x009041E0）
+
+**檔名規則**（呼叫點 `sub_5E2830` 預載／`sub_665170`、`sub_677840`、`sub_6B0060`、`sub_7A8A30`、`sub_7D4820`(6158)、`sub_7DA260`）：
+- `c%d.xml` — %d = **characterType**：角色基底身體，一律以 slotMask=`0x2` 載入（§9.10.1 槽位表中「未用」的 0x2 即基底身體槽）
+- `d%d%d.xml` — (characterType, variant)：裝備清單含 **itemID/10 ∈ {221108, 221109}** 時改用（variant = itemID%10）＝變體身體（0x006B0060 分流）
+- `i%4d.xml` — %4d = **itemID**（如 `i330001.xml`）：每件裝備的附件模型，slotMask = **道具 DB `rec[4]`**（§9.10.4）
+
+**組裝流程**：`sub_904100(obj, key, …)` 重置 → `sub_905640(obj)` 清附件 → 基底 `sub_9041E0(obj, 0, "c%d.xml", 2)` → 逐件 `sub_9041E0(obj, itemID, "i%4d.xml", rec[4])` → `sub_905660(obj)` 完成組合 → `SHOWROOM_1` 場景顯示。
+**`sub_9041E0` 內部**：MSXML 解析器；路徑註冊表 160B/項（`this+1860` 表、`+1864` 計數、同路徑重載先刪）；`/root/channel` → `./object` → `./type` 節點；`.bml` 資源經資源管理器（`sub_B323E0`）解析；記錄 +0=itemID、+4=路徑、**+16=slotMask**（與道具 DB rec[4] 同偏移語義）。
+**靜態預載（`sub_5E2830`）**：`c2.xml`(2)、`i330001.xml`(0x1)、`i410201.xml`(0x4)、`i100201.xml`(0x8)、`i511301.xml`(0x10)——旗標皆單位元槽位遮罩，與 18 槽位表一致。
+**8503（PCBang 加成）同管線**：`sub_8996E0` 以 `this+240`(characterType) 載 `c%d.xml`＋贈品 itemID 逐件 `i%4d.xml`。
+
+
+**公會列表 `CInterfaceLayer_ClubList::sub_635580` @0x00635580（35 case）**：
+
+| opcode | handler | 提示 |
+|---|---|---|
+| 6441/6443 | `sub_637510`/`sub_6377A0` | 公會列表頁 |
+| **6446** | `sub_637AC0` @0x00637AC0 | 公會資訊條目（`text_clubname`/`T_INFO_CLUB_001`） |
+| 6451 | `sub_635C10` | `T_MSG_CLUB_001`（建立/搜尋結果） |
+| 6453/6457 | `sub_638D30`/`sub_6386E0` | `T_MSG_CLUB_043`/`T_MSG_CLUB_075` |
+| **6488** | `sub_6383C0` @0x006383C0 | `T_MSG_CLUB_006`（加入申請結果） |
+| 6508 | `sub_63DBE0` | `T_INFO_DATA_425/426` |
+| 6511/6513 | `sub_6361B0`/`sub_635F70` | `T_MSG_CLUB_056`/`T_MSG_CHAR_031` |
+
+**我的公會 `CInterfaceLayer_MyClub::sub_72F360` @0x0072F360（40 case）**：
+
+| opcode | handler | 提示 |
+|---|---|---|
+| 6166 | `sub_730B80` | 公會主頁 |
+| 6414/6420/6427/6429 | `sub_731620`/—/`sub_732D60`/`sub_732EC0` | `T_MSG_CLUB_024/025` |
+| 6446/6448/6453 | `sub_730C00`/`sub_732BC0`/`sub_732440` | `T_MSG_CLUB_043` |
+| 6457 | `sub_731EA0` | `T_MSG_CLUB_075/010` |
+| 6461 | `sub_7312C0` | 公會公告（`textrect_notice`） |
+| 6471/6493/6496 | `sub_7313F0`/`sub_7329C0`/`sub_730AC0` | 事件 |
+| **6491** | `sub_732570` @0x00732570 | 公會徽章 URL（`T_URL_EMBLEM_T`/`T_URL_EMBLEM_01`） |
+| **6504** | `sub_72FB50` @0x0072FB50 | **加入申請名單**（log `Process_ClubJoinList::btCount = %d`，源檔 `ClubMemberList.log`） |
+| 6506 | `sub_72FA70` | `T_MSG_CLUB_077` |
+| 10022 | `sub_73BFE0` | 喊叫（§9.5） |
+
+### 9.11 公會（Club）族 S→C 逐欄（分派器 `sub_635580` @0x00635580，逐行反編譯）
+
+分派器錨點：`sub_635580` case 0x1929→`sub_637510`、0x192B→`sub_6377A0`、0x192E→`sub_637AC0`、0x1933→`sub_635C10`、0x1935→`sub_638D30`、0x1939→`sub_6386E0`（鄰接 case：0x18A2→`sub_639290`、0x18A4→`sub_63CCB0`、0x18AA→`sub_63C850`、0x190E→`sub_638E70`、0x1958→`sub_6383C0`…）。
+
+| opcode | handler | payload（逐欄） | 用途 |
+|---|---|---|---|
+| **6441** | `sub_637510` @0x00637510 | `[u8 n]`×n`{[u32][char17][u32][u8 len][char15][u8][u8][u8][u8]}` ≈45B/筆＋`[u8 len][str]`→this+301 | **公會成員名單**（`sub_63F4A0` 清空→`sub_63F800` 重建 this+220 清單；⚠ Hex-Rays 掉 store，首 u32 疑為成員ID；尾字串存 this+301＝公告） |
+| **6443** | `sub_6377A0` @0x006377A0 | `[u8 n]`×n`{[u32][char17 name][u32][u8 len][str]}`＋`[u8 len][str]`→this+301 | **第二名單**（`sub_63F600` 清空→`sub_63FE00`/`sub_63F8C0` 重建 this+58 清單；this+59 非零→`sub_639B90(首筆+8)` 選中） |
+| **6446** | `sub_637AC0` @0x00637AC0 | `[u8 kind][u32 clubId→this+260][char17 clubName→this+264(=text_clubname)][u32→this+284][char15][u8][u32][u8][u8][u8][u8][u8 len][str][u8 len][str][u8][u8]`＋kind==1 時尾加 `[u32×5]` | **公會資訊**（char15 併入 T_INFO_CLUB_001 格式化；kind1 補充塊 v55/v60/v62/v74/v68） |
+| **6451** | `sub_635C10` @0x00635C10 | `[char15 name][u8 result]` | **入會/申請結果**：result 0=T_MSG_CLUB_001、1=002、2=（無訊息）、3=004、4=005；result 0/3/4 啟用 `button_myclub`＋layer45 顯示，0 另 `sub_639B90(this[65])` |
+| **6453** | `sub_638D30` @0x00638D30 | 無欄位讀取 | **被退會/解散通知**：T_MSG_CLUB_043 彈窗、`button_myclub` 停用、state+5715=0、`sub_5C0B00(+5716+132)`、`sub_63A850` |
+| **6457** | `sub_6386E0` @0x006386E0 | `[u8 kind]` | **公會狀態變更**：0=T_MSG_CLUB_075（離開；清 state+5715/5716/5720/5764、`sub_633CF0(0)`、state+4736∈{3,4} 時 900ms 延遲彈窗）／1=T_MSG_CLUB_010／2=T_MSG_CLUB_042（延遲2s）／3=T_MSG_CLUB_079／4=T_MSG_CLUB_080＋停用 `button_myclub`/`button_club_joincancel` |
+| **6009** | （先前輪已解，折入；r30 逐行補記） | `[u32 result][char15 name][16B oword][u32 clubId]` = **39B**（sub_A72440：a2+4=name15、a2+19=OWORD 16B、a2+35=clubId；result==0 彈窗路徑、==−41 帶尾 blob 201B、負值=錯誤表） | **入會回應/錯誤表**：−38/−37/−36/−35/−34/−32/−31→LEAGUE_012/020/019/018/017/016/015、−30→CLUB_041、−28/−27/−26→LEAGUE_014/013/012、−25/−24→LEAGUE_007/005、−23→MATCH_018、−22/−21→LEAGUE_006/001、−6→CHAR_010、−5/−4→T_TOUR_ENTER_ERROR_02/01(+[u32])、−3→CLUB_022、−2→LEAGUE_002、−1→MATCH_034 |
+
+**公會族 C→S 定案（r76，送出端逐行）**：
+
+| opcode | 送出端 | payload | 語義 |
+|---|---|---|---|
+| **6440** | `sub_639970` @0x00639970 | `[u32 clubId=*(this+63)][u8 kind][asciiz name]` | **公會清單/翻頁**：kind 0＝ClubList 層初始化（空名）、1/2＝滾輪上/下頁（名稱＝this+301 當前搜尋字串） |
+| **6444** | `CInterfaceLayer_ClubList::sub_634CD0` case3 | `[u8 len][asciiz name]` | **公會搜尋**（by 名稱）→ 6443 搜尋結果 |
+| **6450** | 建會視窗送出 @0x00440xxx | `[char17 name][u8 jointype][u8 len][asciiz url][u8 len][asciiz intro]` | **建會（r76 翻案，原「入會申請」誤讀）**：combo_jointype（1=公開/2=審核）＋textinput_url/intro 為證；名稱非法 → T_MSG_CLUB_029 彈窗不送 |
+| **6452** | `sub_634CD0` case2（flag!=0）/ `sub_733xxx` 副本 | 空 | **退會/離開** |
+| **6456** | `sub_639C80` @0x00639C80（ClubList case1）/ `sub_7338A0` @0x007338A0 | 空 | **我的公會資訊刷新** |
+
+附帶新解：**6740 (0x1A54)** 大廳分派器 `sub_6F4690` case → `sub_720C40` @0x00720C40：`[u32 n]`＋n>0 時 `[36B＝char17+char15+u8×4][u8]` → state+5864=n、36B→+5889、u8→+5925、flag@+5860=1（n==0→flag=0）。讀取端 `sub_646950`/`sub_647650`（gate `button_teamcreate_bottom`）/`sub_64A7E0`/`sub_6D3D00` — 組隊/建房前置記錄（形狀與 6446 同構；語義低信心）。
+
+### 9.12 郵件/信箱族逐欄（`CInterfaceLayer_PopupMailBox` vftable 0x109AF34，逐行反編譯）
+
+**UI 錨點**：vtable **slot 40** = `CInterfaceLayer_PopupMailBox::sub_7AB0D0` @0x007AB0D0（ProcessTCPPacket；本類同 PopupItemBag 為 slot40 例外）；按鈕分派 `sub_7AE380` @0x007AE380（`button_whole_choose`/`button_left`/`button_right`/`button_receive_gift`/`button_message_reply`/`button_stinvite_ok`/`button_stinvite_cancle`…）；郵件列表入 layer90：`sub_465FC0`→`sub_4627E0`（type1 每筆 **12×u32**、type2 每筆 5×u32，重建於 this+700/+703 基底）。信件三庫：state+1376（訊息）/+1380（禮物）/+1384（公會信）。
+
+**大廳入口 6767/6773（r26 折入→r40 翻案；lobby 層 handler 逐行）**：
+
+| opcode | handler | payload | 用途 |
+|---|---|---|---|
+| **6767** (0x1A6F；r40 翻案，原誤記 6735——**6735 客端無綁定**) | `sub_725010` @0x00725010 | `[u32]` | **==0 → 開 layer90（CInterfaceLayer_SpecialClothesShop 特殊服裝店）+ layer14/61**（UI cmd 1/5/3；非 0 忽略） |
+| **6741** | — | — | **S→C 無綁定**（r40 全分派器掃描：lobby/game 無 0x1A55 case）——r26「信箱清單」誤記全案更正如下 |
+| **6741 (C→S)** | `CInterfaceLayer_MySpecialTeam::sub_76D940` @0x0076D940 等 | **空 payload**（`sub_C6E600(6741,0,·)`） | **「我的特殊隊伍」頁面返回按鈕（button_icon_goback）通知**（r41 逐行；fire-and-forget，server 無需回應）。附錄 A.3 其餘 6735 發送點＝byte-scan 雜訊/其他 UI 回呼（0x6D2230 實發 6101） |
+| **6773** (0x1A75；r40 翻案，原誤記 6741) | `sub_725140` @0x00725140 | `[u32 type][u32 count]` + type==1: 筆×**12×u32**（wire→rec 順序 0,1,2,3,4,5,**8,6,9,7**,10,11）；type==2: 筆×**5×u32** | **特殊服裝店（layer90）清單批次下發**：`sub_465FC0`→`sub_4627E0` ingestion（type1 `sub_46BF20`→+2800 list、type2 `sub_46BFE0`→+2812 list；其他 type 忽略）→ **隨後 client 回 C→S 6065（空）ACK**。消費端 `sub_466B70`：rec[0]=itemID（`sub_557630` 查表，同 6140 items）、rec[2]!=1 → 可領過濾；`sub_466AD0`：rec[1]/rec[2] 比較。**layer90/layer36 類別實證（vftable slot40）**：layer90=`CInterfaceLayer_SpecialClothesShop`（0x107BD54→0x460E00）、layer36=`CInterfaceLayer_PopupMailBox`（0x109AF34→0x7AB0D0＝sub_7AB0D0 泵）——r28 以來「layer36 信箱層」標籤更正為信箱層 |
+
+**C→S（送出端逐行反編譯）**：
+
+| opcode | 送出端 | payload | 觸發 |
+|---|---|---|---|
+| **4001** | `sub_5E0FA0` @0x005E0FA0 / `sub_8043B0` @0x008043B0 | `[u32 targetIdx][u32 0]` = 8B（後者兩個 u32 皆 0） | 大廳好友視窗邀請（`sub_808DB0` 內，送後隱藏 `button_invite`/`button_teaminvite`；非 5 號房況時改送 8007）/房內（gate state+4824==1） |
+| **4005** | `sub_830090` @0x00830090 | `[char15 name]` | 房內玩家列表邀請（`sub_82DBC0`；記錄+66 名稱、stride 18） |
+| **4015** | `sub_A2C7F0` @0x00A2C7F0 | 空 | 遊戲層（gate state+4740==0 才送；語義低信心） |
+| **4017** | `sub_A48D70` @0x00A48D70 | `[char16 name]` | 遊戲內邀請（`sub_57B2B0(user,a2)` 用戶記錄+20 名稱） |
+| **4129** | `sub_693B40` case 119 | 空 | 遊戲中 'w' 快捷（gate dword_11B6900、state+4760!=2、state+4740==0） |
+| **4131** | `sub_A48EB0` case 4 | 空 | `CLogicLayer_Host` this+240 倒數歸零（主機週期觸發） |
+| **6307** | `sub_7AB0D0` case2 / `sub_7AE380` / `sub_7B0350` | `[u8 mailId]` | 開讀單封信（分頁當前 id） |
+| **6305** | `sub_7AB0D0` 訊息頁籤分支 @0x00453xxx（0x45xxx 層另一泵） | `[u32 id]`（庫 1376 記錄首 dword） | **訊息頁籤開信**（r75 定案；同 6307 語義、u32 欄；S→C 回 6306 內容） |
+| **6309** | `sub_7AE380`（`button_receive_gift`） | `[u32 id]`（庫 1380 記錄首 dword） | **領禮**（r75 定案；S→C 回 **5202** `[u32 flag][u32 id]`，flag==0 → slot160(7)＋旗標時回 6221） |
+| **6310** | `sub_7AE380`（`button_new_message` 撰寫→送出；公會佈告副本 `0x308xxx`/`0x400xxx`） | `[u8 kind][char15 to][char21 title][u16 len][char text[len]]`（308 副本 kind=1、456 副本 kind=0） | **寫信發送**（r75 定案；server 落庫＋收件人在線推 **6314**） |
+| **6316** | `sub_7AB0D0` case4 / `sub_7AE380` ×3 | **`[u8 a][u8 b][u8 sel]×n`**（a/b 前導 2B；n≤6 僅列非 255 勾選 id） | **刪除勾選信（r75 翻案，原「分頁列表請求」誤讀）**：三送出點全在 **`button_del_choice`** 分支；server 刪除後回 **6317**（subkind2 `[u8 2][u8 flag][u8 n]+ids`，flag 0=訊息庫/1=禮物庫） |
+| **6727** | `sub_7AB0D0` 公會信頁籤分支（同 6305 泵） | `[u32 id]`（庫 1384 記錄首 dword） | **公會邀請信開信**（r75 定案；S→C 載體 6728＝subkind6） |
+| **6729** | `sub_7AE380`（`button_stinvite_ok`） | `[char16]`＝this+1012 暫存名 | **公會邀請信回覆**（接受） |
+
+**S→C `sub_7AB0D0`（slot40 ProcessTCPPacket；a2=payload 首 byte subkind；subkind 0 走外層 else 分支）**：
+
+| subkind | payload（跟在 subkind 後） | 用途 |
+|---|---|---|
+| 0 | `[u8 id][u16 len][char text[len]]` | **純文字信**（文字→this+220；`sub_7B36A0(庫1376,id)`：+9→this+602、+24→this+632） |
+| 1 | `[u8 id][u16 len][char text[len]][u32×6][u32 n]`×n`{[u32 kind][u32 val]}` | **禮物信**（文字→this+521；f1→`sub_5E9BF0(this,f1,this+1028)`；kind20/21→this+269/270（僅 f5==0 時）、f5>=1 時 [kind,val] 全存 this+1096/1144；`sub_7B3980(庫1380,id)`：+9→this+617；啟用 `button_receive_gift`/`button_message_reply`） |
+| 2 | `[u8 flag][u8 n]`×n`[u8 id]` | **刪除信**：flag==1→禮物庫1380 逐 id `sub_7B34D0` 移除＋重繪庫1384（空→停用 receive_gift/message_reply/stinvite_ok）；flag==0→訊息庫1376 移除＋重繪（空→停用 message_reply） |
+| 3 | `[u8 sub]`（r40 逐行補完：0/1/2 三分支） | **信箱庫刷新＋自動開信**：sub==0→重繪**訊息庫1376** count＋啟用 `button_message_reply`；sub==1→重繪**禮物庫1380**＋reply 鈕＋**自動送 C→S 6307 [u8 禮物庫首筆 rec[0]]**（`sub_7B3A00(庫,0)`）；sub==2→重繪**公會信庫1384**＋顯示 `button_stinvite_ok/cancle`、停用 reply/close。觸發源＝**6314（→sub0）/6315（→sub1）** 的 layer36 slot160(3,val) 通知 |
+| 4 | `[u8 flag][u8 a][u8 b][6×u8]` = 9B（r42 逐行補 flag 前導） | **選取遮罩同步（無 S→C 載體！client 內部專用）**：flag!=0 → 過濾 255 → 送 C→S **6316 [a][b][sel×n]**。觸發源＝`CInterfaceLayer_Popup::sub_7856A0` 按鈕回呼（遮罩取 popup 狀態 v47+438..443 / +891..898）→ layer36 slot160(4)——**非網路直入**（r40 初判成立，本輪精確化） |
+| 5 | `[u32×8][u8]`＋（第4個 u32 ∉ {−1,3} 時）`[u32 g]`×g`{[u32][u16 m]×m{[u32 k]×k{[u32][u16][u16][u16][u32]}}}` | 大型結構（戰績/錦標賽板；v141/v148/v131/v145 陣列，僅存儲） |
+| 6 | `[u8 id][u32 a][u16 len][char text[len]]` | **公會邀請信**（id→this+253、文字→this+674；`sub_7B3C60(庫1384,id)`：+9→this+975、+24→this+990；啟用 `button_stinvite_ok`/`button_stinvite_cancle`、停用 reply/close）。**載體＝6728**（r41：ClubLobby 分派器 case 0x1A48→`sub_6503C0`→layer36 slot160(6)） |
+| 7 | `[u32]`（低 byte=id） | **領禮結果**（`sub_7B3980`+`sub_7B38A0` 重繪；`button_receive_gift` 停用；this+51 非零→上層 slot160(199,0,0)）。**載體＝5202**（r41：lobby 分派器 5202 直通 `sub_5E9320` [u32 flag][u32 a]，flag==0 → slot160(7,&a)；dword_11B6A1C!=0 → client 回 6221 空 fire-and-forget） |
+
+### 9.13 房間分派器殘餘 opcode 逐欄（A.2 掃描收尾，逐行反編譯）
+
+**HackShield 反外掛族**（T_MSG_HS_*；全域偵測旗標 `byte_11B13CC`；回應 C→S 6387 既有發送點 0x8D04B0/0xA67EC0）：
+
+| opcode | handler | payload | 用途 |
+|---|---|---|---|
+| **6381** | `sub_A2F3D0`（room） | 原封 blob（≤0x8010） | 入工作佇列 `dword_11B142C`（緩衝 [u32 1][u32 state+7276][blob][GameID@+32776] + SetEvent）；HS worker 解碼後回 **6387**。game 端 `sub_A67EC0`：`[u8 len][blob]` → `sub_C6C387` 解碼 → 直接回 **6387**＋T_MSG_HS_030（layer19 cmd8） |
+| **6222** | 內聯 @0x00A287F3 | （同 6383） | 與 6383 同構：依 (this+104)+12 選 layer 60(==16)/52(==128)/5 |
+| **6383** | `sub_A2F4D0`（room）/ `sub_A68290`（game，固定 layer62） | `[u32 code]` | 0x1C040→HS_023、0x1C041→HS_024、0x1C042→HS_025（cmd2）、0xE904000C/0xE904000E→HS_036（cmd4）；每例皆 `byte_11B13CC=1` |
+| **6390** | `sub_A2F650` | `[char15 name][u32 code]` | 114752→HS_023、114753→HS_024、114754→（無）、其他→HS_026（layer19） |
+| **6392** | `sub_A2F910` | `[char15 name]`（strlen>0） | layer19 popup T_MSG_HS_013（cmd13）＝偵測通知 |
+| **7043/7052/7063** | 共用 `sub_A2D2A0` | `[u32 code][char15 name]` = 19B | gate `byte_11B13CC!=1` 且 state+4740!=16；code==-3→T_MSG_HACK_001（帶 name）、否則 T_MSG_MATCH_002；this+957=1、+240f/+251f=0（踢除流程啟動） |
+
+**其他殘餘**：
+
+| opcode | handler | payload | 用途 |
+|---|---|---|---|
+| **7019** | `sub_A2DBC0` | `[u32 a][u32 b]` | **座位/隊伍槽位對（r68 機制定案）**：自我記錄（`sub_5807F0`）+32 決定 a/b 哪個是「我的目的地」（v11/v15 互換）→ `sub_A2DE50` gate（state+4760==1 特例座標）→ layer vt+80→`sub_5D75F0` 移動 avatar；音效 25/26（`sub_5DEF40`，依 v18 與 +32 選）；gate：state+4740 & 0x10（觀戰）忽略。**MVP 假設成立**：8499 half==1 廣播 [0][1]＝team 0/1 兩槽位，各客端自行選邊——中場換邊語義正確 |
+| **7071** | `sub_A2A940` | 空 | **防作弊統計挑戰**：收集自我記錄 14×u32(+52..+104)＋f32(profile+1224)＋**5×u32 雜湊**（`sub_5BA950`＝32-byte 旗標→1 u32 打包；rec+672 idx3/4、rec+736 idx0/1/2，送出序 h3/h4/h0/h1/h2）→ **C→S 7072** = **80B**（r32 逐行更正，原記 76B/4× 誤。MVP：8304 後廣播 7071、7072 驗收無回覆） |
+| **8014** | `sub_A3DF30` | `[u32][u32]` | `sub_5BCB70(state,1,v5,v6)`（旗標傳遞） |
+| **8017** | `sub_A3DEF0` | 空 | state+7304=1 |
+| **8431** | `sub_601100` | — | GroupBattle 表重算（`sub_8F5760`/`sub_6011D0(+44)`）＋layer2 slot160(10032) |
+| **8432** | `sub_A3DA70` | `[u32][u32]` | `sub_8F58F0(sub_44AF40(),_,v20)` 查表 → T_MSG_GROUPBATTLE_029 彈窗 |
+| **8433** | `sub_A29B20` | `[u32 kind]` | gate 全域 +4；表 +120 dword = (kind==2‖kind==4) |
+
+> **GroupBattle（公會戰）族語義定案（r55）**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`
+> （+6912 flag=1、+6916/+6920 進場參數緩存；Room 層 pump `sub_806050`→`sub_8429B0`、VSLobby
+> `sub_A82520`→`sub_AB42A0` 消費）；8017=空→`state+7304=1`（開 GroupBattle 介面觸發；
+> Room pump→`sub_842C80` 後重置）；8431=賽程表重算（`sub_8F5760` 表）＋layer2 cmd 10032；
+> 8432=[u32][u32]→`sub_8F58F0` 查表→T_MSG_GROUPBATTLE_029 彈窗；8433=[u32 kind]→表+120=
+> (kind==2‖kind==4)。MVP：五 op 具名 log（misc.ts「groupbattle」）。
+| **6059/6060** | `sub_A2FC10` | 原樣 | 轉發 layer13 slot160(5, payload, 1) |
+| **6082** | `sub_A2A0A0` | 空 | gate state+4740!=128 && (`dword_11B69A8`==0 ‖ `sub_A01000(dword_11B5ED8)`!=2) → layer5 slot160(58,0,0) |
+| **6084** | `sub_A3D320` | `[u32][u32]` | →state+4440/+4444（stored-only） |
+| **6086** | `sub_445920` | 無讀取 | 字串容器重置（清空暫存） |
+| **8450** | 內聯（case 246+8204） | 原樣 | layer vt+236 轉發（§9.8.1 已列） |
+
+### 9.13.1 A.2 房間分派器全量路由＋payload 補完（r45；Capstone selector 表逐位元組解析）
+
+**結構定案**：`sub_A28430` 為兩段式（尾端 `while(state+905 && state+996==0)` 封包 drain 迴圈）：
+1. **pre-pass**（gate `state+905 != 0`）：cmp 5552/5562 ＋ byte-selector 表 base **6199**（範圍 0..191）→ 跳轉表 `0xA297DC`。handled：**6199/6222/6381/6383/6390**；其餘 6200–6390 → 樹節點 `0xA28A4A` 續行。另 cmp 鏈：6758/6760/3514/1500–1503/8805/9303/9450/15005/15010 → **LABEL_53 轉發大廳分派器 `sub_5ECE70`**（layer 5/52/60 物件輪詢）；1004 → `sub_A37FD0`。
+2. **main pass**（gate `state+88*4 != 1`）：三張 byte-selector＋跳轉表＋顯式 cmp 樹——
+   - base **6017** 範圍 0..203：表 `0xA298E0`→`0xA298B4`；handled **6017/6030/6059/6060/6082/6084/6086/6110/6172/6220**，其餘 194 個 → `0xA29794` IGNORE
+   - base **7019** 範圍 0..52：表 `0xA299C4`→`0xA299AC`；handled **7019/7043/7052/7063/7071**，其餘 48 個 IGNORE
+   - base **8204** 範圍 0..246：表 `0xA29A28`→`0xA299FC`；handled **8204/8206/8252/8264/8280/8306/8405/8431/8433/8450**，其餘 237 個 IGNORE
+   - cmp 樹零散：7013/7073/7075/7102/7112/8006/8058/8014/8017/8064/8107/8202/8432/8433/8501/8715/8803/9158/9303/9500/9502/10022/10023/32100/3515/4002/4016/4018/4130/4132/5002/5032/5042/5046/5202/5552/5562/6036/6314/6315/6340/6392/1024/1501/3008/3012
+
+**vtbl 轉發對照（`CLogicLayer_GamePlayGround::vftable` @0x10ACF9C；base `CLogicLayer_Game` @0x10B00D4 對應 slot 多為空函式）**：
+5002→vt+264 `sub_97C940`、9158→vt+268 `sub_A3D700`、7052→vt+272 `sub_A2E090`、7043→vt+276 `sub_A2E5E0`、3012→vt+280 `sub_A2D540`、5202→vt+284 `sub_97C9A0`、6340→vt+288 `sub_97CA00`、6172→vt+292 `sub_97CA60`、6060→vt+300 `sub_A2FC90`、8202→vt+304 `sub_978AD0`、8252→vt+308 `sub_978AE0`、8204→vt+312 `sub_978AF0`、8206→vt+316 `sub_978B00`、8264→vt+320 `sub_978B10`、8803→vt+324 `sub_978B20`、6017→vt+328 `sub_982800`、4002→vt+332 `sub_982FE0`、6030→vt+336 `sub_9822F0`、8715→vt+340 `sub_A29D60`、6036→vt+432 `sub_984A30`。**base 類（0x10B00D4）slot82/83/84/108 = 空函式 `{;}`——6017/4002/6030/6036 僅 GamePlayGround 有實作**（r40「4002=空函式忽略」為 base impl 誤判，翻案如下）。
+
+**payload 補完（§9.13 未涵蓋者；「原封」＝handler 不讀欄位、整包轉發）**：
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **6017** (room 側) | `sub_982800` | `[u32 kind]`＋kind 分支變長 | kind switch（同 §9.3.2 大廳側形狀；GamePlayGround override） |
+| **6030** (room 側) | `sub_9822F0` | `[u32 n][n × char15 name]` | 名單逐筆 `sub_5A8980` 查找（補充 §9.3.2） |
+| **6036** | `sub_984A30` | — | 空函式＝no-op |
+| **4002** | `sub_982FE0` | `[u8 flag]` | **flag==0 → 全重置鏈**（vt+92 呼叫＋`sub_97E270`＋`sub_A38A50` gate→`this+976` 清理＋`this+1284=0`＋`sub_82F970`）；**r40「空函式忽略」翻案** |
+| **5002** (room 側) | `sub_97C940` | 原封 | → layer60 cmd0 |
+| **6059** | `sub_A2FC10` | 原封 | → getLayer(13) cmd5 |
+| **6060** | `sub_A2FC90` | 原封 | `state+128 = 4` 狀態切換＋layer5 |
+| **6082** | `sub_A2A0A0` | 原封 | state+4740 != 128 → UI 58 |
+| **6084** | `sub_A3D320` | `[u32][u32]` | → `state+4440/+4444` |
+| **6086** | inline @0x00A2918A | —（不讀） | 腳本 `call_straight_victory`（`flt_11BB31C..324`＋`dword_11BB334..33C`＋`sub_58BC10`）＝**直線勝利演出** |
+| **6172** (room 側) | `sub_97CA60` | 原封 | → layer60 cmd23 |
+| **6220** (room 側) | `sub_A3D3C0` | `[u32]` | → `state+3920`＋複製至 `+4056+216`；**大廳側 6220=`sub_6D5760` 商店事件（異義，見 A.1）** |
+| **7073** | `sub_A29DC0` | 原封 | → layer5 cmd69 |
+| **7075** | `sub_A29FD0` | `[u32]` | !=0 且 `sub_A38A50` → `sub_A15430`（刷新） |
+| **7102** | `sub_A2BBA0` | `[u32]` | ==0 → UI 重置（Command(4,0)×3＋Command(1,layer14)） |
+| **7112** | `sub_A2E1F0` | 原封 | → layer60/52/5 cmd42 |
+| **8006** | `sub_A2D860` | `[u32][u32][u32][u8@12]…` | 多欄位讀取後狀態處理（Hex-Rays 略讀，低信心） |
+| **8202** | `sub_978AD0` | 原封 | → vtbl+304（8204/8206/8252/8264/8803 同族 `sub_978AE0..B20` → vtbl+308/312/316/320/324） |
+| **8433** | `sub_A29B20` | `[u32]`（讀而未用） | `sub_8F5760` GroupBattle 查找 |
+| **8450** | sub-obj vt+236 | 原封 | getter `sub_A0DA50`＝getLayer(5) → layer5 slot59 |
+| **9303** (room 側) | `sub_A3DC90` | `[u32 kind]` | **kind==5 → layer5 cmd76**（強制離開 UI）；大廳側＝`sub_5FD2F0` 髒話檢舉（§9.5） |
+| **9500** | `sub_A40E70` | `[u32 a][char15 b][u32 c]` = **23B**（r67 Capstone：cursor 順序讀 4/15/4——舊記「19B blob＋欄位@19/@23」係 Hex-Rays 混淆，@19 的 4B 讀取即結尾） | 轉發 UI layer5 cmd 83（23B 結構 {u32,char15,u32}）；「比賽資訊」推測保留（渲染器未追） |
+| **9502** | `sub_A40CC0` | `[u32@0][char15@4][char15@19][u32@34][u32@38]` = **42B** | 組裝 {name15+u32} → layer cmd82 |
+| **32100** | `sub_A29BD0` | `[u32@0][u32@8]` | 重組為 **32101** → `sub_C6E600`→`sub_C6E650(32118,…)`＝send-fail 鏈（§Misc 32118 同族） |
+| **1024** | `sub_A2A170` | — | 空函式 no-op |
+| **1501** | `sub_A3D920` | `[u32][u32]` | → layer5 cmd73（8B） |
+| **3008** | `sub_A2D5E0` | `[i32 code][u32][u32]` | 錯誤碼（0/−21 分支） |
+| **3515** | `sub_A3DE30` | 原封 | state+7300 != −1 → layer5 cmd78 |
+| **4016** | `sub_A2E430` | `[u32][char15]…` | `sub_57B310` 名字查找 → `sub_53F550` |
+| **4018** | `sub_A2E2F0` | `[u32][char15]` | 查找 → `sub_53F550(…,0,0)`＋`sub_A388F0` |
+| **4130** | `sub_A382A0` | `[u32]` | → layer5 cmd45；0 → `sub_A387D0` 刷新 |
+| **4132** | `sub_A383B0` | `[u32 flag]` | !=0 → cmd48；==0 → layer72 cmd0＋interface 鏈 |
+| **5032** | `sub_A2F0A0` | 原封 | → cmd49（layer60/52/5 gate） |
+| **5042** | `sub_A2ACC0` | 原封 | mode128 → layer52 cmd52，否則 layer5 cmd52 |
+| **5046** | `sub_A2AD80` | 原封 | state+5332 gate → cmd54 |
+| **5552** | `sub_A37EE0` | `[u32]` | `clock()/1000` 時戳節點＋`sub_9ABB90`＝**延遲量測/計時註冊** |
+| **5562** | `sub_A2F1A0` | 原封 | mode gate → layer60 `sub_5F15E0` / layer62 |
+| **1004** | `sub_A37FD0` | `[i32 code]`（r61 訂正：僅 4B，Capstone 全函式無第二欄讀取——原 `[u32]` 為誤記） | **code −18/−19 → 重連**（`[ret+0x19C1]=1`(=6593)＋`sub_C6E5C0`＋清空重建；−18=`T_MSG_ENTH_001`@0x1088084、−19=`ENTH_002`@0x1088074，僅彈窗文字異） |
+
+**A.2 總結**：handled 集 ≈ 60 opcode（pre 5＋main 表 25＋cmp 樹 ~30）；**其餘 ~622 個落 `0xa29794` IGNORE**（含 8205、8207–8251、8253–8263、8265–8279、8281–8305、8307–8404、8406–8430、8434–8449、6018–6029、6031–6058、6061–6081、6083、6085、6087–6109、6111–6171、6173–6219、7020–7042、7044–7051、7053–7062、7064–7070）。MVP 已綁定的 A.2 範疇 opcode（6017/6030/6110/6199/6314/6315/7019/7071/76/201/8107/8064）全部有 handler 對照，零發明維持。
+
+### 9.14 大廳分派器殘餘 opcode 逐欄（A.3 掃描收尾，逐行反編譯）
+
+| opcode | handler | payload | 用途 |
+|---|---|---|---|
+| **5046** | `sub_5F0990` | `[u32][14×u32]` = 60B | state+5332=1；14 欄統計 → layer5 slot160(56) |
+| **5203** | `sub_5F4CC0` | `[u32×7]` = 28B | 活動/公告旗標批次：f0→state+6697、f2→+6699、f3→+6698＋NOTICE_008 banner（`sub_9ABC90(layer1+4, 5400, 7199, text, 1, 3600)`）、`dword_11B69D4`→+6701（r31：MVP 於 entry bundle 送全 0 七旗） |
+| **5504** | `sub_5F5F60` | `[u32 code]` | gate `dword_11B68EC`；code==-10 → T_MSG_GM_001（cmd3）＋this+172=1（GM 模式旗標） |
+| **6056** | `sub_5ECBA0` | `[u32][u32]` | T_MSG_LEVELUP_BONUS 格式化彈窗（升等獎勵） |
+| **6300** | `sub_5FC870` | `[u32 n]`×n`{[char15 name][u8 type][u8×2][u8][u8][u32][u32]}` = **28B/筆**（r28 逐行計數更正：15+5×u8+2×u32；原「32B」誤記） | **好友清單批次下發**：先 `sub_5B75F0`/`sub_5B7820` 清空重建；type==4→`sub_5B7610`（第二清單）、其他→`sub_5B71C0`（主清單；插入呼叫僅帶名字，其餘欄位暫存） |
+| **6315** | `sub_5EEA30` | `[u8 kind][char15 from][char21 title][u32 id]` = 41B | **新禮物通知**：組 0x30 記錄 → `sub_604340(state+1380 禮物清單, rec)`＋layer36 slot160(3,[1]) |
+| **6352** | `sub_5E9320` | `[u32 flag]` | flag==0 → layer36 slot160(7,[u32])；`dword_11B6A1C` → `sub_5E9460` |
+| **6751** | `sub_5FD5A0` | `[u32 n]`×n`{[u32×5]}` = 20B/筆 | → layer32 slot160(**10002**)（錦標賽/團體戰名單） |
+| **6753** | `sub_5FD970` | 原樣（wire len） | → layer32 slot160(**10003**, payload, len) 原樣轉發 |
+| **6877** | `sub_5EDC30` | — | **no-op stub**（`return a1`） |
+| **6901** | `sub_5FE6A0` | `[u32 kind]`＋kind2：`[u32 season][u32 step][u32 sub]`（sub==1 補 `[u32]`） | 事件獎勵彈窗：T_EVENT_REWARD_SEASON/STEP＋T_INFO_DATA_010；kind10/11 不開 layer19 |
+| **8302** | —（內聯） | — | 無 handler（忽略） |
+| **8306** | `sub_5EF0F0` | `[u32 kind][u32][u32 type]` | 事件看板：kind==130→`sub_5ECD30(this,type)`；type==32→…；T_EVENT_TYPE_ITEM/POINT/UNION_01/FSBALL 分類 |
+| **8309** | `sub_5FE0C0` | `[u32×8]` = 32B | T_EVENT_POPUP_COMP_%03d 選字串彈窗（比賽事件） |
+| **8313** | `sub_5EDAC0` | `[u32][u32]` | →state+6868/+6872（stored-only） |
+| **8352** | `sub_5EEF70` | 空 | T_MSG_HS_029（cmd1）＝HackShield 提示 |
+| **8713** | `sub_5F0850` | `[u16 n]`×n`{[u16 idx][u16 val]}` | 頻道表：init state+76..+190（7×u16=-1/0）＋byte+204=0；`state+76+2×idx = val`（r31：MVP 於 entry bundle 送 7 筆 idx0–6，val 0×4/-1×3） |
+| **8719** | `sub_5F51B0` | `[u32]` | memcpy(state+3924, payload, 4)（stored-only） |
+| **8725** | `sub_5EE440` | `[u8]` | state+5308 = 值 → vt slot31 刷新 |
+| **8727** | `sub_5EE6F0` | `[u8 kind][u32 v]` | 讀 state+5308（0/1 分支）→ vt slot32 刷新（與 8725 成對） |
+| **9445** | `sub_5FF820` | `[u32]` | `sub_5B9540(state, v4)`（好友/黑名單輔助） |
+
+### 9.14.1 C→S 覆蓋率稽核（r43 立表；r47 升級 7103/40001/1003/1023/6766/6812/7093 欄位級）
+
+稽核法：附錄 A（S→C 分派器 opcode）↔ §9 詳解 ↔ MVP handlers/builders 比對。
+**r49 更新**：S→C 詳解已達五大分派器全量（A.1.1 遊戲 87＋A.2 房間 ≈60＋A.3 大廳 62＋A.4 P2P 72＋觀戰 5）；
+MVP 實送 34 opcode 仍全數有 client 分派器綁定（零發明）。C→S 端（附錄 B 409 opcode）：
+**MVP 註冊 handler 共 98**（r77 import 程式計數核實：97 具名 key——room 35〔+5001 r77〕/misc 14〔−5001 佔位退役〕/tournament 24/auth 6〔含 12 與 32118〕/guild 5/**mailbox 8**〔r75 +6305/6309/6310/6727〕/**friend 5**〔6067+寫操作三兄弟 6335/6347/6349+6385〕＋router ALIVE 20000 echo 1；plain 握手 10/12 在 TcpSession 內部非 router 條目。歷史：r49 計 65、r52 計 89、r70 計 93、r73 計 93（mailbox 4）；
+r43 記 44 為當時較嚴口徑）。下表為高頻未解者的定性紀錄（部分欄位級資訊已於 r44–r47 補入）：
+
+| opcode | 呼叫點 | payload（r43 逐行） | 定性／MVP 處置 |
+|---|---|---|---|
+| **7103** | 17 | **`[u8 tabId][u8 flag]`（r47 解碼）** | **商城分頁開關狀態回報**（`sub_656CC0` 開商城＋`sub_7790E0` 切頁，2B/發；tab 0–4，flag=UI byte==0，組合依 `dword_11B69A8/11B69DC/11B6A38/11B6A58` 商城模式閘）；MVP 具名 log＋解碼 |
+| **6061/6101/6151** | 16/16/14 | 小 | 開背包/技能店/排名視窗請求；MVP 具名 log（misc.ts） |
+| **40001** | 11 | **`[u32 1/2/3][u32 arg][u32 −1]` = 12B（r50 三站交叉定案）** | 反外掛/launcher 外部通道：首欄＝子命令 1/2/3，第二欄＝呼叫端參數，尾欄恆 −1；log-and-ignore |
+| **6428/6445** | 10/4 | — | club 清單翻頁對（`sub_65E250` 同站雙發）；MVP 具名 log |
+| **1003/1023** | 9/9 | 1003=`[16B][u32][char21]`、1023=`[u32][char21]`（**r50 多站交叉確認**：2/3 呼叫點逐欄吻合） | 登入系列（1031 同站）；**MVP 自 r24 起真處理**（auth.ts 1003=246B/1023=230B → 1004＋1497；r43 表誤標 log-and-ignore，r49 訂正） |
+| **5001** | 8 | `[u32 kind(0/2/3)][u32 len][asciiz 指令]` | **ClubLobby 斜線指令**（`//` 前綴 → `sub_5E8D70`，字串經 `sub_585E40` 過濾）；MVP 具名 log＋解碼 |
+| **6766/6812/7093** | 8/8/8 | 6812=**空 payload**；**7093＝就緒/請求旗標族（r50 三站訂正：`[u32 1]` 4B（sub_823C60 UI）與 `[u16 1]` 2B（room 週期 tick sub_808DB0）變體，值皆 1——r47「含 float」係 Hex-Rays 變數重用誤讀）**；6766=師徒 UI 觸發（gate `state+2370=1`，`T_MSG_MENTOR_001` 同站） | 商城/活動 UI 互動；log-and-ignore |
+| **6073** | 7 | 小 | 房間內小型操作族；MVP 具名 log |
+| **8043** | 7 | 16B0＋23B blob＋u32(this+500)＋u32(視窗) = 47B | **創角流程**（`sub_668200` CreateChar_Special1）；MVP 跳過創角（1004 直進大廳）→ log |
+| **6335/6347/6349** | 6/6/6 | — | **r73 起真 handler**（寫操作三兄弟：加好友/黑名單/刪除，§9.9；friend_edges 落庫＋對端推送） |
+| **6221** | 1 | 空 | fire-and-forget 探測（client 只送不收）；MVP 具名 log |
+| **6385** | 5 | 空 | 名單重整請求 → **r73 起真 handler**（回 6300+8322+6302 禮物庫） |
+| **5318** | — | — | 心跳（§ Misc）；router fallback log |
+
+通用規則：router 對未註冊 opcode 已輸出 `[router] opcode N ... no handler` log（r23 起）；
+r43 新增 `miscHandlers()` 具名 log 群（misc.ts，test-misc 斷言零回幀）。
+
+### 9.14.2 A.3 大廳分派器全量路由＋payload 補完（r46；Capstone selector 表逐位元組解析）
+
+**結構定案**：`sub_5ECE70`（0x005ECE70–0x005F0CD0）＝cmp 樹（39 葉）＋三張 byte-selector／跳轉表＋default `0x5ed759`（忽略）：
+- **T5032** base 5032 範圍 5032–5205（selector `0x5ed780`→表 `0x5ed760`）：5032/5034/5046/5051/5202/5203/5205
+- **T6758** base 6758 範圍 6758–6901（selector `0x5ed848`→表 `0x5ed830`）：6758/6760/6762/6877/6901
+- **T8302** base 8302 範圍 8302–8551（selector `0x5ed908`→表 `0x5ed8d8`）：8302/8304/8306/8309/8313/8322/8352/8497/8498/8500/8551
+
+**handled 共 62**（A.3 舊表 55 中 6084/8805 實為 **DEFAULT-ignore**；新列 7 case：**1503/3016/3514/3515/5314/6122/6757**）。A.2 房間分派器 pre-pass 轉發的 3514/1500–1503/6758/6760/8805/9303/9450/15005/15010 均歸此處。
+
+| opcode | handler | payload | 說明 |
+|---|---|---|---|
+| **1004** | `sub_5F0CD0` | `[i32 code]` | −18→`T_MSG_ENTH_001`＋`sub_C6E5C0` 斷線、−19→`ENTH_002`、其他→`T_MSG_MENTOR_003` 族（r61：與 room 1004 完全同構——同 `[ret+0x19C1]=1`＋`sub_C6E5C0`＋4B 讀取） |
+| **1302** | `sub_5F5080` | — | **no-op**（`return a1`） |
+| 1501 | `sub_602840` | `[u32]` | `T_MSG_NET_048` 彈窗＋`sub_5E0F20(…,1)`（網路錯誤） |
+| 1502 | `sub_602DA0` | `[u32]` | `T_MSG_ENTH_012` 彈窗 |
+| **1503/3016** | `sub_602ED0`（共用） | — | `T_MSG_ENTH_013` 彈窗＋`sub_784EB0/784FF0/788350` 視窗鏈；**3016 同 handler（新列）** |
+| **3514** | inline @0x005EDA10 | — | `sub_44AF40()+16=−1、+24/28/32=0` 重置＋`sub_8B3350`——**A.2 轉發 3514 的真歸屬（錦標賽狀態重置）** |
+| **3515** | `sub_602980` | `[u32]` | 讀 1 u32 |
+| **5314** | `sub_601480` | `[u32 type 1..9][u32 p1][u32 p2][u32 p3][char33@16][char15@49][char15@64][char15@79]` = **94B**（r67 Capstone：cursor 順序讀 4/4/4/4/33/15/15/15；Hex-Rays「v92 重讀 a2+16」＝變數重用陷阱） | **type 分派事件公告**：type=u32@0（−1 後 1..9，jump 表 0x601e18 九 case），各 case 以 `sub_8F58F0`（＝8432 同款賽程表查詢）＋per-type 格式串組 UI 字串——賽事/活動公告族定案（欄序舊記正確） |
+| 5032/10023/10024 | `sub_5F1FE0`/`sub_5F1830`/`sub_5F1BF0` | （§9.5 已載） | SHOUT/大喇叭族 |
+| 5034 | `sub_5F6620` | `[u32][u32]…` | `T_MSG_SHOUT_008/010/011/012` 彈窗族 |
+| 5046 | `sub_5F0990` | `[u32][u32@+4][u32@+8]…` | 頻道/清單處理 |
+| 5051 | `sub_5F0610` | `[u32×6]` = 24B | gate `a[5]==−1 && a[1]>=a[2]` |
+| 5202 | `sub_5F1330` | （§9.13 載體已載） | `T_MSG_CLUB_064` 字串組裝 |
+| 5203 | `sub_5F4CC0` | （r38 已載 1+301N） | `T_MSG_NOTICE_008` 公告 |
+| 5205 | `sub_5F50A0` | `[u32]` | !=0 → `sub_5B8D00(…,1)` |
+| 5504 | `sub_5F5F60` | `[i32]` | ==−10 → `T_MSG_GM_001` 彈窗（GM 廣播） |
+| **5552** | `sub_5E7E20` | `[u32]` | `sub_9ABB90(node+4, v)`＝**延遲量測節點（同 room 5552 `sub_A37EE0`）** |
+| 5562 | `sub_5F15E0` | `[u32 a][u32 b][u32 c]` | `T_INFO_SYS_001` 彈窗 |
+| 6056 | `sub_5ECBA0` | `[u32][u32]…` | `T_MSG_LEVELUP_BONUS` 彈窗（升等獎勵） |
+| 6077 | `sub_5F5110` | `[u32 x][u32 a][u32 b]`（§9.2 已載） | 大廳側實作＝`memcpy(state+2496, a2+8, 4)`（b@8→+2496）——與 §9.2 交叉一致 |
+| 6084/8805 | — | — | **DEFAULT-ignore（A.3 舊表訂正）** |
+| **6110**（大廳側） | `sub_5F4120` | `[char15 name@0][u32@15][u32@19][u32@23][u32@27]…` | `memcpy(state+4057, a2, 15)`＝**自我 GameID**；與遊戲側 `sub_A2A7F0`（@15→state+4236）同 wire 異消費，欄位互補無衝突 |
+| **6122**（大廳側） | `sub_5E9510` | `[u32]` | `T_MSG_ERROR_001` 彈窗＋**重組 C→S 6081**→32118 fail 鏈（遊戲側 `sub_A71A60`＝layer62 slot172 公會轉發，雙側異義） |
+| 6300 | `sub_5FC870` | `[u32 n]`＋n×`[char15][u8]…` | 房間列表重建（`sub_5B75F0`/`sub_5B7820` 清表；rec 詳解 §9.9.1） |
+| 6315 | `sub_5EEA30` | **`[u8 kind][char15 sender][char21 title][u32 id]` = 41B（r49 Capstone 訂正：讀取遊標止於 +41，無第五欄——r46 行把遊標終點誤標為 `u32@41`；Hex-Rays `v13=0` 為本地 init 非 wire 欄）** | 禮物/新信 notify → `state+1380` 節點（kind@0/id@4/sender@9/title@24）＋layer36 cmd3(sub=1)；**MVP `build6315` 41B 正確** |
+| 6352 | `sub_5E9320` | `[u32][u32]` | → `sub_5E9460`（既有錨點） |
+| 6381 | `sub_5F8090` | 原封 blob | `memcpy(buf+8, Src, len)` → HS 佇列（同 room 6381） |
+| 6383 | `sub_5F8190` | `[u32 code]` | 114752/53/54→HS_023/024/025、>0x1C042→HS_036（同族） |
+| 6751 | `sub_5FD5A0` | `[u32][u32][u32]…` 變走 | 好友/社群處理 |
+| 6753 | `sub_5FD970` | 原封 blob | `memcpy(v8, Src, len)`；兄弟函式＝C→S **6756** 重組＋32118 |
+| **6757** | `sub_5FDB60` | `[u32@8][u32@12]` | 讀 +8/+12 兩 u32（新列） |
+| 6758/6760/6762 | `sub_5EDC50`/`sub_5EDFA0`/`sub_5EE1E0` | （r39 已載） |  |
+| 6877 | `sub_5EDC30` | `[u32]…` | 兄弟函式＝C→S **6876**＋32118 |
+| 6901 | `sub_5FE6A0` | `[u32 kind]`＋kind 2/3/4/5/7 變長 | 事件獎勵彈窗（`T_EVENT_REWARD_SEASON/STEP/PEROID`） |
+| 8280 | `sub_5EE800` | — | `T_MSG_NET_045` 彈窗＋大廳刷新（`sub_5F94C0`/`sub_5FFF40`） |
+| 8302 | `sub_5EEF90` | `[u32]` | → `sub_5B89D0` 包裝 |
+| 8304 | `sub_5EEFA0` | `[u32 a][u32 b][u32 c]` | → `sub_5B89D0(a,b,c,0,0,0)`——r66 訂正＝**遊戲內事件記錄 push**（upsert 事件表；kind=b 查值 c 顯示彈窗），「比賽週期 key」誤名 |
+| 8306/8309/8313 | `sub_5EF0F0`/`sub_5FE0C0`/`sub_5EDAC0` | 8313 兄弟＝C→S **6876** | 事件獎勵族 |
+| 8322 | `sub_5EECB0` | （§9.9 已載區間表） |  |
+| 8352 | `sub_5EEF70` | — | `T_MSG_HS_029` 彈窗（無 payload） |
+| 8497/8498/8500 | `sub_5EEEE0`/`sub_5EEDF0`/`sub_5EEC50` | （r37 已載 [u8]/24B/[u32]） |  |
+| 8551 | `sub_5EE900` | `[u32 a][u32 b][u32 c][u32 d]` = 16B | a!=−1 → `sub_5B8FA0` |
+| 8713 | `sub_5F0850` | （Misc 已載 [u16 n]{[u16][u16]}） |  |
+| **8719** | `sub_5F51B0` | `[u32]` | `memcpy(state+3924, a2, 4)` |
+| **8725** | `sub_5EE440` | `[u32]` | → `state+5308` |
+| 8727 | `sub_5EE6F0` | `[u32]` |  |
+| **9366** | `sub_5FBEB0` | 原封 | → layer82 cmd **10001**（公告 UI 轉發） |
+| 9445 | `sub_5FF820` | `[u32]` | → `sub_5B9540` |
+| 9450 | `sub_602930` | （A.3 字串） | `T_MSG_NOTICE_014` |
+| **15005** | `sub_5F4290` | `[u16/u32 混合走讀]` | `sub_603650` 視窗＋`sub_AD6210` 清表 → **公會視窗清單重建** |
+| **15006/15010** | `sub_5F4800`/`sub_5F4970` | — | `sub_AD64B0`/`sub_AD4F00`、`sub_AD6340` ＋ `sub_5F4B70` 刷新（公會視窗族） |
+
+**大廳 DEFAULT**：其餘所有 opcode → `0x5ed759` 忽略。**MVP 關聯**：entry bundle 的 6077/6110/5203/6315 大廳側消費全數有 handler 對照（6077=b@8→+2496、6110=name@0→+4057、6315=41B——r49 Capstone 訂正）；零發明維持。
+
+### 9.15 遊戲分派器殘餘 opcode 逐欄（A.1.1 掃描收尾，逐行反編譯）
+
+| opcode | handler | payload | 用途 |
+|---|---|---|---|
+| **5002** | `sub_A68840` | 同 §9.5 房間格式 | 遊戲中聊天（房間 `sub_819DD0` 同構） |
+| **5051** | `sub_A71AC0` | `[u32 code]`＋（後續文字） | code==-2 → 彈窗；含 SYSTEMTIME → 聊天捲動（公告） |
+| **5552** | `sub_A68700` | `[u32 a][u32 b]` = 8B | layer1 計時器同步：`sub_9ABB90(timer, a)`；b==1 → timer+16=1 |
+| **5562** | `sub_A687F0` | 原樣 | → `sub_5F15E0(layer62, payload, len)`（T_INFO_SYS_001 廣播轉發，與大廳同構） |
+| **6122** | `sub_A71A60` | 原樣 | → layer62 **slot172**(6122, payload, len)（公會視窗轉發） |
+| **6140** | `sub_A65D30`（log `Process_ChangeItemInfoApply`） | `[u32 userIdx][u32 slotKey][char15 name][u32 rec1][u32 charType][u32 pos][u32 itemN]`＋N×`[u32 itemID]`＋`[u32 pcbangItemType][u32 pcbangItemID]` = **47+4N bytes（r39 翻案，原記 35B 係漏讀尾段）** | **遊戲內玩家加入/更新**：name==state+4057 → `sub_5806E0` 建自己記錄；否則 `sub_579380(slotKey, userIdx, 64, 0)`。欄位：rec1→記錄[1]、charType→記錄[167]＋新記錄 `sub_53A4F0(actor,·)`、pos 新記錄以 f32 座標套用（`sub_53A0C0`）/更新路徑 /100.0（`sub_904140`）；itemN×itemID→UI `sub_557630` 逐件；PCBang 對 → `sub_8F5E60`（同 9111 尾對）。MVP：N=0 全 0 |
+| **6311** | `sub_A65C40` | 原樣 | → layer34 slot160(0, payload, len)（好友層轉發） |
+| **6336** | `sub_A665F0` | `[char15 name]` | `sub_5B7530(state, name)`＋彈窗（好友移除通知） |
+| **6344/6346** | `sub_A672D0`/`sub_A679D0` | `[char15 name][u8 kind]`（kind==2 帶後續 byte） | 遊戲內好友狀態更新（6340 兄弟，kind 分流） |
+| **6348** | `sub_A670C0` | `[char15 name]` | `sub_5B7530`＋彈窗（好友刪除） |
+| **6350** | `sub_A677C0` | `[char15 name]` | **`sub_5B7840`(state, name)**＋彈窗（好友加入） |
+| **7420** | `sub_A6C3C0` | 原樣 | → layer32 slot160(2, payload, len)＋`sub_86DE20`（錦標賽 cmd2） |
+| **7422** | `sub_A6C490` | 原樣 | → layer32 slot160(1, payload, len)（錦標賽 cmd1） |
+| **8072** | `sub_A74120` | `[char16][u16 @16]` = 18B | state+6745=1；`sub_68E9F0()+32`←char16、+48←u16 — **組隊記錄下發**（對應 6740 旗標；r33 MVP：進場 unicast own team=`Team{n}`+u16 team，欄位語義低信心） |
+| **9135** | `sub_A6D4D0` | `[u32 userIdx][f32 x]` = **8B**（r33 逐行：僅讀 2 欄） | 玩家座標更新（self→`byte_11B6A98` 時 idx+=10000；`sub_57B2B0` 取記錄；座標 setter vt+200(f)+196(f,f,f)。MVP：進場 bundle 帶 [i][0.0]） |
+| **9136** | `sub_A6D750` | `[u8 kind][u32 userIdx]…` | kind==2→`sub_A70710` 批次；否則單人（layer62） |
+| **9141** | `sub_A6E4D0` | `[u32 userIdx][u32 animState][u32 animSub(u8)][u32 posX][u32 posY]` = 20B | 玩家狀態塊：posX/posY→`sub_52D0E0(rec+40, x, y)` 位置對；animState/animSub→`vt+504(rec+40, a, u8(b), 0)` 動作狀態＋子狀態（r39 逐行）；self→+10000 同 9135 |
+| **9142** | `sub_A71950` | `[u32 userIdx][u32 a][u32 b][u32 c][u32 d]` = 20B | →`sub_913140(rec,a,b,0)`＋`sub_913210(rec,c,d,1)`（VS 角色狀態，9111 log 欄位；r33 MVP 進場帶 0） |
+| **9171** | `sub_A695A0` | `[u32 n]`×n`{[u32 id][u32 len][data]}` | 資料下載清單（quest/script blob） |
+| **9177** | `sub_A697B0` | 同構 blob 清單 | 同上（小計數版） |
+| **9191** | `sub_A72240` | 空 | `sub_A5D220(1)`＋layer63 顯示＋`sub_A5D530(1)`（小遊戲結算層） |
+| **9259** | `sub_A642D0` | `[u32 state][u32][u32 curUserNum]` = 12B | log `StageInfo:iMyMiniGameState %d iCurUserNum %d`（小遊戲舞台狀態） |
+| **9310** | `sub_A63EB0` | `[u32 v]` | log `RoundDetailState: %d`；global(sub_A74D10)+24=v＋layer65 `sub_AE2EF0`（問答回合狀態） |
+| **9313** | `sub_A64010` | `[u32 iResult][u32 iResultType]` = 8B | log `QuestionResult`；self(+2624)==1 → `sub_AE3D40(1/2)`（答題結果） |
+| **9314** | `sub_A63F70` | `[u32 v]`（≤5） | `sub_AE49C0(layer65, v)`；v!=0 → layer(+24) cmd47（回合進行） |
+| **9316** | `sub_A63880` | `[u32 v]` | v==0 → global+24=4；layer65：v≥3→`sub_AE2A80(9)` 否則 (8)＋`sub_AE46B0(v)` |
+| **9322** | `sub_A6D930` | 空 | 小遊戲 self 結束：`sub_AE1C20(layer65, 5, 0)`＋旗標 +12/+13=1 |
+| **9326** | `sub_A6DC20` | `[u32 userIdx]` | `sub_57B2B0` 取記錄；self→`AE1C20(8,0)`（他人結束 7） |
+| **9327** | `sub_A6D6C0` | `[f32][f32]` = 8B | `sub_AE0BF0(mgr, v5, v6)`＋layer62（座標/分數浮點） |
+| **9330** | `sub_A62EB0` | `[u32 mode][u32 v]` = 8B | `sub_AE4650(layer65, …, 1/2)`（UI 模式切換） |
+| **9332** | `sub_A63340` | `[u32 mode][u32][u32 v]` = 12B | 同 9330（三 dword 變體） |
+| **9334** | `sub_A62F60` | `[u32 total][u32 now]` = 8B | log `CaughtCount total : %d, now : %d`（抓捕計數） |
+| **15012** | `sub_A6FAA0` | `[u32 kind]`＋kind0：`[u16][4B][u16]` | 公告格式化彈窗（`sub_603650` 字串表） |
+| **15014** | `sub_A6EDE0` | `[u16 n]`×n`{[u16 idx][u32][u16]}` = 8B/筆 | gate `dword_11B680C`；重建 0x58 記錄清單（`sub_AD7150`） |
+| **15016** | `sub_A6EBF0` | `[u32 key][u16 v]` = 6B | `sub_5CA900` 找記錄 → `sub_AD7D80(..., v, rec)`（單筆更新） |
+| **15402** | `sub_A723B0` | 原樣 | → layer51 `sub_6317E0`（gate `sub_633310`）＝公會/喊叫流轉發 |
+| **32106** | `sub_A701B0` | `[u32 flag]` | layer62 slot156(`"[cheat] Quest Cheat OK!!/Failed!!"`) — **任務作弊驗證回應** |
+
+> layer65 = 小遊戲/問答層（9310/9313/9314/9316/9322/9326/9330/9332/9334 全落此層）；9230–9256 主區塊見 §9.8.1。
+
+## 10. P2P 即時對戰層（ENet / RakNet）
+
+### 10.1 傳輸
+
+- 靜態連結 **RakNet**（RakPeer/RakClientInterface/RakServerInterface、RakNetTransport 等 RTTI 齊全）與 **ENet**。
+- 包裝類：`FSP2PNetPlugin`（0xC6F9A0）、`FSP2PNetEnetClient/Server`、`FSP2PNetRaknet/RaknetServer`（虛表 0x10C2024 附近）。
+- ENet 傳送（`IFSP2PNetClient::Send = sub_C6FB40` @0x00C6FB40）：payload 前**加 1 byte 0xD1**，經 `enet_peer_send(peer, channel 0, packet)` 送出。
+- **ENet channel 0 為實際使用通道**（r53 訂正：`sub_C75450`＝enet_peer_send(peer, channel, packet)；
+  client `sub_C6FB40`／server `sub_C6FF70`/`sub_C70010` 呼叫處 channel 均為 **0**；connect
+  `sub_C704E0`＝`enet_host_connect(host, addr, 2)`＝channelCount **2**——原記「channel 3」係 r36
+  初讀誤解）。0xD1 為唯一發送前綴、0xD2 接收端保留變體、0xD3/0xD4 不存在（ping/斷線走 ENet 事件層，
+  見 §1.4 r53 定案）。RakNet 送出（`sub_C70CE0`）同樣 prepend **0xD1(−47)** 並用
+  PacketPriority 3/3（`*(u32*)(peer+24)==5` 之 peer 過濾 = ENET_PEER_STATE_CONNECTED）。
+- 連線建立：`sub_C74500` @0x00C74500（socket buffer 管理，u16 上限 0x7FFF 個 340-byte 槽）。
+- 埠：DEVM XML `host_config/host_port`（host 端 UDP）、`client_option/client_port`（client 端綁定）。
+
+### 10.2 應用層封包
+
+P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 packetNum：
+1000–1304（角色/球/回合同步，72 個已命名 handler）、5014/5015、6612–6633、6660、6702–6705、20005（P2P ALIVE）。
+
+接收路徑：`sub_A4BDA0` @0x00A4BDA0 → `CPacketDecomposer` 驗 checksum → `sub_A4BE60` 分派。
+
+**逐欄（`sub_A4BE60` handler 反編譯；reader：`sub_C6F0E0`=u32、`sub_C6F140`=f32、`sub_C6F1A0`=字串、`sub_C6F260`/`sub_C6F320`=u32/8B；writer：`C6F680`/`C6F5C0`/`C6F800`/`C6F780`/`C6F880` 對應）**：
+
+多數 1000–1304 handler 為 **host 轉發模板**：讀入欄位 → 以 `CPacketComposer` 原樣重組 → 廣播給其他 peer（gate `dword_11B6A68`/`dword_11B696C` = 轉發啟用）。實際解出：
+
+| opcode | payload（轉發欄位） | 內容 |
+|---|---|---|
+| 1000 | `[u32 key][string][u32×3]` | 玩家登錄轉發（`sub_A5B4A0(key)` 對照本地清單） |
+| 1001 | `[u32×3][f32×3]` | 玩家狀態轉發 |
+| 1003 | `[u32×4][f32×6+]` | 玩家完整狀態轉發 |
+| 1015 | `[u32×3][f32×2]` | 狀態轉發（gate 11B6A68） |
+| 1016 | `[u32×4][f32×3][string][u32]` | 帶名稱的狀態轉發 |
+| 1021 | `[u32×4][f32×5+]` | 位置/速度轉發 |
+| 1022 | `[u32×4][f32×3]` | 位置轉發 |
+| 1023 | `[u32×3][f32×3]` | 位置轉發（小） |
+| **20005** | `[u32 peerVal]` → 回 `[u32 counter][u32 peerVal]` | **P2P ALIVE**：`(this+39)++ % 50000` 與 peer 值互換（client↔host 活性偵測） |
+
+**足球對戰狀態機（`CLogicLayer_Host` 權威端，host 判定後廣播）**：
+
+| opcode | payload | 內容 |
+|---|---|---|
+| **6702** | `[u32×4][string]` | 開球/持球權轉移：重置 this+132/+136、`dword_11B65C0=2`；守門檢查 `dword_11B6084!=1`→"State Wrong: %d"、計時 `this+192<=0 && +264==0`→"Time Wrong: %d"；比數 "Home: %d , Away: %d!!"、"Ready LoseBall" |
+| **6703** | `[u32][u32]` | **射門請求**：gate `this+192>0 && +264!=0 && this+100==0` → "Goal Reqest..!!"（byte_11B6081=1）；否則 "Goal Blocked..!!" |
+| **6704** | `[u32×3]` | **進球確認投票**：`++this+228 == dword_11B608C`（門檻）→ this+224=1、+233=1（進入下一階段）、+252=`sub_A58F70` |
+| **6705** | `[u32]` | 未開賽守門：`this+233==0` → "Game didn't started yet." 彈窗＋狀態機 `dword_11B6084=4`（強制離開） |
+
+> **r48 補完**：全 72 個 handler 以前導 reader-run 逐行抽取（reader：C6F0E0=u32、C6F140=f32、
+> C6F1A0=字串、C6F260=u32v、C6F320=8B；碰到首個 writer（C6F680 族）或 send（sub_A57890）即止），
+> **r56 訂正：u32v＝普通 u32**——`sub_C6F200` 與 `sub_C6F260` Capstone 逐指令相同（guard `sub_C6EEF0`
+> →讀 `this+cursor+4` u32→memcpy 4B→cursor+=4），係同一 helper 的重複編譯副本；表中 `u32v` 一律讀作 `u32`。
+> payload 級對照如下。**前導即完整 payload**——轉發模板＝逐欄讀入後逐欄寫回原 opcode 重送。
+
+**全量 payload 對照（72 op；「→NOP」＝讀後僅落本地狀態、不重送）**：
+
+| opcode | payload（前導 reader-run） | 備註 |
+|---|---|---|
+| 1000 | `[u32v][str]` | 玩家登錄（§10.2 原表） |
+| 1001 | `[u32×3][f32×3]` |  |
+| 1003 | `[u32×4][8B][f32×8][u32]` | 完整狀態 |
+| 1004 | `[u32×3][f32×2]` |  |
+| 1007 | `[u32×3][f32×3][str][u32×5]` |  |
+| 1008 | `[u32×7][f32×8][8B]` |  |
+| 1009 | `[u32×5][f32×2][u32×5]` |  |
+| 1011 | `[u32×4][f32×5][u32×4]` |  |
+| 1012 | `[u32×4][f32×2][u32×6]` |  |
+| 1013 | `[u32×4][f32×2][u32×4]` |  |
+| 1015 | `[u32×3][f32×2]` | gate `dword_11B6A68` |
+| 1016 | `[u32×4][f32×3][str][u32×6][str][u32×2]` | 帶名稱狀態 |
+| 1017 | `[u32×4][f32×8][u32×6]` |  |
+| 1018 | `[u32×4][f32×9]` |  |
+| 1019 | `[u32×3][f32×2][u32×2]` |  |
+| 1020 | `[u32×3][f32×3][u32]` |  |
+| 1021 | `[u32×4][f32×5]` | 位置/速度 |
+| 1022 | `[u32×4][f32×3]` | 位置（抽驗逐行吻合） |
+| 1023 | `[u32×3][f32×3]` |  |
+| 1024 | `[u32×3][f32×3]` |  |
+| 1025 | `[u32×4][f32×2]` |  |
+| 1026 | `[u32×3][f32×3]` |  |
+| 1027 | `[u32×3][f32×4]` |  |
+| 1028 | `[u32×3][f32×2]` |  |
+| 1031 | `[u32×3][f32×2][8B×2][str×2]` |  |
+| 1032 | `[u32][8B]` |  |
+| 1033 | `[u32][f32×3]` |  |
+| 1034 | `[u32×3][f32×3][u32]` |  |
+| 1035 | `[u32×2]` |  |
+| 1038/1039 | `[u32×3]` |  |
+| 1040 | `[u32×3][f32×3]` |  |
+| 1041 | `[u32×3][f32×2][u32×3]` |  |
+| 1042/1044 | `[u32×4][f32×3]` |  |
+| 1043 | `[u32×4][f32×2]` |  |
+| 1045/1046/1047 | `[u32×2]` |  |
+| 1060 | `[u32×3]` |  |
+| 1101 | `[u32v][str×6]` | 隊伍分佈（名單） |
+| 1102 | `[u32v]` | 讀 idx → 玩家槽位查找（`this+24` 陣列、`this+40` 數） |
+| 1103 | `[str]` | 讀字串 → 逐玩家寫 `(i+12,i+8[,i+20])` 對（成員列表廣播） |
+| 1200 | `[u32v×4]` | 狀態機 gate `this+1552 ∈ {2,3}`（暫停/回合控制） |
+| **1230** | `[u32]` | **轉譯重送為 1231**（同值） |
+| 1240 | `[u32×3]` | **轉譯重送為 1241** |
+| 1242 | `[u32×3][f32×2][str][u32×2]` | 轉發模板 |
+| 1243 | `[u32×3]` | **→NOP**：gate v6==11、v7 ∈ {2,16,28,34}（事件碼）→ `this+108=0` |
+| 1244 | `[u32×2]` | 第二值存 `this+64`；**重送空 payload 1244** |
+| 1245 | （不讀） | **→NOP**：`this+192=0`；`this+264==1` → `sub_A59150`（回合收尾） |
+| 1300 | `[8B][u32][8B×2]` | 球體陣列（2×16B 結構 ctor） |
+| 1301 | `[u32]` | **→NOP**：球權 `this+216(word)=v`＋`this+218=1` |
+| 1304 | `[u32×2]` | **轉譯重送為 1305** |
+| 5014 | （不讀） | `this+245=1`＋`sub_A58D50`（聊天模式開） |
+| 5015 | （不讀） | 輪轉計數：`++this+248` == `state+4752` → `this+248=0`、`this+244=1`、`this+245=0` |
+| 6612 | （不讀） | **→NOP＋重送空 6612**：`byte_11B6083=0`、`flt_11B6094=0.0`（失球重置） |
+| 6613 | （不讀） | → `sub_A47920(this, 0, 2)` |
+| 6619/6625/6627/6628/6660 | （不讀） | 本地旗標 setter（如 6627：`this+172=1`、`this+176=3`） |
+| 6620 | `[u32v]` |  |
+| 6621 | `[str]` |  |
+| 6622 | `[u32v][str]` |  |
+| 6632 | `[u32v]` |  |
+| 6633 | `[u32×4]` |  |
+| 6702–6705 | （見上表） | 足球狀態機（r24 已解） |
+| 20005 | `[u32v]` | P2P ALIVE（回 `[u32 counter][u32 peerVal]`） |
+
+> 殘餘：上表 `u32/f32/str` 欄位之**遊戲語義命名**（哪個是 x/y/z、哪個是 playerKey）仍需實機錄包比對（u32v 型別已於 r56 定案＝普通 u32），
+> 但 wire 形狀（欄數/型別/順序）已全數定案。**MVP host 已照本表實作（r50 忠實化）**：
+> relay 限前導讀取模板（P2P_RELAY_OPS 43 op）、轉譯重送 1230→1231/1240→1241/1304→1305、
+> 1244/6612 重送空 payload、→NOP 群本地消費（P2P_LOCAL_OPS）——test-p2p 全段驗證。
+
+### 10.3 觀測到的相關類別
+
+- `CLogicLayer_Game`（正規比賽）、`CLogicLayer_GamePractice`、`CLogicLayer_GamePlayGround`（練習場）、
+  `CLogicLayer_Host`（**host 權威端**）、`CLogicLayer_VSLobby`（VS 大廳，含 `ProcessTCPPacket_CharacterInfo/NPCInfo/NPCMove/...`）。
+
+---
+
+## 11. 觀戰/重播通道（第二條 TCP，opcode 9000 系列）
+
+連線：`sub_B0AEE0` @0x00B0AEE0（連上後送 **9000** 空 payload）。
+
+| opcode | 方向 | payload | 說明 |
+|---|---|---|---|
+| 9000 | C→S | 空 | 觀戰通道握手（連線後立即送） |
+| 9001 | S→C | 資料塊 | 資料請求 → client 轉以**主通道**送 8061 |
+| 9002 | C→S | 帶 payload | （`sub_B0B0A0`） |
+| 9004 | C→S | `[u8 type][u32 GetTickCount()][內層 5-byte 封包（含 header）]` | 串流重播資料（`sub_B0BD80` @0x00B0BD80） |
+| 9005 | S→C | `[u8][u32 time][內層 5-byte 封包]` | 下發內層封包 + 時間戳；client 以 time 差做自適應節流（滑動視窗 20 樣本，目標延遲 10–2000ms，`sub_B0B290`） |
+| 9006 | S→C | — | 串流開始（旗標=1） |
+| 9007 | S→C | — | 串流停止（旗標=0） |
+| 9008 | S→C | — | UI 提示（`button_observer_*` 相關） |
+| 9009 | C→S | 空 | （`sub_B0BE50`） |
+
+物件內含 12×12 表（初值 0xAFFFF）— 觀戰小地圖/格子狀態。
+
+> **MVP 實作（r51，`server/src/net/observer.ts`）**：第二 TCP listener（埠＝主通道+2，預設 52202）。
+> **握手同 CTCPClient**（`sub_C72710` 同一類）：C→S plain 10 → S→C plain 1497（16B payload，R1@+3/R2@+7）
+> → C→S plain 12 → 雙向 ENCRYPTED（per-session `Endpoint`，金鑰 `keysFromHandshake`；客端加密同 §3：
+> header words XOR key@+94、tag P0/P3/P2/P5 重排、body XOR dwords@+104..+116——即 `sub_C78BA0`，coder
+> 實例 this+32860、recv buf this+30 0x8000、packetNum 計數 +32798/+32800）。
+> 通道行為：**9000**（空 greeting）→ 回 **9008** UI hint；**9002/9004** 記錄 server 端不回（9004 內層
+> `[u8 type][u32 time][inner 5B packet]` 僅驗證不轉發）；**9006/9007** 空接受；**9009** 空；未知 op log
+> 忽略。**比賽鏡像**：`RoomManager.broadcast()` 在 `matchState==='playing'` 且非 except 廣播時 tap
+> `onMatchFrame` → 對全部觀戰 session 下發 **9005** `[u8 0][u32 GetTickCount()][InnerComposer(innerOp,
+> payload).seal()]`（inner＝§6 5-byte 內層封包含 packetNum＋checksum；自適應節流用 time 差）。
+> **r64 落庫**：同一 tap 來源的 playing 幀另由 `RoomManager` 錄製（cap 1000）；**8499** 結束時經
+> `onMatchEnd` hook 落 `match_results`（`store.recordMatchResult`——blob＝**FSRE 容器** `[u32 'FSRE'][u32 ver=1]
+> [u32 count]{[u32 op][u32 len][payload]}`，內部儲存格式非 wire；表 cap 50 列）。異常結束（6046 取消／
+> 比賽中離場 76）棄錄不落庫。測試：test-store（FSRE roundtrip＋cap）＋test-room（onMatchEnd 捕獲）。
+> per-session 上行 replay buffer cap 1000 幀（超限即斷）。tap 內 try/catch 包裹——觀戰失敗不影響比賽
+> handler（`broadcast(op)` 不帶 payload 的呼叫如 7071 以空陣列補齊）。驗證：`npm run test-observer`
+> 13 斷言＋`e2e-live.py` 觀戰段 4 check（9008、9005×N 全 9005、inner checksum、inner op∈playing 廣播集）。
+
+---
+
+## 12. 其他通道與雜項
+
+- **`PacketLogger` 家族**（0x00C90DC0–0x00C94xxx）：CSV 記錄器（`"Snd/Rcv,RpT/Rpc/Nrm,%i,%i,%s,...\n"`），
+  用於除錯封包（含 `[UNKNOWN]` 名稱查表）。生產環境關閉。
+- **HackShield**（`HackShield/` 目錄、`T_MSG_HS_0xx` 文案）：連線前後的反外掛，重寫 server 時可忽略其封包內容。
+- **BugTrap.dll / errorreport.dll**：當機回報，與協定無關。
+- 封包長度上限：TCP recv 端應用層緩衝 8,192 bytes（各迴圈 `v6[8192]`）；內層格式上限 0x4000；環形緩衝 0x8000。
+  server 實作建議：單封包 payload 上限設 8,192、線路框上限 8,200。
+
+---
+
+## 13. Server 重寫藍圖（TypeScript 7.1 + Bun 1.4.5 + SQLite）
+
+### 13.1 模組切分
+
+> 下圖為原藍圖；**實際佈局以 `server/README.md`「佈局」段為準（r54 對齊）**——
+> transport 僅 `tcpSession.ts`；observer/p2p 落在 `net/`；errReport 併入 `net/alive.ts`；
+> room handlers 在 `handlers/lobby.ts`（room.ts 為 builder 庫）；房間/比賽狀態機在 `state/rooms.ts`；
+> P2P host/轉發/足球權威合一 `net/p2p.ts`。
+
+```
+server/
+  src/
+    codec/
+      coder.ts          // §3 完整移植（Endpoint 類別；en/decode、tag、peek）
+      frame.ts          // 8-byte 框組裝/解析（方向 A/B）、ring buffer
+      inner.ts          // §6 5-byte 內層格式（Composer/Decomposer）
+      wire.ts           // r74：wire 原語唯一定義點（u8/u16le/u32le/i32le/strField/cstr/concat）
+    transport/
+      tcpSession.ts     // per-connection state machine
+                        //   states: PLAIN → SENT_HELLO(10) → GOT_KEY(11) → ACKED(12) → ENCRYPTED
+      observerServer.ts // 9000 系列通道（r51 實作於 net/observer.ts：ObserverHost）
+      p2pRelay.ts       // (可選) ENet 相容 UDP relay / 或純 host 協調（r36 實作於 net/p2p.ts）
+    net/
+      log.ts            // r74 P0-5：log 分級（info 生命週期/稽核、dbg 逐包＝VERBOSE=1、warn/error）
+      alive.ts          // 20000 keepalive 管理器（echo＋12s 主動推送；120s timeout——r54 契約定案）
+                        //   ＋32118 解析與收集（原規劃 errReport.ts 併入；r74 起落盤 err_reports 表）
+      p2p.ts            // P2P UDP host（20005＋轉發/轉譯模板＋足球權威，§10）
+      observer.ts       // 觀戰 TCP host（9000 族＋9005 比賽鏡像，§11）
+    handlers/
+      router.ts auth.ts login.ts（1004/3408 builders）lobby.ts（房間 handlers＋builder room.ts）
+      friend.ts mailbox.ts guild.ts misc.ts tournament.ts minigame.ts event.ts gamesync.ts
+    state/
+      rooms.ts          // 房間/比賽狀態機（RoomManager＋broadcast onMatchFrame tap）
+  package.json          // { "type": "module" }；node --experimental-strip-types（Bun 目標換 adapter）
+```
+
+> **r74 整理輪補注**：wire 原語集中 `codec/wire.ts`（此前 9 檔各持同形 helper）；
+> log 分級 `net/log.ts`（預設僅生命週期/稽核——listen/login/kick/match 落庫/shutdown；
+> `VERBOSE=1` 開逐包噪音）；offline suite 測試骨架（makeClient/login/assert/finish）集中
+> `src/test-support.ts`（此前 5 套各持副本）。
+
+### 13.2 codec 移植要點（TS）
+
+- 一切 **u32 運算用 `>>> 0`**；u16 用 `& 0xFFFF`；byte `& 0xFF`。
+- `DataView` + `littleEndian:true` 讀寫；禁止使用 number 預設運算結果直接寫入。
+- 方向排列 A/B 依 §2.1，務必分開兩組常數表，以單元測試鎖死（可用 §14 之向量）。
+- `seq`/tag 全部 dword（含進位）；`K ^ tag` 比較時兩側皆 `>>>0`。
+- 握手：收到 10 → 生成 R1,R2（crypto.randomInt）→ 送 11（明文）→ 收 12（明文）→ enable。
+- 每連線獨立 `Endpoint` 實例；斷線即丟棄。
+
+### 13.3 SQLite schema
+
+> **權威檔＝`server/db/schema.sql`（r63 v3＋r73 v4 增表 friend_edges）**——本節原內嵌的 r22 初版草案已移除，避免雙源漂移；**r63 演練已走通**：`state/store.ts`（node:sqlite :memory:）建 schema→`seedAll()` 灌種子→handlers 全部讀真表（SELECT/JSON 欄＋clubSearch 用 COUNT JOIN），13 offline＋live 174 checks×2 全綠＝wire 冪等。真 db 落地時唯一要換的是 `seedAll()` 的資料來源。
+> schema 與 MVP 假資料群（`server/src/state/seed.ts`，§15.2 #9）逐表對應，db 整合後 handler 改讀真表、
+> seed.ts 退役，wire 不變。對照：
+
+| seed 常數 | schema 表（r58） | wire op |
+|---|---|---|
+| MVP_SERVERS | **servers**（r63 新表）＋accounts＋sessions | 5057 |
+| MVP_CHANNELS | channels（idx/val） | 8713 |
+| MVP_FLAGS | characters.flags_json | 5203 |
+| MVP_PROFILE | characters.stats_json {base/equip/train} | 6110 |
+| MVP_FRIENDS / mvpFriendRecord | friends（status/online/name/level/icon/range_id/note/kind1/kind2）＋**friend_edges**（r73 v4：owner/peer/kind/level/range_id——6335/6347/6349 寫入，§13.4）＋**err_reports**（r74 v4：32118 落盤，cap 100） | 6300/6302/6340/3408/6335/6347/6349/6385/32118 |
+| MVP_RANGES | friend_ranges（idx/lo/hi） | 8322 |
+| MVP_MAILS | mails（kind/sender/title/body/gifts_json/gift_fields_json＋**recipient/claimed**（r75 v4：6310 寫信收件人／6309 領禮落庫）） | 6301/6302/6305/6306/6307/6308/6309/6310/6314/6315/6317/5202 |
+| MVP_CLUB / MVP_CLUB_SEARCH | clubs（leader＋**url/join_type**（r76 v4：6450 建會攜帶））＋club_members（name/grade/level） | 6440/6441/6443/6444/6446/6450/6451/6452/6456/6457/6009 |
+| （room/match 狀態） | rooms/room_members/match_results/sessions | 3002/3005/8499 |
+
+### 13.4 MVP 封包集（第一個可讓 client 連入的子集）
+
+> **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
+
+> **實作狀態（r77）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）**。MVP 對 client 送出的 34 個 opcode 全數有 client 分派器
+> 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
+> 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
+> ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
+> r46（A.3 全量路由）、r47（7103=[u8 tab][u8 flag] 商城分頁＋稽核表欄位級升級）。
+> 驗證：14 套 offline tests（r51 +test-observer、r52 +test-tournament、r64 +test-store；`npm run smoke` 一鍵；r74 測試骨架集中 test-support.ts）＋codec selftest＋兩支 ALIVE soak＋跨語言 live E2E（`server/e2e-live.py`，**195 checks**（r73 +19 好友寫操作段、r75 信箱段翻案重寫），雙 client 全流程
+> 含比賽流 6022→6301→9100→8304→8499→8064）全綠，每次 wire 變更皆雙跑冪等。
+
+1. ✅ 握手 10→11→12（§4）。（r23；live S2C opcode=1497）
+2. ✅ ALIVE 20000 週期（§5.2）。（r23）
+3. ✅ 登入：收 1031（或 1003/1023）→ 回 **1004 成功結構（§9.1，含 server 負載列表+37B 憑證回填）**
+   → 選角前回 **1497 = 0**；好友名單 3408（若送，每筆 51B 記錄必附 MD5hex）。（r24）
+4. ✅ 選角/大廳：5057（進入完成）→ 角色資料（§9.2 6135）→ **6077 點數** → 5555 公告（選送）
+   → **6110 自我狀態大廳形態（159B，§9.3.2）**。（r26；觸發點=首個 3001/3003/3005/3007；
+   MVP 假資料於 `handlers/lobby.ts` ensureLobbyEntry/MVP_PROFILE）
+5. ✅ 大廳：3001/3003 → 對每房回 **3002 記錄（§9.9 wire 91+10×count）**（r25；3003=[u32] 同 3001 處理）
+6. ✅ 大廳房間流：**3001/3003 房間列表（§9.3.0）** → **3005 建房 / 3007 加入（§9.3.0）**
+   → **4010 房間資訊（§9.3.1）** → **6017 逐筆 RoomUserList（kind1=150+4N 全欄位實名 §9.3.1）**
+   → **6030 玩家狀態（r25 更正 113B/筆）**；聊天 5002；房主移交 4006（MVP: 自動移交任一剩餘成員）。
+   準備=C→S **15301**（回 6017 kind2）、換隊=**6020**（ready 中拒絕）、聊天=C→S **6330**（§9.5 r26
+   更正格式）→ 廣播 **5002** kind1、離開=**6069**（kind3/解散 kind4＋房列表刷新＋**4006 房主移交**
+   ＋kind2 房主旗標；socket 斷線同流程清理）。房內下發 **6199**（4+16N）＋**6110** 房間形態（155B）。
+   （r26；開賽 6022/邀請 4003/踢人 5503/4014/6110 遊戲中形態未做）
+   （6061/6101/6151 = 開背包/技能店/排名視窗請求，非房間操作！6063/6065/6067 = 信箱/社群 ACK）
+7. ✅ 比賽（r27）：C→S **6022**（房主+全員 ready 檢查；拒絕回 **6047** kind2）→ 廣播 **6301 名冊**
+   （`[u8 N]`+42B/筆 `{u8 a=team; u8 b; char15; char21 blob; u32 c}`）→ C→S **9100** 載入完成
+   （全員後）→ 廣播 **8304** 三 key（r39 語義定案：**比賽週期 player key**——sub_5B89D0 鏈式去重插入 state+1512、衝突→sub_5B8B20 從 +6048 移除＝key rotation ring；MVP 值 [roomKey/roomNo/count] 僅占位）→（遊戲進行為 P2P，伺服器不轉發）→
+   C→S **8499 host 回報（43B，r27 逐行更正）** → 廣播 **8064**（GameEND 正常結束）→ 回 idle；
+   C→S **6046** 取消、**8502/8504/8506/8508** 結算 ACK（僅記錄）。
+   未做：8306+ 事件看板、9111/9132 VS 族、9171/9177 字典、GameEND 76/201/8107 變體、8498/8503/8507 配置族。
+8. ✅ **聊天（r26＋r35 收尾）**：**6330**（`[u8 receiver][char15 text][u8 if receiver==1]`）→ 5002 kind1
+    （r26 完成）；**6343** 公會（`[char15 text][u8 (a2[0]!=0) if v5==1]`=15/16B，sub_45B170 kind2 逐行定案，
+    三送出端 45B170/63EEA0/657170 同構）→ 5002 kind2 廣播；**6345** 密語（kind4 同構 15/16B；15B 語義
+    =text/target 需實機錄製）→ 5002 kind3 回送發送者（kind2/3 語義 MVP 假設）。
+9. ✅ **32118 收集（r35）**：`[u16 op][u32 sent][u32 WSAerr]` → `errReportLog`（上限 100 筆，僅記錄無回應；parse 於 net/alive.ts、收集於 auth.ts）。
+10. ✅ 好友流（§9.9/9.14/9.15，r28）：進大廳送 **6300 批次名單**（**28B/筆 r28 更正**
+    `[char15][u8 type][u8×2][u8][u8][u32][u32]`，type4=第二清單）
+    → 上線/變更推 **6340**（28B `[char15][status@15][online@16][icon@17][?@18][level@19][u32@20][u32 rangeId@24]`，
+    status enum 1/2/4/5）→ 視窗開啟 ACK 收 **6067**（12B）後送 **8322 區間表**
+    （`[u32 N][N×[idx][lo][hi]]`→state+6064）＋ **6302 名單**（flag=1 `[u8 N]`+42B/筆）。
+    builders 亦備 6314（41B 單筆新增）/6331（16/27B 上線通知）；**3408** 51B 記錄必附 MD5hex（r24）。
+    MVP 假資料於 `handlers/friend.ts`（friend1/2＋區間表 2 筆）；in-game 6336/6344/6346/6348/6350 推送未做。
+11. ✅ 信箱流（§9.12，r29→r40 翻案）：進大廳送 **6301 訊息庫重建＋6302 禮物庫批次**（42B/筆信箱緩衝）＋**6773 特殊服裝店清單×2**（type1 12×u32/筆、type2 5×u32/筆 → layer90＋6065 ACK）
+    5×u32/筆）＋ **6315 新禮物通知**（41B）；C→S **6316**（`[u8 a][u8 b][u8 sel]×n≤6`，r42 前導 2B 更正）→ 逐 id 回
+    **6306**（subkind0 文字信 `[u8 0][u8 id][u16 len][text]`）/**6308**（subkind1 禮物信
+    `+ [u32×6][u32 n]{[u32 kind][u32 val]}`）；C→S **6307**（`[u8 id]`）→ 同上單封回應。
+    S→C 載體定案（r29）：好友族表 6306→layer36 cmd0、6308→cmd1、6317→cmd2（刪除）、6341→cmd5
+    ＝ §9.12 subkind 0/1/2/5（payload 首 byte=subkind，其後為 §9.12 欄位）。
+    C→S **6065**（6773 ACK）/ **6729**（公會邀請回覆 char16）已註冊（記錄）；subkind6/7 載體＝6728/5202（r41，未發）。
+    MVP 假資料於 `handlers/mailbox.ts`（2 文字信+1 禮物信）；subkind3/4/6/7 載體——r40：**subkind3=信箱刷新**
+    （6314/6315 觸發：0=訊息庫+1376/1=禮物庫+1380/2=公會信庫+1384，sub0/1 顯示回覆鈕＋自動送 6307 [u8 禮物庫首筆 rec[0]]、
+    sub2 顯示 stinvite OK/Cancel）、**subkind4=大型巢狀任務結構**（本地 UI 觸發，非網路直入）、**subkind6=公會邀請信（載體 6728，ClubLobby）／subkind7=領禮結果（載體 5202，lobby 直通＋6221 fire-and-forget）**（r41）；
+    領禮結果/刪除流程、公會信 6729 全流程未做。
+12. ✅ 公會流（§9.11，r30）：C→S **6440**（`[u32 clubId][u8 kind][asciiz name]`）→ 回 **6446 資訊**
+    （kind0，54B+公告）＋ **6441 成員名單**（`[u8 n]`+45B/筆＋尾公告）；C→S **6444** → 回 **6443** 搜尋結果
+    （26B/筆 len=0）；C→S **6450** 入會 → 回 **6451**（16B result=1）＋ **6009**（39B
+    `[u32 result][char15][16B oword][u32 clubId]`，r30 逐行補記 16B 塊）；C→S **6452** 退會 → 回
+    **6457** kind0（T_MSG_CLUB_075）；C→S **6456** 成員操作（記錄）。
+    MVP 假資料於 `handlers/guild.ts`（MyClub id=42 成員 3 筆）；6446 kind1 補充塊（u32×5）builder 已備；
+    6453/6457 kind1–4 推送、6443 分頁/公告編輯流程未做。
+13. ✅ **配對流（§9.3.0，r31）**：收 **8005** — subcmd1=快速配對（`dword_11B6A84` 時帶 `[u8 recType][u32 A][u32 B][u8 a3]`＝14B，r65 Capstone 訂正；
+    自我記錄 rec[3]/rec[5]=偏好 mode/levelLimit）、subcmd0=指定房（8B；公會版 12B）→ 配對結果回 **8006**
+    `[u32 a][u32 result][u32 c][u8 d]`=13B（r31 逐行定案 sub_A2D860；result==0 進房、==−21 → T_MSG_MATCH_072 彈窗）。
+    大廳進入送 **8713 頻道表**（`[u16 n]{[u16 idx][u16 val]}`，MVP 7 筆=30B）、**5203 旗標批次**（`[u32×7]`=28B）——
+    均併入 entry bundle（6110 之後、6300 之前）。
+14. ✅ **房間輔助（r32）**：**6047** `[u8 kind]` 系統訊息（r27 完成）；**7071** 空 → 客端回 **7072**
+    （r32 逐行更正：14×u32 stats + f32 + **5×u32 hash** = **80B**，原記 76B/4× 誤；server 驗收無回覆，
+    長度不符拒收；挑戰於 8304 後廣播）；**7019** 換邊 `[u32 a][u32 b]`=8B（8499 half==1 中場時廣播 [0][1]——MVP 假設）；
+    6392/6390/6222/6383/7043 為 HackShield 族——**不實作**（client `byte_11B13CC` 恆 0 即不觸發踢除）。
+15. ✅ **遊戲中玩家同步（§9.15，r33）**：進場（8304＋7071 後）每人廣播 **6140**（35B，idx=名冊序、slotKey=序+1）→
+    **9135**（8B `[u32 idx][f32 x]`，sub_A6D4D0 逐行僅讀 2 欄）→ **9141**（20B）→ **9142**（20B）；其後 **8072**
+    （18B `[char16 teamName][u16 team]`，unicast own team——MVP 假設欄位語義）。builders：`handlers/gamesync.ts`。
+16. ✅ **小遊戲/問答（layer65，r34）**：builders 全備（`handlers/minigame.ts`：9310/9311 **305B**/9312/9313/
+    9314/9316/9317/9318/9322 空/9326/9334/9191 空/9259 ＋ 15014 `[u16 n]`×8B/筆、15016 6B）。C→S **9232**
+    （空，加入小遊戲）→ server 對房內廣播問答示範鏈 9310→9311→9312→9313→9314→9316→9322→9326→9334→9191→9259
+    （MVP 觸發點＝真 server 由遊戲模式驅動，未錄製）；**9315** 棄欄僅記錄；**15014**（n=0）併入 entry bundle（5203 後）。
+17. ✅ **P2P（§10.2，r36）**：`net/p2p.ts` P2pHost（UDP `0xD1`＋inner 雙向 tag）：**20005 ALIVE** 收
+    `[u32]` 回 `[u32 counter%50000][u32 原值]`；1000–1304/5014/5015/6612–6633/6660 轉發模板（原樣重封包
+    → 廣播其他 peer，排除發送者）；足球權威 **6702**（重置持球序）→**6703**（gate +192>0/+264/+100）→
+    **6704**（投票門檻 MVP=2）→**6705**（守門 log）。⚠ **ENet/RakNet 握手、可靠重傳未模擬**——wire 應用層
+    語義已驗證（test-p2p＋e2e UDP 段），真 client 連入需 ENet shim（留待實機錄製）。
+
+### 13.5 效能/架構注意
+
+> **執行環境（r72 實證）**：同一份代碼零改動跑在 **Node 22**（`node --experimental-strip-types`/tsx）
+> 與 **Bun 1.4.5**（`bun src/index.ts`）——14 offline suites＋live 174 checks×2 雙 runtime 全綠
+> （Bun 的 `node:net`/`node:sqlite`/`node:dgram`/`node:fs` 相容層涵蓋全部用點；SIGTERM graceful
+> shutdown 兩邊皆生效）。**typecheck**＝`npm run typecheck`（TypeScript **7.1.1-rc** native，
+> strict＋`allowImportingTsExtensions`，0 errors——曾揪出 test-login 一個恆真斷言並修正）。
+> 慣例：`npm start`＝node（tsx）、`npm run start:bun`＝Bun；`npm run smoke`/`smoke:bun` 各 14 套。
+
+- Bun `Bun.listen({tcp})` 每連線一個 `Endpoint`；封包解碼在單執行緒事件迴圈內完成即可（client 端原本也只花費微秒級）。
+- 環形緩衝：`Buffer` + `readOff/writeOff`（u16 語意、`& 0x7FFF` 索引、滿 0x8000 停收）。
+- 不得在 decode 前預讀 payload（Peek 只依賴前 8 bytes）。
+- `recv_seq` 不符 → 立即 destroy socket（模擬 client 行為，避免狀態漂移）。
+- **HackShield 策略**：不實作 HS 握手（6381 可回空 blob 或忽略）；保持 client 偵測旗標 `byte_11B13CC=0`
+  即不會觸發 7043/7052/7063 踢除流程（`sub_A2D2A0` gate）。
+- **P2P host 權威端**：`CLogicLayer_Host` this+192（比賽計時）/+264/+100（射門閘）/+228（進球票數）
+  為 6702–6705 狀態機核心；轉發模板 gate `dword_11B6A68`/`11B696C` 開啟才廣播。
+- 信箱/公會清單客端緩衝容量：禮物庫 state+1380、訊息庫 +1376、公會信庫 +1384（subkind2 清空判定）。
+- **緩衝容器結構（r39）**：{u32 mode; u32; u32 count; ptr[]}（mode==1 陣列型；`sub_45D6C0`/`sub_604340` 插入＋qsort、`sub_5C4270`/`sub_5C43B0` 清空）；記錄 48B＝`+0 kind(u8) | +4 id(u32) | +8 unread(u8, ==1 視為已讀/已領) | +9 寄件者15 | +24 標題21`；排序鍵 [rec[7]&0xF][rec+4][rec[0]] 降冪（`CompareFunction`/`sub_604D80`）。寫入族：**6301**（訊息庫重建）、**6302**（禮物庫批次/清空）、**6314**（訊息庫 append）、**6315**（禮物庫 append）。`rec[8]!=1` 全庫掃描＝有未讀 → 商店 UI mailbox 按鈕閃爍（`sub_45D780` 族）。**好友名單不在此容器**（6300→`sub_5B71C0`、6340 presence）。
+
+---
+
+## 14. 交叉驗證紀錄
+
+| # | 項目 | 方法 | 結果 |
+|---|---|---|---|
+| 1 | EncodePacket 前綴排列（方向 A） | Hex-Rays vs Capstone 0xC78BA0 全函式反組譯 | Hex-Rays 對 `__int64` 部分賦值有失真；以組譯碼定案 §2.1 |
+| 2 | DecodePacket 前綴排列（方向 B） | 0xC78740 組譯碼逐 byte 對照 | §2.1 定案 |
+| 3 | PeekPacket len 解碼 | 0xC78660 | enc: `(P2\|P4<<8)^k118`；plain: `P6\|P7<<8` |
+| 4 | CheckTag/PreEncode | 0xC78E50 / 0xC78E90 | seq++ → `K^seq` |
+| 5 | 金鑰遞增鏈 | 0xC78A8E–0xC78B86 組譯碼 | `key+=inc; inc++`（各自寬度繞回） |
+| 6 | 握手常數 | 0xC72F40 + 0x005C8D60 | `0x45364919` / `0x178177B2`；payload 偏移 +3/+7 |
+| 7 | 全 codec 往返 | Python 實作（§3.7） | S→C/C→S 各 8 種長度 + 交錯 6,000 隨機封包全數通過 |
+| 8 | 逐 byte 破壞測試 | 對 8 個前綴 byte 分別翻位 | 僅 tag 位置（B: P1,P3,P5,P7；A: P0,P2,P3,P5）導致驗證失敗，opcode/len 位置不影響 tag — 與規格完全一致 |
+| 9 | opcode 涵蓋 | PE jump table 解析（11+4 張表） | 1,620+674 槽位全數解出，與反編譯 case 清單一致 |
+| 10 | 用戶端送出 opcode | 全 binary 掃描 `sub_C6E600/C6E8E0/C6E650` 呼叫點 | ~250 種（附錄 B） |
+| 11 | 21 個 UI 圖層分派器 | 簽名 grep（`(__int16 a2, int *a3, unsigned __int16 a4)`）+ 腳本解 case | 全部定位（§1.2.1）；case 清單與邏輯分派器一致 |
+| 12 | 登入流程 S→C 1004/1497/3408/5555/7114 | 逐行讀 `sub_72AF20`/`sub_72DF40`/`sub_72BBB0`/`sub_622A10`/`sub_72C5F0` | §9.1 定案；1004=-50 可自訂錯誤字串；3408 MD5 不符即斷線 |
+| 13 | 6077/5205/6135/6070 payload | 逐行讀 `sub_5F5110`/`sub_5F50A0`/`sub_61E530`/`sub_621AE0` + 分派器呼叫點 | §9.2 定案（6077 邏輯+UI 雙 handler 交叉一致） |
+| 14 | P2P ENet 框 tag | 讀 `sub_C6FBE0`/`sub_C70120`/`sub_C6FF70`/`sub_C70CE0`/`sub_AEABB0` | **已定案（r53）**：0xD1(−47) 唯一發送前綴（三路徑同）、0xD2 接收端保留、0xD3/0xD4 不存在；channel 0／connect channelCount=2（§1.4/§10.1） |
+| 15 | 5202 直通分支 | 讀 `sub_5E77E0`/`sub_5E9320`/`sub_5E9460` | flag==0 → slot160(7) → 送 6221（§1.2.2） |
+| 16 | 錦標賽分派器 opcode↔handler | 讀 `sub_8A9360`/`sub_8A9510` 全 case + E8 呼叫掃描 | 8370/8388/8399/8407 對應（附錄 A.5） |
+| 17 | 錦標賽四 handler payload | 逐行讀 `sub_8AAB50`/`sub_8AAC70`/`sub_8AD490`/`sub_8AE560` | 8370=78B、8399=15B、8407=4B、8388 無 payload（附錄 A.5） |
+| 18 | 6017 RoomUserList 四 kind | 逐行讀 `sub_813C60` + `RoomUserList.log` 欄位名交叉 | kind1=150+4N B、kind2=43B、kind3=23B、kind4=8B（§9.3.1） |
+| 19 | 房間核心 4010/4006/4014/5002/6030 | 逐行讀 `sub_812930`/`sub_8306A0`/`sub_8239F0`/`sub_819DD0`/`sub_816B00` | §9.3.1 定案（4010 含 playerCount×12B 清單） |
+| 20 | 大廳 3002/3004 + 好友族 | 逐行讀 `sub_709E00`/`sub_5FFB60`/`sub_71E030`/`sub_71DBD0`/`sub_71BAF0` 等 | 3002 房間項目=固定 95B+12B/人；6302=42B/筆、6314=41B（§9.9） |
+| 21 | 遊戲分派器內層 switch 87 對 | 解析 Hex-Rays `sub_A60CD0` 函式體全部 case/sub_ 對 | 附錄 A.1.1（優先於 jump-table 窗口表） |
+| 22 | NPCMove 歸屬更正 | Capstone 反組譯 `sub_A6C9E0` 前導：kind==2 → call 0xA71630（payload 原基底） | 37B NPCMove 屬 9132 kind==2；9147=11B `sub_A6E770`（§9.8 更正） |
+| 23 | MD5 hex 大小寫 | 讀 `CMD5Checksum::FinalHex` 0x009AB4F0：`sprintf("%02x")` | 小寫 32-hex（更正先前「大寫」記載） |
+| 24 | 9171/9177 字典、93xx 答題族 | 逐行讀 `sub_A695A0`/`sub_A697B0`/`sub_A63EB0`/`sub_A63D90`/`sub_A64010`/`sub_A63880`/`sub_A64160` | §9.9.1 定案（9311=305B 播報、9100/9102 空載入完成） |
+| 25 | GameENDPacket 語意 | 逐行讀 `sub_A2C910` + room 分派器 caller（743505 函式體） | 76→8280(T_MSG_NET_045)、201→8405(錦標賽)、8064/8107/7013 直入；小 opcode 重編碼表（§9.4） |
+| 26 | 8497/8498/8500/8501/8503/8505/8507/8509 | 逐行讀 `sub_5EEEE0`/`sub_5EEDF0`/`sub_5EEC50`/`sub_A380E0`/`sub_8996E0`/`sub_8995E0`/`sub_8992B0`/`sub_623140` | 更正：非結算畫面，為賽制配置+PCBang 加成族（§9.4） |
+| 27 | S→C 聊天 5002 全圖層 | 對照 `sub_819DD0` vs `sub_7D8C30`（逐行）與各 UI 圖層 case 表 | 同一解析 `[u32 kind][u8 flag][15B sender][u32 param][asciiz]`；§9.5 升級 |
+| 28 | 排名/商店/公會 case 表 | `cases4.py` 解 4 個 UI 分派器 + handlerstr 字串提示 | §9.6/§9.10（6158/6162/8439、6094 身高、6504 加入名單、6491 徽章 URL） |
+| 29 | 房間列表/建房/加入 C→S | 逐行讀 `sub_713560`/`sub_60A9C0`/`sub_7121C0`/`sub_648920` | 3001=8B 分頁、3003=[u32]、3005=66(+1)B 建房、3007=20B 加入（§9.3.0）；更正 6061/6101/6151=開視窗請求 |
+| 30 | 6063/6065/6067/6069 真義 | 讀送出端 `sub_74C250`/`sub_725140`/`sub_711C50`/`sub_643C50`/`sub_45AF10` | 更正：皆為 C→S ACK/退出（§9.3 表） |
+| 31 | 邀請/踢人/準備 | ~~初勘誤判「無踢人/準備 opcode」~~ **已被 row 36 更正**：C→S 4003/5503/15301 皆存在 | §9.3.2（以 row 36 為準） |
+| 32 | 結算往返 8499/8502/8504/8506/8508 | 逐行讀 `sub_A37200`/`sub_899200`/`sub_623EE0`/`sub_899130`/`sub_898FA0` | §9.4 定案（8499=48B host 回報；其餘 ACK） |
+| 33 | 團體戰結果列表 | 逐行讀 `CInterfaceLayer_GroupBattleResult::sub_4492D0` | 69B/筆 ×N（§9.4） |
+| 34 | 6110 兩形態 + 能力值塊 | Capstone 對照 `sub_5F4120`(159B, level→+4236) vs `sub_A2A7F0`(155B, dwords 丟棄)；`sub_7807E0` PopAbility 貼圖名 | §9.3.3：12 能力 run..close + base/equip/train 公式（更正上輪 68B 誤記） |
+| 35 | 6017 kind1/2 欄位實名 | `RoomUserList.log` 字串 + 房間人物卡 `sub_83FD40`（iChief/iReady/iTeamID/iLevel/iClass/iPosition/iTitle/PC房道具） | §9.3.1 全欄位表（iTeamID=表頭第 2 dword） |
+| 36 | 房間按鈕 → C→S | `sub_823C60`/`sub_825E40`/`sub_702D30`/`sub_812190` 逐行 | 15301 準備（空）、6022 開賽、6046 取消、6020 換隊 [u32]、4003 邀請 19B、5503 踢人 15B（更正上輪「無踢人/準備 opcode」） |
+| 37 | 3002 房間列表欄位實名 | 讀 `sub_709E00` + 列表渲染 `sub_715B30` | roomNo@54=顯示房號、filledSeats@62、specialState@42、hasPwd u8、listIcon@40；**玩家記錄 10B/人（非 12B）**＝{u32 seatStyle; u16; u32}（87+10×8=167≤172B 驗證）（§9.9） |
+| 38 | 3005/3007 參數實名 | 建房 OK `sub_849850`、加入 `sub_7127C0` | 3005：mode=+220（text_gamemode）、levelLimit=+272+1（下拉 501）；3007：**[spectate][quickFlag][roomKey][-1][-1]**（更正欄序）（§9.3.0/§9.9） |
+| 39 | 4010 更正 | 讀 `sub_812930` + 對話框 `sub_812F50` 族 | **@37=pwd[17]（非地圖！）**、@54=roomNo(text_roomid)、@58=count、@62=capacity(6/10)、@75/@79=winW/H→state+7348/7352；matchFlags wire 值讀了就丟（本地重算 16/128/0→state+4740）（§9.3.1） |
+| 40 | 6030 逐欄 | 讀 `sub_816B00` | 121B/人：team/height/14dword(自我→state+4096+4j)/5 個裝備 id（+186 2格、+202 3格）；尾段兩隊統計→global+32/40/44（§9.3.1） |
+| 41 | 6301/8304 遊戲載入族 | 讀 `sub_A73C50`/`sub_A73FE0`/`sub_5B89D0`/`sub_5B8B20` | 6301=42B/筆名冊→state+1376；8304=3 個玩家 key→state+1512 週期表（§9.4） |
+| 42 | 3501–3511 歸屬更正 | `sub_8FBA70`（GroupBattle ProcessTCPPacket）+ 渲染 `sub_8F8530` + 分派器 case 0xDB2 | **3506=團體戰積分榜**（[count][season][flag][pageToken]+28B/列 {key,emblem,rank?,per,score,bonus,point}）；3501=[u32 kind]、3503/3505=[u32]、3507=[u32 pageToken]、3509/3511=空——非道具商城分頁（§9.6.1 新節） |
+| 43 | 9111 版面更正 | 逐行讀 `sub_A6A040`（`ProcessTCPPacket_CharacterInfo`） | 變長 ≈91+4N（非 60B）：表頭 55B（kind/matchId/userKey/szGameID/iCharacterType/外觀×4/avatarState/iTeamIDNumber）+ 裝備 4N + PCBang 對 8B + PosXYZ 塊 24B（log 實名）（§9.8） |
+| 44 | 3408/9120/6302 補完 | 讀 `sub_72BBB0` 尾段/`sub_A69E60`/`sub_71E030`+`sub_604D80` | 3408 51B 記錄=不透明 blob（client 只驗 MD5）、3407 ACK=[u32]；9120=[u32 kind][u32 userKey] 8B 離場；6302 節點 48B、排序 byte[7]&0xF → status 降冪（§9.1/§9.8/§9.9） |
+| 45 | 商城架構 | ShellExecuteExA 掃描 + `button_charge`/`button_cash_charge` 分支 | **無 C→S 購買 opcode**——儲值/購買一律開瀏覽器（web mall）；client 內商城僅展示，庫存變更走 S→C |
+| 46 | 錦標賽族逐欄 | 逐行讀 `sub_8AB4C0`/`8ABE40`/`8AC0C0`/`8AC5F0`/`8AD2A0`/`8AC830`/`8ACDF0`/`8B3380` | A.5 補 8 個 handler：8367 隊伍列表（N×{33B 隊名+19B/員}）、8390 標題33B、8392 密碼17B、8394 隊員 19B、8398 隊伍更新 41B、8400 階段 8B、8401 收尾 4B、8421 解散空 |
+| 47 | 小遊戲族逐欄 | 讀 `sub_A64E90`/`A64710`/`A65900`/`A65600`/`A65220`/`A65470`/`A64670`/`A652C0` + 送出端 `sub_AE5940` 等 | §9.8.1 新節：S→C 8 個（9230 階段/9250 ChangeState→singleton+8/9240 類型 1..5）+ C→S 5 個（9232 加入空/9234 [u32]/9315 棄權空） |
+| 48 | 答題語義 | 讀 `sub_A64160`/`sub_A63D90` 尾段 | 9311=[u32 題號][char 題目[301]]；9312=[u8] 0→X(4/7/5)、1→O(3/6/4) |
+| 49 | 商店圖層逐欄 | 讀 `sub_6CD310` 全 40 case＋`sub_6D57C0`（1067 行）/`sub_6D3520`/`sub_6DB4E0`/`sub_6D49D0`/`sub_6D3960`/`sub_6D3E80`/`sub_6D4180`/`sub_6DDDA0`/`sub_6DE530` | §9.10 重寫：40 case 完整對照；**6011 kind1=79B+N×5B 裝備特徵**（rec+4=18 槽位遮罩 0x20000→槽0…0x80000→槽17）；6062/6064/6102=[u32 result] ACK；6068=[u32 kind] 道具 DB 重載；6152=12B→控制項7；6172=[15B][u8][u8] |
+| 50 | ItemBag 解析 | 讀 `sub_7A1CA0`/`sub_7A20F0`/`sub_6DBE60`/`sub_A6C560`＋vtable slot40 確認 | 6039 flag==1→ItemBag 控制項 slot160(0)；subkind 1=清空、**2=單筆 upsert 13 欄位+≤12 筆選項**（attrId 0..11→T_INFO_DATA_065/154/083/172/068/077/090/111/087/053/067/059、20/21→058/184、957→614）、4=重建頁；slot40 cmd1=[u32×5] 以 itemKey 刪除（§9.10.2） |
+| 51 | 好友狀態欄位 | 讀 `sub_6DD880`/`sub_5B71C0`/`sub_5B7610`/`sub_5B7530`/`sub_6DD6E0`/`sub_6DDD40` | 6340 28B 映射 rec+23/24/25/26/27/32/48；status 1/5→主表 upsert、4→第二表、其他→刪除；6331 flag==0→FRIEND_004（10 秒、回調 13）；6341=轉發 MainLayer(36) slot160(5)（§9.9/§9.10.3） |
+| 52 | 6012 傳真 | Capstone `sub_6DB7A0` | C→S 6012 = `[u32]` 4B（`sub_C6E600(0x177C, buf, 4)`，Hex-Rays 2014B 疑慮排除）；發送端 5 處皆同構（附錄 B） |
+| 53 | 資源格式 | 讀 `sub_598190`（載入）/`sub_557630`（查詢，qmemcpy 176B）/`sub_8F5E60`（髮型映射）＋記錄緩衝宣告 `_DWORD[45]` | 道具 DB 來源 **ItemShop.txt**（"ItemCode"/"item"/"item_text"），記錄 176B：rec[4]=18 槽位遮罩、rec[23]=分類（6011 !=4 過濾）；髮型→道具ID `52110000+10*idx+(gender?2:1)`（idx 表 §9.10.4） |
+
+**codec 自檢輸出（實測）：**
+
+```
+handshake flow: OK (11 plain -> keys -> 12 plain -> encrypt on)
+S->C and C->S exact round-trips: OK (0,1,2,3,4,9,64,333,1024)
+interleaved 6000 packets: OK
+逐 byte 破壞：pos1/3/5/7 → ok=False（tag）、pos0/6 → 僅 opcode 變、pos2/4 → 僅 len 變
+```
+
+---
+
+| 54 | 結算族逐欄 | 讀 `sub_A639D0`/`sub_A63C70`/`sub_A62A40`/`sub_A62AC0`/`sub_A625E0`/`sub_A635B0`/`sub_A63930`/`sub_AE4650`/`sub_AE2370` | 9346=[kind,value] 三計數器(+2496/2500/2504)；9348=[itemID]→9177「item」字典；9350=[mode] 橫幅；9351=[a,kind,value]；9352=[n][15B×n][kind,value] 優勝者公告；獎勵 kind 1/2/4=028/299/510、3/5=道具；9318=[a,kind,b,c]（§9.9.1） |
+| 55 | 9161/15015 | 讀 `sub_A713A0`/`sub_A6ECA0`/`sub_5CA900` | 9161=[u8 state][u32 userKey]→節點+68；state==5 → C→S 15015 [u32 key]（§9.9.1）；9157/9158 氣泡/聊天窗分流（§9.5） |
+| 56 | 模型管線 | 讀 `sub_9041E0`＋呼叫點 `sub_5E2830`/`sub_6B0060`/`sub_7A8A30` | `c%d.xml`=基底(slotMask 0x2)、`d%d%d.xml`=變體(itemID/10∈{221108,221109})、`i%4d.xml`=附件(rec[4])；XML `/root/channel/object/type`→`.bml`；§9.10.5 |
+| 57 | 好友記錄語義 | 讀渲染器 `sub_888040`（v129[23..27]）＋`sub_5F7CD0`/`sub_5EECB0` | rec+23 status(1/2/5 分流)、+24 online(0暗/1-3亮/99特例)、+25 圖示類別(1→4,3/4→3,5/6/7/9→2)、+26 等級、+27 區間 id；**8322=[idx][lo][hi]×N → state+6064**（§9.9） |
+| 58 | 4010/6030/6017 殘欄 | 全域 grep 讀取點＋讀 `sub_90CC30` UI 塊/`sub_A35060`/`sub_5217E0`/`sub_813C60` | 4010 @66/@70/@74/@87/@89、state+4752/4768＝僅存儲；6030 @15=boostCount(+712→遊戲物件+2344, vartex_boost)、@16=boostFlag(+713→+2348)、@17=eventFlag([179]→[248], 1=call_event_xmas)；6017 u16@710=actGate、m[173]/m[230]=僅存儲（§9.3.1） |
+| 59 | 3002 殘欄 | 讀 `sub_709E00` 全解析＋渲染 `sub_715B30` 全讀點掃描 | 3002 v109[17]/[18 lo/hi]/[19]/[41]＝無讀取點僅存儲；v109[0]=roomKey（listKind2 小型 type、==3 特殊樣式）；wire 頭=91+10×count（§9.9） |
+| 60 | 好友 status enum 收尾 | 彙整渲染器 + 6340 分派全部證據 | status enum：1 線上、2 房內、4 第二清單、5 遊戲中、其他→刪除；client 無更多資訊（§9.9） |
+| 61 | 郵件/信箱族逐欄 | 讀 `sub_7AB0D0`（vftable 0x109AF34 slot40）全 8 分支＋`sub_7AE380` 按鈕群＋發送端 `sub_5E0FA0`/`sub_8043B0`/`sub_830090`/`sub_A2C7F0`/`sub_A48D70`/`sub_693B40 case119`/`sub_A48EB0 case4` | **4001/4005/4017=房間邀請（非郵件！更正 §2 映射）**、4015/4129/4131=遊戲內空包觸發；信箱 C→S 6307=[u8]、6316=[u8×n]（分頁列表）、6729=[char16]（公會邀請回覆）；S→C subkind0–7 逐欄（§9.12） |
+| 62 | 公會族逐欄 | 讀 `sub_635580` case 群：`sub_637510`/`sub_6377A0`/`sub_637AC0`/`sub_635C10`/`sub_638D30`/`sub_6386E0` | 6441/6443 名單、6446 公會資訊（kind1 補 [u32×5]）、6451 結果 0–4、6453=T_MSG_CLUB_043、6457 kind0–4；6009 錯誤表折入（§9.11）；附帶 6740=[u32 n][36B][u8]→state+5864（teamcreate 閘門） |
+| 63 | 大廳 case-3 加入變體 + 6047 + item slot 按鈕 | 讀 `sub_6F1310` case3→`sub_712AE0`/`sub_645C50`/`sub_69F880`/`sub_7131B0`；`sub_819600`；`CInterfaceItemSlot::sub_60D250` | **8005**=[u32 subcmd]…：1=快速配對（11B6A84 時帶自我記錄偏好 17B）／0=指定房（8B/12B）；**3007 首 dword=1＝觀戰變體**（sub_7131B0，quick 或指定）；6047=[u8 kind] 房內系統訊息 kind0/1/2→MATCH_055/029、056/024、012（mode==5 分流）＋快捷鈕顯示；sub_60D250=UI cmd 1/4/21/23（§9.3.0/§9.10） |
+| 64 | 房間分派器殘餘 opcode 掃描 | 逐行讀 A.2 全部未解 handler：`sub_A2F3D0`/`A2F4D0`/`A2F650`/`A2F910`/`A2DBC0`/`A2D2A0`/`A2A940`/`A3DF30`/`A3DEF0`/`A3DA70`/`A2FC10`/`A2A0A0`/`A3D320`/`601100`/`A29B20`＋capstone 0xA287F3 | **HackShield 族**：6381=blob→worker→6387、6222/6383=[u32 code]→HS_023/024/025/036、6390=[name15][u32]、6392=[name15]、7043/7052/7063=[u32][name15]（HACK_001，踢除）；**7071 空→回 C2S 7072=80B 統計+雜湊（r32 逐行更正：5×hash 非 4×）**；7019 換邊、8014/8017/8431/8432/8433、6059/6060 轉發、6082 UI、6084 stored-only、6086 清空（§9.13） |
+| 65 | 大廳分派器殘餘 opcode 掃描 | 逐行讀 A.3 未解 handler：`sub_5F0990`/`5F4CC0`/`5F5F60`/`5ECBA0`/`5FC870`/`5EEA30`/`5E9320`/`5FD5A0`/`5FD970`/`5EDC30`/`5FE6A0`/`5EF0F0`/`5FE0C0`/`5EDAC0`/`5EEF70`/`5F0850`/`5F51B0`/`5EE440`/`5EE6F0`/`5FF820` | 5046=[u32][14×u32]→layer5 cmd56、5203=[u32×7] 旗標+banner、6300=好友批次（32B/筆，type4 分流）、6315=新禮物 41B→清單1380、6751=n×[u32×5]→layer32 cmd10002、6753 原樣→cmd10003、6877=no-op、6901/8306/8309=事件彈窗族、8713=[u16 n]{[u16][u16]}頻道表→state+76、8719/8313 stored-only、8725/8727=state+5308 成對、9445=[u32]→sub_5B9540（§9.14） |
+| 66 | 遊戲分派器殘餘 opcode 掃描 | 逐行讀 A.1.1 未解 handler ×37：`sub_A6FAA0`/`A6EDE0`/`A6EBF0`/`A63880`/`A64010`/`A63F70`/`A63EB0`/`A6D930`/`A6DC20`/`A6D6C0`/`A62EB0`/`A63340`/`A62F60`/`A642D0`/`A71AC0`/`A68700`/`A687F0`/`A71A60`/`A65D30`/`A65C40`/`A665F0`/`A672D0`/`A679D0`/`A670C0`/`A677C0`/`A6C3C0`/`A6C490`/`A74120`/`A6D4D0`/`A6D750`/`A6E4D0`/`A71950`/`A695A0`/`A697B0`/`A72240`/`A723B0`/`A701B0` | **問答/小遊戲族全解**（layer65：9310/9313 QuestionResult/9314/9316/9322/9326/9330/9332/9334 CaughtCount/9191/9259）；好友族 in-game（6336/6344/6346/6348/6350 = name15 變體）；6140=[35B] 玩家加入；9135/9141/9142 玩家狀態；8072=[18B] 組隊記錄；7420/7422→layer32 cmd1/2；15012/15014/15016 公告清單；32106=[u32] Quest Cheat；9171/9177 blob 下載（§9.15） |
+| 67 | P2P 層逐欄 (§10.2 升級) | 讀 `sub_A4BE60` handler：1000/1001/1003/1015/1016/1021/1022/1023/20005＋足球 `sub_A481F0`/`A47FA0`/`A480B0`/`A48180` | **host 轉發模板**：讀欄位→原樣重組→廣播（gate 11B6A68/11B696C）；20005 ALIVE=counter%50000 互換；足球狀態機：6702=[u32×4][str] 開球權（State/Time Wrong）、6703=[u32×2] 射門請求（Goal Blocked/Reqest）、6704=[u32×3] 進球投票（門檻 dword_11B608C）、6705=[u32] 未開賽守門；reader sub_C6F0E0=u32/sub_C6F140=f32/sub_C6F1A0=str |
+| 68 | §13 藍圖更新（依 r16–r21 新知識） | 折入 13.1 模組（friend/mailbox/club/hackshield/minigame/event/p2p hostAuthority）＋13.3 六張新表（friends/clubs/club_members/mails/channels/quest_progress）＋13.4 封包集 10–17 | 好友流（6300 批次→6340→8322）、信箱流（6316→subkind0–7→6729，新信推 6315）、公會流（6441 族＋6009 錯誤表）、配對流（8005 subcmd0/1→3007 觀戰變體）、房間輔助（6047/7071→7072/7019；HS 族不實作保持 byte_11B13CC=0）、遊戲同步（6140 35B/9135/9141/9142/8072）、小遊戲 layer65 全族、P2P（6702–6704 狀態機＋20005 ALIVE） |
+| 69 | **MVP 伺服端骨架實作**（`server/`，commit 433ae93） | codec 移植＋狀態機＋雙測試＋跨語言 live E2E | `codec/coder.ts`＝fscodec_reference.py 忠實 TS 移植（selftest 6000 封包+tag 破壞測試 PASS）；`frame.ts` 環形緩衝 0x8000＋TcpFramer（peekLen 驅動 8B 框）；`inner.ts` §6 5-byte 內層（checksum=sum(bytes[1..4+len])）；`tcpSession.ts` §4 狀態機（10→1497 16B R1/R2@+3/+7→12→ENCRYPTED，seq 不符→destroy）；`alive.ts` 20000 echo（12s 送/120s timeout）＋32118 解析；`db/schema.sql` 六新表；**integration.ts**（in-memory 握手+ALIVE+32118+seq 破壞）與 **live E2E**（Python 參考 client ↔ TS server）皆 PASS。Node ≥22.6 `--experimental-strip-types`，零依賴 |
+| 70 | **登入流完整實作**（commit 0f8053d） | `handlers/login.ts` 逐欄 §9.1 建構器＋test-login.ts＋integration 擴充＋跨語言 live E2E | `buildLogin1004`（77+8N B：resultCode==0/userName[21]/userGrade/cashPoints/pcBangGrade/ageFlag2/serverCount/N×{serverId,load}/cert37 回填/adultFlag）＋`buildLoginError`（含 **-50→128B 自訂錯誤字串** 路徑）＋`buildFriends3408`（51B 不透明記錄＋33B 小寫 md5hex，唯一約束=MD5 吻合）＋`parseLoginCert`（1031@118/70）；auth 流 1031/1003/1023→**1004+1497(0)**、3407→3408；**live E2E**（真 socket，Python client）：1031→1004 欄位逐項驗證→1497 flag=0→3407→3408 MD5 全筆驗證 PASS。test-login.ts（長度/偏移/MD5 大小寫/NUL 終結/非 51B throw）PASS |
+| 71 | **§13.4 items 4–6 房間流實作**（r25） | `handlers/lobby.ts`＋`handlers/room.ts`＋`state/rooms.ts`（RoomManager in-memory）＋test-room.ts＋e2e-live.py 雙 client | 建構器全欄序照 §9.2/§9.3.1/§9.9：6017 kind1=150+4N/kind2=43/kind3=23/kind4=8、4010=91+**10**P+20、6030=**113**B/筆（sub_816B00 逐行更正：name15+boost2+5u32+14u32+5u32；slot dword wire 序 +186slot3/+186slot4/+202slot0/1/2）、3002=8+91+10P、6077=12、6135=16、5555=1+301N。C→S：3001/3003（列表）、3005（建房→4010+6017+6030+3002 廣播）、3007（加入→新房況+kind1 廣播）、15301（ready toggle→kind2；房主 no-op）、6020（換隊→kind2+6030；ready 拒絕）、6069（離開→kind3/解散 kind4＋房列表刷新）；socket close 同清理（handleLeave 共用）。test-room.ts（建構器長度+欄位 offset+雙 client 全流程 30 斷言）PASS；live E2E e2e-live.py（Python↔TS 雙 client 完整房間流）ALL PASSED |
+
+| 72 | **房間流收尾＋6735/6741 折入**（r26） | 建構器 build5002/6110×2/6199/4006＋handlers 6330/6343/6345＋handleLeave 擴充＋e2e/test-room 擴充 | **§9.5 C→S 聊天 Capstone 更正**：kind 不在 payload（選 opcode）；6330=`[u8 receiverLo][char15][u8 flag?]` 16/17B、6343/6345=`[char15][u8 flag?]` 15/16B（receiver u32 不入 payload；15B text/target 語義低信心）。**6741 = type1 12×u32/筆**（wire→rec 0,1,2,3,4,5,8,6,9,7,10,11；更正記憶之 13×u32）、type2 5×u32/筆（§9.12 折入）；6735=[u32]==0 開信箱。新 S→C：6110 兩形態（159/155B）、6199=4+16N、4006=30B（離開時房主移交＋kind2）、5002 聊天（房內 6330 echo；kind==5 帶 extra u32）。live E2E 全綠（52 ok 斷言）×2 冪等 |
+| 73 | **比賽流狀態機**（r27） | RoomManager.matchState（idle/loading/playing）＋build6301/8304/6047＋handlers 6022/6046/9100/9102/8499/8502/8504/8506/8508 | **8499=43B 逐行更正**（v8 offsets 0/4/8/12/16..30/31/35/39；原 48B 誤記； reporters@16、a=+560、b=+276）。6301=[u8 N]+42B/筆（a/b/name15/blob21/c u32）。流程：6022（chief+all-ready 檢查，拒絕→6047 kind2）→6301 廣播→9100 全員→8304（roomKey/roomNo/count）→8499→8064 廣播→idle；6046 取消、8502/8504/8506/8508 log。joinRoom 於非 idle 拒絕。test-room＋live E2E 全綠（e2e 8304 斷言改動態 roomNo 解析） |
+| 74 | **好友流**（r28） | `handlers/friend.ts`（build6300/6302/6314/6331/6340/8322＋MVP_FRIENDS/MVP_RANGES）＋6067 handler＋ensureLobbyEntry 擴充＋test-friend.ts＋e2e 擴充 | **6300=28B/筆逐行更正**（sub_5FC870：15+5×u8+2×u32；原 32B 誤記）。6340 欄位映射（§9.10.3）：@15=status→rec+23、@16=online→rec+24、@17=icon、@18=level、@19=rangeId、u32@24=rangeId。6067→8322（idx→lo→hi）＋6302(flag=1, 42B/筆)。6331 flag=1=27B（16+3+8）。進大廳 bundle += 6300；第二人進大廳 → 第一人收 6340 presence 推播。test-friend（單元+流程）PASS；live E2E 擴充 friend 段 PASS |
+| 75 | **信箱流**（r29） | `handlers/mailbox.ts`（build6741/6306/6308/6315/6317＋MVP_MAILS＋6316/6307/6065/6729 handlers）＋ensureLobbyEntry 擴充＋test-mailbox.ts＋e2e 擴充 | **S→C 載體定案**：sub_7AB0D0(this, a2=subkind, a3=payload) 為 layer 訊息泵（4 參數），a2∈0..7 對應好友族表轉發 opcode 6306→cmd0/6308→cmd1/6317→cmd2/6341→cmd5（§9.12 subkind 0/1/2/5；payload 首byte=subkind）。**6306/6308 頭=4B**（subkind+id+u16len）。6741 type1=12×u32=48B/筆、type2=20B/筆。6315=41B（kind 低信心 1=禮物）。subkind3/4/6/7 載體未定案不發。test-mailbox（建構器 offset+6316/6307 流程）PASS；live E2E 信箱段 PASS |
+| 76 | **公會流**（r30） | `handlers/guild.ts`（build6441/6443/6446/6451/6453/6457/6009＋MVP_CLUB）＋6440/6444/6450/6452/6456 handlers＋test-guild.ts＋e2e 擴充 | **6009 逐行補記**：sub_A72440 讀 `[u32 result][char15@4][16B OWORD@19][u32 clubId@35]`=39B（原記漏 16B 塊；result==0 彈窗、==−41 尾帶 201B blob）。C→S 6440=`[u32][u8][asciiz]`（sub_639970 v7=*(this+63)）；6444 送端在 ClubList pump、6452 空（MyClub/ClubList 兩處）、6456 三送出端。6441=1+45N+公告、6443=1+26N(len=0)+公告、6446 kind0=54+公告/kind1=+20B、6451=16B、6457=1B。test-guild PASS；e2e 公會段 PASS |
+| 77 | **配對流＋頻道表**（r31） | `handlers/event.ts`（build8713/build5203）＋8006 builder＋8005 handler（lobby.ts，sendJoinBundle 與 3007 共用）＋test-pairing.ts＋e2e 配對段 | **8006 逐行定案**：sub_A2D860 讀 `[u32 a][u32 result][u32 c][u8 d]`=13B（d→state+4828；result==0 進房路徑 layer3(14)+layer5、==−21→T_MSG_MATCH_072）。8005 subcmd1 快速→現有房（無房代建 mode4 cap8）、subcmd0 指定房→不存在回 −21；成功回 [0][0][roomKey][0]＋房況 bundle。**entry bundle 擴充**：6110 後送 8713（7 筆=30B）＋5203（28B）——§9.14 兩 opcode 併入進場。test-pairing PASS；e2e 配對段 PASS（雙跑冪等） |
+| 78 | **房間輔助 7071/7072/7019**（r32） | lobby.ts：build7019＋7071 challenge（9100/9102 →8304 後廣播）＋7072 handler（80B 驗收）＋8499 half==1 → 7019（test-room 10.6/10.7＋e2e 中場段） | **7072 逐行更正**：sub_A2A940 送端收集 14×u32（rec+52..+104）＋f32（profile+1224）＋**5×u32 hash**（sub_5BA950＝32-byte 旗標→1 u32 打包：rec+672 idx3/4、rec+736 idx0/1/2）= **80B**（原記 76B/4× 誤）。7071 空 challenge 於 8304 後廣播；7072 驗收無回覆（長度不符記錄拒收）。7019=8B [u32 a][u32 b]（sub_A2DBC0 gate 觀戰 &0x10、client 以自我記錄+32 決定 a/b 解讀序），MVP 於 8499 half==1（中場）廣播 [0][1] 後再 8064。test-room PASS；e2e 中場段 PASS（雙跑冪等） |
+| 79 | **遊戲同步 6140/9135/9141/9142/8072**（r33） | `handlers/gamesync.ts`（5 builders）＋lobby.ts sendGameSync（9100/9102 →8304+7071 後）＋test-room 10.6/10.7 playing bundle＋e2e | **9135 逐行定案**：sub_A6D4D0 僅讀 `[u32 userIdx][f32 x]`=8B（self 且 byte_11B6A98 → idx+=10000）。6140=35B（name==self→建自己記錄）；9141/9142=20B；8072=18B [char16][u16@16]→state+6745=1＋+32/+48（6740 對應；欄位語義低信心 MVP 填 Team{n}/team）。進場順序：8304→7071→(6140,9135,9141,9142)×N→8072(own team unicast)。test-room PASS；e2e playing bundle PASS（雙跑冪等） |
+| 80 | **小遊戲/問答 layer65＋公告清單**（r34） | `handlers/minigame.ts`（15 builders）＋lobby.ts（entry +15014、9232→問答鏈、9315 log）＋test-room 10.8＋e2e quiz 段 | 9311=`[u32 questionNo][char[301]]`=305B、9312=`[u8 answer]`（1=Answer O）、9313=`[u32 iResult][u32 iResultType]`、9314/9316/9326/9310=`[u32]`、9317=[a][b]、9318=[a][kind][b][c]、9322/9191=空、9334=`[u32 total][u32 now]`=8B、9259=`[u32 state][u32][u32 curUserNum]`=12B；15014=`[u16 n]`×{[u16 idx][u32][u16]}=2+8N、15016=`[u32 key][u16 v]`=6B。問答示範鏈（9232 觸發）：9310(1)→9311→9312(1)→9313(1,1)→9314(1)→9316(2)→9322→9326(1)→9334(3,2)→9191→9259(1,0,N)。test-room PASS；e2e quiz 段 PASS（雙跑冪等） |
+| 81 | **聊天收尾 6343/6345＋32118 收集**（r35） | lobby.ts（6343/6345 handlers）＋net/alive.ts errReportLog＋auth.ts 收集＋test-room 10.5 擴充＋e2e 聊天段 | **6343/6345 逐行定案**（sub_45B170/63EEA0/657170 三送出端同構）：a2=`[u8][u32 v5][u32 kind][char15 text]`；kind 1/2/4→6330/6343/6345；6343/6345 wire=`[char15 text][u8 (a2[0]!=0) if v5==1]`=15/16B（client memcpy 0xF 固定送 15B）。MVP：6343→5002 kind2 廣播、6345→5002 kind3 回送發送者（kind 語義假設）。32118→errReportLog（cap 100）。test-room PASS；e2e 聊天段 PASS（雙跑冪等） |
+| 82 | **P2P UDP host（20005＋轉發＋足球權威）**（r36） | `net/p2p.ts`（P2pHost：peer 追蹤、20005、轉發模板 set、足球狀態機）＋index.ts（UDP port=PORT+1）＋test-p2p.ts＋e2e P2P UDP 段 | wire=`[0xD1][inner 5B]` 雙向（送出方向皆 tag，§10.1 sub_C6FB40）；`innerDecompose` 修正 len<5 誤置（len=payload 長度，僅檢總長<5 與 0x4000 上限）＋InnerReader ctor param property 移除（strip-types 限制）。20005 counter%50000；轉發排除發送者；6703 gate（+192>0 && started && !goalReqest）、6704 門檻 MVP=2、6705 未開賽 log。⚠ ENet 握手/重傳未模擬。test-p2p PASS；e2e UDP 段 PASS（雙跑冪等） |
+| 83 | **邀請/踢人流＋事件彈窗/字典 builders＋6133 定案**（r37） | lobby.ts（4003/4005→6039、5503→handleLeave+4014、4001/4017/6133 log）＋room.ts build4014＋event.ts build6901/8306/8309＋minigame.ts build9171/9177＋login.ts build6013＋test-event.ts＋test-room 10.9＋e2e | **6133 定案**：Room `sub_82DBC0`/VSLobby `sub_A91D30` 兩送出端 case26 同構——UI cmd26 收 `[u8 flag][u32][u32]`，flag!=0 → memcpy(state+1703/+1670, 15) → C→S **[char15]=15B**（S→C 回應未解碼，MVP log）。**4003/4005 → 6039 [u32 0]**（T_MSG_FRIEND_007 邀請彈窗，§9.3.2 證據）；**5503 → 4014 err=-1** 強制離開（假設）。builders：4014=[u32 kind][u32 err][char15]=23B、6901=[u32 kind]+kind2補3(+1)、8306=12B、8309=32B、9171=[u32 N][N×{id,len,text}]、9177=A/B 字典、6013=[u32 kind]。殘餘更正：sub_6D3960 已綁 6102（非未綁）。test-event PASS；test-room 10.9 PASS；e2e 邀請/踢人段 PASS（雙跑冪等） |
+| 84 | **GameEND 變體＋賽制配置族＋殘餘 log handlers＋4002 綁定**（r38） | room.ts（build8107/76/201＋build8497/8498/8500/8501/8503/8505/8507/8509）＋lobby.ts（handleLeave 比賽中離場 → 76 廣播＋resetMatch；6038/6095/6411/6413/6121 log handlers）＋test-event＋test-room 15＋e2e forced-end 段 | **GameENDPacket 變體**：76（0x4C→8280 T_MSG_NET_045 異常結束）/8107/201（→8405 錦標賽）皆空 payload（不解析）；**MVP：比賽中（loading/playing）離場 → 廣播 76＋回 idle**——test-room 15＝A 收 [76,6017,3002]、leaver 只收 3002；e2e forced-end 段驗證。**配置族 builders**：8497=[u8]、8498=[u32 mode][u32×5]=24B、8500=[u32]、8501=[u32 kind]+kind0/1 [u32]/kind2/3 [char15]/kind4 空、8503=[u32×4][u32 N][N×u32]、8505 空、8507=12B、8509=[i16]。**4002 綁定更正**：遊戲分派器 case4002 → vt+332 原樣轉發（非無綁定）。test-event PASS；e2e forced-end PASS（雙跑冪等） |
+| 85 | **欄位語義深挖（r39）** | gamesync.ts build6140 翻案 47+4N＋build9141 語義；room.ts build8304/build5002 註解；friend.ts build6300 註解；lobby.ts 8499 註解；test-room/e2e 6140 47B | **6140 翻案**：sub_A65D30（Process_ChangeItemInfoApply）續讀 @35 起 → **47+4N**（itemN×itemID→UI sub_557630、pcbangType/ID→sub_8F5E60）；d23→rec[1]、d27→rec[167]+actor setter、d31→f32 座標（新記錄直用/更新 /100.0）。**9141**：posX/posY→sub_52D0E0、animState/animSub(u8)→vt+504。**8304 三 key＝比賽週期 player key**（sub_5B89D0 鏈式去重 +1512、衝突移除 +6048＝rotation ring；MVP 舊解 roomKey/roomNo/count 係占位誤記已標註）。**5002 kind 驗證**：2=公會 "(Club:%s)"、3=密語 T_INFO_DATA_025、4="%s : %s"、5=系統（帶 extra）、0/4/9→team 過濾——MVP kind1/2/3 選擇正確。**6300 記錄映射**：wire[15..19]→node+23..27＝status/online/icon/level/rangeId（與 6340 同欄序）；2×u32→node+32/+48（6340 尾同源）。**8499**：[35]=game+560、[39]=game+276（比分對低信心）、[31]=sub_AF0040 輸出。test-room PASS；e2e 6140 47B PASS |
+| 86 | **6301 族翻案＋8499 game.cfg（r39 續）** | MD §9.12/§9.9/§13.3 折入（6301/6302/6314 語義翻案＋容器結構）；room.ts build6301/build8304 註解、friend.ts build6302 註解、mailbox.ts build6315 註解＋build6314 NEW；lobby.ts 6022 註記 | **6301 翻案＝訊息庫（信件通知緩衝）批次重建**（遊戲分派器 A60CD0 case6301→sub_A73C50＋大廳 0x189D→sub_64FDB0，皆清空+1376 再插入；原「比賽載入名冊」誤解）。記錄 48B：+0 kind、+4 id、+8 unread(==1 已讀)、+9 寄件者15、+24 標題21；排序 [rec7&0xF][rec+4][rec0] 降冪。**6302＝禮物庫 +1380 批次/清空**（flag0 清空/flag1 42B×N；原「好友名單」誤——好友實際容器＝sub_5B71C0，6300/6340）。**6314＝新信件通知 41B**（+1376 append，unread=0；原「好友新增」誤）。hex 更正：6301=0x189D（原記 0x18AD=6317）。**8499 深挖**：sender=遊戲分派器 case139（CLogicLayer_Game(+Host)）；頭 3 dword=+1228/1236/1240＝`sub_5AA590` 解析 **game.cfg**（root/key/skill_s_2/skill_d_1/skill_d_2/skill_w_*/skill_c_* → VARIANT int）寫入之**技能鍵配置值**；[12]=(proc+16+1)/2＝**目前半場**（proc=mgr+70）；[16..30]=mgr+564 15B＋[31]=mgr+580（sub_AF0000 setter）；[35]/[39]=mgr+560/+276＝sub_AEF150 a10/a2（啟動 session 欄，type-48 診斷包同款）。**6110 補**：@15→state+4236、@27=12×u32 基礎能力、@75=14×u32 裝備、**@131=14×u16 訓練值**。MVP 佔位注記（比賽流 6301／好友流 6302 wire 不變） |
+| 87 | **6741/6773 大翻案＋4002 no-op＋8058/layer36 定案（r40）** | mailbox.ts build6741→**build6773**＋build6301Mails/build6302Gifts NEW；lobby.ts entry 重組 12→14 幀（+6301+6302）；test-room/friend/mailbox/pairing＋e2e 對齊；MD §9.12/§9.4/§13.4 折入 | **6773 翻案**（原誤記 6741）：lobby 分派器 case **0x1A75=6773**→`sub_725140`（[u32 type][u32 count]＋type1 12×u32/type2 5×u32 → **layer90 特殊服裝店** `CInterfaceLayer_SpecialClothesShop`（vftable 0x107BD54 實證）+2800/+2812 list → **C→S 6065 ACK**）；**6735→6767**（case 0x1A6F→sub_725010 開 layer90+14/61）；**6735/6741 客端無綁定**（全分派器掃描；MySpecialTeam pump 0x1A4D..55 群組＝layer 內部 pass-through）。消費端 sub_466B70：rec[0]=itemID（sub_557630）、rec[2]!=1 可領；sub_466AD0 rec[1]/rec[2] 比較。**layer36＝CInterfaceLayer_PopupMailBox**（0x109AF34 slot40=0x7AB0D0 實證；「MainLayer(36)」標籤更正）。**subkind3 補完**（0=訊息庫/1=禮物庫+自動6307/2=公會信庫+stinvite 鈕；觸發＝6314/6315 slot160(3,val)）。**4002 no-op**（vt+332=0x9850E0 空函式，vftable slot83 實證）。**8058**＝[u32 val]→state+4740（0→layer5/0x10→layer60）slot160 cmd51（Capstone 僅兩分支實證）。6306 維持有效（else 分支 subkind0 文字信，r29 表正確）。entry bundle **12→14 幀**；live E2E 雙跑 PASS |
+| 88 | **整理輪：subkind6/7 載體＋6741 C→S 定案＋全域標籤清理（r41）** | MD §1.2.2/§9.12/§13.4 折入＋「MainLayer(36)」→「layer36 信箱層」全域更名（歷史 log 除外）＋6767/6773 標題翻案同步；mailbox.ts 註解更新 | **subkind7（領禮結果）載體＝5202**（§1.2.2 既有直通分支重新歸類：`sub_5E9320` [u32 flag][u32 a]，flag==0→layer36 slot160(7,&a)；dword_11B6A1C!=0→client 回 6221 空 fire-and-forget）。**subkind6（公會邀請信）載體＝6728**（ClubLobby 分派器 case 0x1A48→`sub_6503C0`→layer36 slot160(6)）。**6741 C→S 定案**＝`CInterfaceLayer_MySpecialTeam::sub_76D940` button_icon_goback 回呼之**空包通知**（fire-and-forget；附錄其餘 6735 發送點＝byte-scan 雜訊，0x6D2230 實發 6101）。**殘餘未知清空後**：6133 S→C（無綁定→無需回）、8058、4002、6773/6767 全數定案；僅餘 3408 51B blob 內容細欄、subkind4 巢狀結構、5503 踢除專用 S→C、P2P/ENet（需實機錄製） |
+| 89 | **subkind4/6316 精確化＋3408 不透明定案（r42）** | mailbox.ts 6316 handler 前導 2B 更正＋MD §9.12/§13.4 折入＋殘餘清單收斂 | **subkind4 精確解碼**（`[u8 flag][u8 a][u8 b][6×u8]`=9B）：flag!=0 → 過濾 255 → 送 C→S **6316 [a][b][sel×n]**——**無 S→C 載體**（`CInterfaceLayer_Popup::sub_7856A0` 按鈕回呼→layer36 slot160(4)，client 內部專用；遮罩源 popup v47+438..443/+891..898）。**6316 payload 前導 2B 更正**（原 `[u8 sel]×n` 漏讀 a/b；MVP handler 已對齊）。**3408 51B 記錄＝設計上不透明**（sub_72BBB0 重讀逐行：memcpy 0x33 後直接餵 CMD5Checksum、零欄位解析——server 可自訂內容，唯一約束 MD5hex 吻合；此殘餘結案）。殘餘僅餘 5503 S→C（4014 假設保留）＋P2P/ENet（需實機錄製） |
+| 91 | **小遊戲族 S→C 補完（r44）** | MD §9.8.1 增補（9157/9158/9254/9256/9261/9263/9265/9267/9269/9271/9273 新行＋9230/9233/9242 更正） | **A.1.1 87 組未詳解 19 個全數逐行解出**（小遊戲/鬼抓人族）：**9261**＝成績榜 1+28N、**9263**＝Touch 事件 34B（toucher15/caught15/u32）、**9267**＝userKey+ms（/1000 秒特效）、**9269**＝Runaway_Result、**9254**＝結束（call_endgame 腳本＋三 float）、**9158**＝小遊戲喊話（"(%s>%s:) %s"、strlen 變長）、**9256**＝payload 不讀、**9273**＝thunk 非 handler。更正：9230 尾 `[u16 sel]`（6B）、9242 `[u32 flag]`。gate `dword_11B6ADC`＝小遊戲模式旗標。**至此 A.1.1 全 87 組 opcode 均有 payload 級文檔**；offline＋live E2E 全綠 | misc.ts NEW（5001 解碼＋6061/6101/6151/6073/6428/6445/6335/6347/6349/8043/6221/6385 具名 log）＋index.ts 註冊＋test-misc.ts NEW＋package.json test-misc＋MD §9.14.1 折入 | **稽核法與結果**（§9.14.1）：附錄 A 513 S→C ↔ §9 詳解 91 ↔ MVP 34 實送全數有綁定（零發明 opcode）；C→S 409 中 MVP 處理 44，高頻未解 13 群逐一定性（5001=club 斜線指令 [u32 kind][u32 len][asciiz]、8043=創角 47B、6428/6445=club 翻頁對、6061/6101/6151=開窗請求、其餘=UI 互動 log-and-ignore）。十二套 offline＋live E2E 全綠 |
+| 92 | **A.2 房間分派器全量路由＋payload 補完（r45）** | MD §9.13.1 新節 | **Capstone 解析四張 byte-selector＋跳轉表**（base 6199/6017/7019/8204）：handled ≈60 opcode 全數 payload 級定案（35 個新行）；~622 個 IGNORE 集合枚舉；vtbl 轉發對照（GamePlayGround vftable 0x10ACF9C 20 slot）；**翻案：4002＝[u8]==0 全重置**（r40 base-impl 誤判）；9502＝42B、32100＝32101 重組、5552＝延遲量測、6086＝call_straight_victory 腳本 |
+| 93 | **A.3 大廳分派器全量路由＋payload 補完（r46）** | MD §9.14.2 新節＋A.3 訂正注 | **cmp 樹 39 葉＋三張 selector 表**（base 5032/6758/8302）：handled 62 全數 payload 級定案；**A.3 訂正：6084/8805＝DEFAULT-ignore**、新增 7 case（1503/3016/3514/3515/5314/6122/6757）；亮點：1302=no-op、3514=錦標賽重置（A.2 轉發歸屬）、6110 大廳側=name@0→state+4057（與遊戲側同 wire 異消費）、6122 大廳側=ERROR 彈窗＋重組 C→S 6081、8304=3×u32（r39 三 key 定案）、8719→state+3924、8725→state+5308、9366=layer82 cmd10001、15005/15006/15010=公會視窗清單族、6753/6877 兄弟函式＝C→S 6756/6876 |
+| 94 | **7103 商城分頁解碼＋MD 全文可讀性整理（r47）** | §9.14.1 升級、§7.2 訂正、§13.4 重寫、§15 更新、§9 子節升序重排、TOC 嵌套索引、misc.ts +7103 | **7103＝`[u8 tabId][u8 flag]`**（sub_656CC0/sub_7790E0，17 呼叫點，tab 0–4 依商城模式閘）→ MVP 具名 log；稽核表升級：6812=空、7093 含 float、6766=師徒 gate state+2370=1、1003=[16B][u32][char21]、1023=[u32][char21]、40001=[u32 1][u32 arg][u32 −1]；**整理：§9 各小節物理升序重排（31 區塊零改文）、TOC 加 §9 嵌套索引、§13.4 狀態段去重（清除「items 8–17 待實作」殘句與已翻案的 4002 no-op）、§7.2 分派器涵蓋訂正（A.2 216→r45 全量、A.3 55→62）、§15 item 4 更新為四大分派器全量路由完畢 |
+| 95 | **A.4 P2P 72 op payload 全量補完＋§14 排序（r48）** | §10.2 全量表＋A.4 訂正注＋§14 數字重排（93 行，6 處亂序歸位） | **P2P 內層分派器 72 handler 以前導 reader-run 全數抽取**：wire 形狀 100% 定案（轉發模板＝逐欄讀入逐欄寫回）；新發現**轉譯重送**：1230→1231、1240→1241、1304→1305、1244（重送空 payload）；→NOP 群：1243（事件碼 {2,16,28,34} gate v6==11）、1245（回合收尾）、1301（球權 this+216/218）、5014/5015（聊天輪轉計數 this+248 vs state+4752）、6612（失球重置＋重送）、6619/6625/6627/6628/6660（本地旗標）；1101=[u32v][str×6] 隊伍分佈、1103=逐玩家對列表、1300=2×16B 球體陣列。遊戲語義命名仍留待實機錄包 |
+| 96 | **缺口與疑慮全盤點＋6315 訂正（r49）** | §15 改造為分類缺口總表（15.1 wire／15.2 MVP 功能／15.3 測試／15.4 慣例）、§9.14.2 6315 訂正、A.2/A.3 標題標注、§9.14.1 稽核頭更新 | **6315＝41B Capstone 定案**（r46 行把讀取遊標終點 +41 誤標為第五欄 u32；`v13=0` 是本地 init 非 wire 欄——MVP builder 一直正確）；**MVP C→S handler 權威計數＝65**（router 實際組合：專用 ~48＋misc log 14＋握手/ALIVE/32118；r43 記 44 為舊口徑）；**1003/1023 自 r24 起真處理**（auth.ts 1003=246B/1023=230B→1004，r43 表誤標 log-and-ignore）；殘餘缺口收斂為：wire 層 8 項（5503 假設、P2P 語義、ENet tag、8304 語義、低信心欄位群、r47 初讀、ALIVE 週期、coder 常數）＋MVP 功能 9 項＋測試 3 項 |
+| 97 | **可收斂缺口收案＋P2P host 忠實化（r50）** | §9.14.1 三行定案、§15.1 #6 收案、§15.2 #7 完成、§15.3 #1/#2 訂正完成、§10.2 MVP note、net/p2p.ts 重構＋test-p2p +2 段＋integration 7.5 | **多站交叉**：1003（2 站）/1023（3 站）/40001（3 站）逐欄吻合；**7093 翻案＝旗標族 [u32 1] 4B/[u16 1] 2B**（r47「含 float」＝Hex-Rays 變數重用誤讀）；**P2P host 忠實化**：relay set 43 op（限前導讀取模板）＋轉譯重送（1230→1231/1240→1241/1304→1305）＋1244/6612 空重送＋→NOP 群（15 op）本地消費——test-p2p 新增 2 段 5 斷言全綠；**>8KB 邊界測試**（9000B/16000B 完整接收）進 integration 7.5；盤點訂正：公會流 live 段早已存在（6440/6450/6452） |
+| 98 | **觀戰通道最小實作（r51）** | §11「MVP 實作（r51）」注、§15.2 #5 收案、§15.3 #1 涵蓋更新、net/observer.ts NEW＋index.ts OBS_PORT 接線＋rooms.ts onMatchFrame tap＋test-observer.ts NEW＋e2e-live 觀戰段 4 check | **RE 定案**：觀戰通道走同一 `CTCPClient`（`sub_C72710`）握手＋加密（`sub_C78BA0` header words XOR key@+94、tag P0/P3/P2/P5 重排、body XOR dwords@+104..+116；coder 實例 this+32860、packetNum 計數 +32798/+32800）；客端連線即送 9000 空 greeting→S 回 9008；**9005 鏡像**＝[u8 type][u32 GetTickCount()][inner 5B]，自適應節流用 time 差（滑動視窗 20 樣本、目標延遲 10–2000ms）；9004 C 串流上傳同構。MVP：OBS_PORT=主+2、broadcast() playing 時 tap、9002/9004 記錄不回、9006/9007/9009 空接受、replay cap 1000、tap try/catch 隔離（修：broadcast(op) 無 payload 呼叫致 putBlob(undefined) 炸 handler）。12 offline＋test-observer＋live E2E×2 全綠 |
+| 99 | **錦標賽族全量收案（r52）** | A.5「C→S 發送側」新表（24 op）、§15.2 #6 收案、§15.3 #1 涵蓋更新、handlers/tournament.ts NEW＋index.ts 註冊＋test-tournament.ts NEW＋e2e-live 錦標賽段 11 check | **C→S 24 op payload 全定案**（Capstone 直解；Hex-Rays 把 UI getter 誤標成 Concurrency 函式＝變數重用垃圾，getterA/B 實為 plain member read +0xA8/+0xEC）：8360=12B/8361=16B 翻頁對、8366=8B 選隊、8368=58B 建隊（UI cmd 10019 直通）、8369=29B 帶密碼加入（cmd 10020）、8374=空 join、8376=19B/8379=23B（UserMenu）/8386=41B popup 族、8389=33B 改隊名（T_MSG_CURSE_002 過濾）/8391=17B 改密碼、8396=8B 解散後回發、8402=15B 密碼提交、8423=12B bracket 點選（UI cmd 17）、8371/8380/8384=4B 外的空/翻頁請求＋8406/8409/8411/8412/8415/8425 空；**S→C builders 補齊**（8367 變長列表 20+N×(57+M×19+4)、8370=78B、8390/8392/8394/8398/8399/8400/8401/8407、8388/8421 空）；8371/8412 雙站進入（大廳＋VS 大廳 sub_A8AA60）；GroupBattle（8014/8017/8431/8432）定性為公會戰族移列 #6 註記。13 offline＋test-tournament＋live E2E×2（150 checks）全綠 |
+| 100 | **ENet P2P 框定案＋邊界/並發測試（r53）** | §1.4 tag 表＋發送段＋回呼事件表重寫、§10.1 channel 訂正、§13.4 item 14 定案、§15.1 #3 收案、§15.3 #2 收案、net/p2p.ts 註解訂正＋test-p2p tag 契約段＋integration 7.6/7.7 | **0xD3(−47) 矛盾定案＝符號換算錯誤**：client `sub_C6FB40`/server `sub_C6FF70`/RakNet `sub_C70CE0` 三發送路徑全部 prepend `v7=−47`＝0xD1（209）；P2P 區間 211/212/−45/−44 常數零命中。channel 訂正＝`sub_C75450(peer, 0, pkt)` 三呼叫點均 channel 0＋`sub_C704E0`＝enet_host_connect(…, 2)；`sub_C77880`＝enet_host_service wrapper（perror 原文）；回呼事件表＝4=斷線/5=RakNet(0x0A)/6=0xD1/7=0xD2。**測試**：test-p2p tag 契約段（0xD2/0xD3 datagram 忽略＋host 存活）；integration 7.6（40008B 幀 > ring 0x7fff → ring full destroy，且 sibling session 不受影響）＋7.7（三 session 並發握手＋ALIVE echo 各自＋20000B 完整接收）。13 offline＋live E2E×2 全綠 |
+| 105 | **假資料群集中＋ALIVE kick 可測化（r57）** | §15.2 #9 更新、state/seed.ts NEW（九 seed＋interfaces＋schema 對應注）、auth/lobby/friend/mailbox/guild 改 import seed、test-friend/mailbox/guild import 路徑更新、net/alive.ts tick() 公開＋now() 注入、integration 7.8（虛擬時鐘 kick 路徑 3 斷言）、README seed 條目 | **seed 模組**＝假資料群單一來源（MVP_SERVERS/CHANNELS/FLAGS/PROFILE/FRIENDS/RANGES/mvpFriendRecord/MAILS/CLUB/CLUB_SEARCH），欄位語義＋schema 表對應註解齊；**AliveManager.tick()** 公開（start() 內 12s 週期呼叫）＋constructor now() 注入——7.8 斷言：stale（>120s 未收 20000）被踢、fresh 收 20000 推送、kick 後不再推送。13 offline＋live E2E×2（161 checks）全綠 |
+| 107 | **live 邊界輪（r59）** | e2e-live 邊界段（第二觀戰 O2＋9002/9009 live＋>8KB live＋第三 client C 並發＋斷線靜默，+8 check→169）、README/狀態計數 | **live 端補齊 offline 邊界三件**：①第二觀戰 client 同時在線（9000→9008）＋9002 資料塊/9009 空 live 無回應；②**9000B 幀走真 TCP**（分片到達）→無 handler 忽略→ALIVE echo 存活（integration 7.5 的 live 對照；查 `read_frames` drop_alive 預設丟 ALIVE——驗證須 drop_alive=False，r39 註記補實例）；③**第三 TCP client** 登入/entry bundle 14 幀/6330 大廳聊天 5002（含發送者）→A/B drain→C 斷線後 A/B 靜默（並發清房不誤廣播）。13 offline＋live E2E×3（169 checks）全綠 |
+| 108 | **ALIVE 真時鐘 soak＋實機錄包作業清單（r60）** | §15.5 NEW（6 項作業計畫表）、server/soak-alive.py NEW、e2e-live main guard（importable）、README 腳本條目 | **soak-alive.py**＝§5.2 契約的真實時間維度驗證（integration 7.8 為注入時鐘）：登入後靜置 40s 不 echo（40s<<120s 門檻）→收集週期 20000（無 echo 干擾＝純週期序列）→斷言 ≥3 次且間隔 [11.0,13.5]s→6330 存活確認。實測兩跑：gaps=[12.01,12.01(,12.01)]——setInterval 12s 週期真機精確；session 存活。e2e-live 加 `if __name__` guard 供 import（169 checks 迴歸綠）。§15 沙盒內項目全數收案，殘餘轉入 §15.5 作業清單 |
+| 109 | **重連族 1004 −18/−19 定案＋MVP 實作（r61）** | A.表 room 1004 payload 訂正（[i32 code] 4B，Capstone 全函式無第二欄）、lobby row r61 同構注、§15.3 #3 收案、login.ts LOGIN_RECONNECT_KICK/ALT、auth.ts handleLoginCert＋onlineByName 註冊表＋dropAuthSession、index.ts close hook、integration 7.9、e2e-live 重連段 +5 check→174、README | **Capstone 定案**：room `sub_A37FD0` 只讀 4B code（memcpy→cursor+=4→cmp −0x12/−0x13→彈窗→ret，無第二欄）——原 A 表 `[i32][u32]` 誤記訂正；lobby `sub_5F0CD0` 與 room 完全同構（同 `[ret+0x19C1]=1`＝重連旗標＋`sub_C6E5C0` 斷線重建）；−18=`T_MSG_ENTH_001`、−19=`ENTH_002`（字串 0x1088084/0x1088074，僅彈窗文字異）。**MVP**：同帳二登 → 舊 session 1004 `[i32 −18]`＋50ms 後關閉（延遲保幀先沖出）；關閉走正常 close hook（註冊表解除＋handleLeave 清房）。integration 7.9（雙 session 全握手＋kick/EOF/新 session 3407→3408）＋live E2E 174 checks×2 全綠 |
+| 110 | **ALIVE 真踢除 soak（r62）** | §5.2 r62 真時鐘驗證注、server/soak-alive-kick.py NEW、README 腳本條目 | **integration 7.8（注入時鐘）的 live 對照**：登入後完全不 echo——EOF 實測 131.1s/124.0s 兩跑，皆＝120s 門檻後第一個 12s 掃描相位（(120,132] ✓）；期間 10 次週期 20000 推送、間隔 [11,13.5]s；EOF 後**同帳重登**成功（entry bundle 14 幀＋6330→5002）＝server 存活且 r61 註冊表已清、重連族 kick 不誤傷新 session。除蟲：EOF 偵測須 `recv(1, socket.MSG_PEEK)`（消費會偷走 framing byte）且 `socket.timeout ⊂ OSError` 須先接——否則 3s 探測逾時被誤判成 EOF（首跑即中）。13 offline＋live 174 checks 全綠（本輪零 server code 變更） |
+| 111 | **db 整合演練（r63）** | §13.3 走通注、§15.2 #9 更新、state/store.ts NEW（node:sqlite 薄 repository）、db/schema.sql v3（servers 表 NEW＋friends.online/name/level/kind1/kind2＋clubs.leader＋club_members.name）、auth/lobby/friend/mailbox/guild 改讀 store、README store 條目 | **「唯一替換點」走通**：seed.ts（九 seed 常數）→`Store.seedAll()` INSERT→handlers `store.servers()/channels()/flags()/profile()/friends()/ranges()/mails()/club()/clubSearch()/friendRecord()` 讀真表；clubSearch＝真 SQL `COUNT` JOIN。**wire 冪等驗證**：13 offline suites＋codec selftest＋live E2E 174 checks×2 全綠（逐 byte 與 seed 直讀一致）。除蟲三記：①schema 首版 friends 補欄 replace 靜默未套（status 與 friend_char_id 同行）——批量 schema 編輯必須 assert；②seed friend2＝status1/online0——online 為獨立欄位不可由 status 推導；③node:sqlite 預設 `enableForeignKeyConstraints=true`＋characters.account_id NOT NULL——種子須先插 accounts id=0。真 db 落地僅需替換 `seedAll()` 來源 |
+| 112 | **比賽結束落庫＋文檔可讀性整理（r64）** | §11 r64 落庫注、§14 前閱讀路線塊、根目錄 README.md NEW（repo 導覽＋快速開始）、server/README 現況補正（狀態標題卡 r57→r64＋14 套清單＋npm run smoke）、rooms.ts 比賽幀錄製＋onMatchEnd hook、lobby.ts 8499 觸發／異常結束棄錄、store.ts recordMatchResult/matchResults（FSRE 容器＋cap 50）、index.ts 接線、test-store.ts NEW＋test-room hook 斷言、package.json smoke 總入口 | **match_results 表首次啟用**：8499 比賽結束 → replay_blob＝FSRE 容器（u32 magic/ver/count＋幀 [op][len][payload]）——playing 期 broadcast 鏡像錄製（cap 1000）；異常結束（6046 取消／中離 76）棄錄防 map 殘留。**可讀性**：MD 開頭閱讀路線三條＋慣例說明；根目錄 README（repo 導覽）；server/README 狀態標題滯留 r57 一併補正。14 offline（新 smoke 一鍵）＋live 174×2 全綠 |
+| 113 | **低信心欄位深挖（r65）** | §9.5 6330 15B 證據鏈定注、§9.3.0 8005 尾欄訂正（[u8 a3]＝14B）、§13.4 item 13 訂正、e2e-live 8005 改送 14B 客端形狀、lobby.ts 6330/8005 註解更新、npm run soak 總入口、README | **8005 quick**：Capstone 直解 `sub_712AE0` 兩路徑——target-key＝`[u32 0][u32 key]` 8B（前已知）；quick＝`[u32 1]` 4B 或 `[u32 1][u8 recType][u32 A][u32 B][u8 a3]` 14B（gate `dword_11B6A84`；A/B＝`sub_6FCC70` 角色狀態表 `rec[3+sel]/rec[5+sel]`、`sel=(recType==6)`；a3＝函式第三參 1 byte）——**r31 尾欄 [u32 0]/17B 訂正**（Hex-Rays -4KB 堆疊失真；MVP 長度寬容未受影響）。**6330 15B**：送出端 `memcpy(v6, this+288, 0xF)`——內容來自聊天 layer 成員；該成員由 UI cmd 6331（`sub_459EA0`）自指令參數 15B 寫入＋T_MSG_FRIEND_004 確認彈窗——**對象名傾向定案**（typed-text 路徑未追到，留 §15.5 #4）。**soak 總入口**＝npm run soak（alive＋alive-kick 串跑） |
+| 114 | **5503 反證＋8304 語義翻案（r66）** | §15.1 #1/#4 收案、§9.4 8304 row 翻案、r46 表 8304 訂正、§9.3.2 5503 假設解除、rooms.ts/lobby.ts 註解 | **5503 踢除專用 S→C 不存在**（客端五處獨立反證：A.1 遊戲分派器/A.2 jump 表/A.3 呼叫點/room cmp 樹/lobby 5500s 家族表皆無 5503 handler；三送出端皆 C→S 單向 15B 名字）——kicker 回饋＝既有 6017 kind3＋3002 廣播，MVP 行為正確、row 88 殘餘結案。**8304＝遊戲內事件記錄 push（翻案）**：兩寫入端（`sub_5EEFA0`/`sub_A73FE0`）把 12B 原樣 upsert 事件表（6 dword/記、key1=a 去重重插）；game layer `sub_6887F0` 按 b（kind==1/3）查 c（值）→ c>0 顯示 `ui_ingame_event.bml`＋計數紋理——r39「三 key＝比賽週期」係誤名；MVP [roomKey,roomNo,count] 客端查找無匹配＝無害 no-op（wire 12B/test 斷言不變） |
+| 115 | **9500/5314 定案（r67）** | A 表兩 row 重寫、§15.1 #5 更新、row 115、status r67 | **9500＝23B [u32][char15][u32]**（`sub_A40E70` cursor 順序讀，轉發 layer5 cmd 83——舊「19B blob」訂正）；**5314＝94B type 1..9 分派公告**（[u32 type][u32×3][char33][char15×3]，jump 表 0x601e18 九 case、`sub_8F58F0` 賽程查詢＋per-type 格式串——Hex-Rays 重疊讀陷阱訂正，欄序舊記正確補上第 4 個 char15）。§15.1 #5 低信心清單再消兩項 |
+| 117 | **Server 2.0 P0 骨架（r71）** | ROADMAP.md P0-1～4 收案標記、store.ts Store.open(path)＋upsertAccount/upsertCharacter/insertSession/touchSession/closeSession＋close()、store 單例 env 分流（DB_PATH→檔案 db/未設→:memory:）、auth.ts 登入持久化（cert 原樣/last_ip/session_id）、router.ts onAliveTouch hook（sessions.last_alive_at）、index.ts server.close 接手＋SIGTERM/SIGINT shutdown＋--help、test-store +file-db 斷言、server/data/ gitignore、README×2/ROADMAP 現況 | **零 wire 變更的持久化落地**：live E2E 於檔案 db 首跑/重啟後二跑皆 174 冪等；db 實測——accounts 4 列（cert 172B＋last_ip）、characters 4、sessions 4（closed）、match_results 2（FSRE 302B/318B）、friends/mails 種子未重灌；graceful shutdown 於 stop_process SIGTERM 實證（「[server] shutting down...」→alive/listener/db 依序關閉）。smoke 14 套全綠（memory 路徑零回歸） |
+| 118 | **Bun 1.4.5＋TS 7.1 落地（r72）** | §13.5 執行環境實證注、package.json start:bun/smoke:bun/typecheck＋tsconfig.json（strict）、devDeps typescript@7.1.1-rc＋@types/node、型別修復 21 處、README bun 變體 | **雙 runtime 零改動**：Bun 1.4.5（npm registry 安裝）跑 14 offline＋live 174×2（檔案 db 延續）全綠；**TS 7.1.1-rc strict 0 errors**（`npm run typecheck`）——修復過程揪出 test-login 恆真斷言（`(x===y)&0xff` 運算序，歷史斷言失效）＋playerStateFields 缺 `unknown` 欄＋broadcast payload 未標 optional＋observer 使用 private destroy（新增 TcpSession.terminate()）等 21 處真實型別債 |
+| 119 | **P1-6 好友寫操作（r73）** | §9.9 C→S 三兄弟定案段＋S→C 表 6336/6344/6346/6348/6350 全欄重寫＋容器分派（+1388 好友/+1400 黑名單）＋6039 byte0 注＋§9.14.1 計數（friend 1→5/misc 19→15，總數 93＋ALIVE 不變）＋§13.3 v4、friend.ts 重寫（build6302/6314 死碼移除——真身 mailbox.ts）、store.ts friend_edges 五方法＋v4 遷移行、misc.ts 四佔位退役、lobby.ts 進場 6300 改 friendListOf、auth.ts onlineSession()、test-friend 重寫＋test-misc 除名 | **RE 定案**：送出端 sub_657690/sub_6F34B0 事件 [u8 flag][u32][u32 subkind][name@9]=24B → subkind 1/2/4＝6335 加好友/6347 黑名單/6349 刪除，payload [char15]=15B；6385＝0B 名單重整（5 處送出端）；確認彈窗 sub_657450（FRIEND_006/031/033→command 15）；6344 result 2=成功 18B（status=5 入好友容器）/3/4/5/6 失敗、6346 result 2=成功 17B（status=4 入黑名單容器 sub_5B7610）/3/4/5 失敗；6348=刪除 ACK（FRIEND_032）、6336=被刪通知（FRIEND_005）、6350=解除黑名單（FRIEND_034）。**MVP**：6335/6347/6349/6385 真 handler＋friend_edges(owner,peer,kind,level,range_id) 落庫（重加即解除黑名單）＋對端在線推 6340/6336＋6067 佔位 6302 改真禮物庫批次。offline 14 套＋typecheck 0 errors＋live **193 checks**（+19 好友段）×2 冪等 |
+| 120 | **Server 整理輪＋P0-5 log 分級（r74）** | §13.1 模組圖補 wire.ts/log.ts/test-support.ts＋整理補注、§13.3 v4 加 err_reports、ROADMAP P0-5 勾銷、README×2 現況 r74；**codec/wire.ts NEW**（u8/u16le/u32le/i32le/strField/cstr/concat 唯一定義點——9 個 handler 檔本地副本全數退役）、login.ts 改 import wire、tournament cat/fixed/u32 改名 concat/strField/u32le（wire.ts 陣列簽名）、**net/log.ts NEW**（info=生命週期/稽核＋dbg=逐包 VERBOSE=1＋warn/error；67 個 console 站全數分類路由——handler 逐包 dbg、login/kick/match 落庫/listen/shutdown info）、misc log() 與 p2p lastLog 改走 dbg、32118 錯誤回報落盤 err_reports 表（store.recordErrReport＋auth handler 接線＋cap 100）、**test-support.ts NEW**（makeClient/login/assert/finish/nameOf/name15/opsSince——test-room/misc/mailbox/guild/friend 五套副本退役；login 統一回 1031 起始 index＋1497 opcode guard）、test-store +friend_edges/err_reports/file-db reopen 斷言 | **零 wire 變更的品質輪**：offline 14 套（node+bun）＋typecheck strict 0 errors＋live 193 checks ×2（node+bun 檔案 db 冪等）＋soak 兩支（12.0s gaps／EOF 126s）全綠；log 行為實證——預設輸出僅生命週期/稽核（login/kick/match#），VERBOSE=1 開逐包噪音；err_reports 重啟後可讀（test-store 驗證） |
+| 121 | **P1-7 信箱寫操作（r75）** | §9.12 C→S 表翻案＋4 新行（6305/6309/6310/6727；6316＝button_del_choice 刪除勾選——原「分頁列表請求」誤讀，wire 解析不變）＋§9.14.1 計數（mailbox 4→8，總 97＋ALIVE＝98）＋§13.3 mails v4（recipient/claimed）、mailbox.ts handlers 重寫（6316→刪除＋6317；6305 開信；6309 領禮→**5202 [0][id]** 新 builder；6310 寫信→mails 落庫＋收件人在線推 6314；6727 log）＋store.ts mailsFor/deleteMail/claimMail/insertMail（id u8 回繞）＋mails.recipient 欄（舊庫 PRAGMA ALTER 遷移）＋lobby 進場 6301/6302/6773 改 mailsFor(owner)（收件信僅收件人可見）＋test-mailbox flows 重寫＋e2e-live 信箱段重寫（compose id4→Bob 6314→開信→刪除釋放 id＝雙跑冪等） | **RE 定案**：6316 三送出點全在 button_del_choice（r42 誤讀翻案）；6309＝button_receive_gift [u32 id]→5202（flag==0 → slot160(7)＋旗標時 client 回 6221；flag!=0 靜默忽略——失敗不回幀）；6310 兩副本（kind 0/1）；6305/6727＝訊息/公會頁籤開信（u32 id）。**MVP**：重領允許（SQLite changes 冪等；client 按鈕領後自停用＝不可觀察路徑）；seed 信全程不動（live 冪等靠 compose→delete 釋放 id）。offline 14 套＋typecheck 0＋live **195 checks** ×2（node+bun 檔案 db） |
+| 122 | **P1-8 公會持久化（r76）** | §9.11 公會族 C→S 定案表（6440 清單/翻頁 kind 0/1/2、6444 搜尋 [u8 len][name]、**6450 建會翻案** [char17 name][jointype][url][intro]——原「入會申請」誤讀、6452 退會、6456 刷新 sub_639C80/sub_7338A0）＋§13.3 clubs v4（url/join_type）、store.ts clubById/myClubId（**seed 展示會不可寫**——MIN(id) 排除，6450 只建新會無入會 op，seed 成員列永不動）/myClub/createClub（id=MAX+1、建會者 grade1）/leaveClub（空會自刪）、guild.ts handlers 重寫（6440/6456 → myClub(owner) 視角 6446+6441；6444 名稱帶入 6443；6450 真建會；6452 真退會）、test-guild flows 重寫（建會→myClub 斷言→搜尋 n=2→退會→seed 回退）、e2e-live 公會段重寫（pre-cleanup 6452×2＋動態 clubId＋leave 釋放） | **RE 定案**：6450＝建會視窗（combo_jointype＋textinput_url/intro 為證）；6440 kind 1/2＝滾輪翻頁（sub_639970 呼叫點 case 522 ±120）。**MVP 語義決策**：會籍寫操作僅針對自建會（myClubId 排除 seed MIN(id) 會）——seed 成員名與登入角色撞名（Alice/Bob/Carol）不致 seed 漂移；建會者＝會長 grade1；最後成員退會 → 會自動刪除。offline 14 套＋typecheck 0＋live **195 checks** ×2（node+bun 檔案 db）＋soak ×2 |
+| 123 | **P1-9 密語路由（r77）** | §9.5 翻案：**C→S 聊天/密語主通道＝5001**（sub_5E8D70 @0x005E8D70，11 呼叫端全查；密語 kind3＝[u32 3][char15 target][u32 textLen][asciiz text]，UI＝"//名字 訊息" @sub_652190 0x00303965；kind 0=大廳/2=公會/12=隊伍無 name 欄）；6330/6343/6345 降級副訊號（guard receiver==0&&flag==0 不送——r26「6330=一般文字」誤讀）；lobby.ts 5001 真 handler（kind3 → onlineByName 精準投遞 5002 kind3 [sender][text]，離線靜默、發送者無回幀；kind0/2/12 → 5002 kind1/2/4 廣播）＋misc.ts 5001 佔位退役（r73 跨檔覆蓋教訓重演——misc 註冊序覆蓋 room handler） | **RE 鏈**：button_chat_whisper → sub_648BE0 輸入框預填 "//name" → byte_11B13F0 記憶對象；"//" 解析 strncpy(Str+2, first_space) 後 sub_5E8D70(3, text, name)。§15.5 #4「文字路由待實機」**結案**。offline test-room＋live 206 ok ×2（node+bun）＋smoke 14 ×2＋typecheck 0＋soak ×2 |
+| 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
+| 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
+| 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
+| 103 | **P2P live 全深度＋u32v 定案（r56）** | §10.2 r56 訂正注、§15.1 #2 訂正、§15.3 #1 收案、e2e-live P2P 段擴充（6→13 check） | **live P2P 到 offline 同深度**：轉譯 1230→1231（同 payload）、1244/6612 空 重送、→NOP 群（5014/6660/1301）不轉發、6704 兩票 relay（門檻 2 server 端確認）、tag 契約（0xD2/0xD3 標記＋壞 checksum datagram 忽略、host 存活）——**§15.3 #1「未 live」清空**。**u32v 定案**：`sub_C6F200`≡`sub_C6F260`（Capstone 逐指令相同：guard `sub_C6EEF0`→u32 讀取→cursor+=4）＝同一 reader 重複編譯副本，A.4 表 `u32v` 一律＝`u32`。13 offline＋live E2E×2 全綠 |
+| 101 | **ALIVE 契約定案＋文檔/server 整理輪（r54）** | §5.2 r54 定案注、§15 前言＋15.1 #7 收案、§13.4 status r54、server/README.md 全重寫（結構化＋去陳舊矛盾）、package.json 腳本重排、net/alive.ts 註解定案化、e2e-live.py 檔頭註解更新 | **`sub_5E77E0` 逐行定案**：client 20s gate 自送 20000（`*(this+152)+20000`）；收到 20000 即 `*(this+156)=timeGetTime()`——**server echo 即滿足契約，無需特定主動週期**（§15.1 #7 收案）；斷線＝`>120s 未收` **且** `>10s 距上次自送` → `sub_C6E5C0()`＋"SYS_CHECK_ALIVE TCPClientDisconnected!"。整理：README 重寫（佈局樹/測試表/live 涵蓋/狀態現行化，移除「Remaining 列已完成項」矛盾）、package.json 腳本邏輯分組（start→codec→domain→channel）、檔頭註解與現實同步。13 offline＋live E2E×2 全綠 |
+## 15. 缺口與疑慮總表（r49 全盤點；為本文件唯一的殘餘清單）
+
+> 舊版 7 條風險清單已併入：方向 A/B 排列與金鑰遞增已定案（§2/§3.5）；coder+24 等未引用常數（§3.1 備註）保留可忽略；
+> ALIVE server→client 週期＝echo 即滿足（r54 定案 §5.2）；四大分派器深挖已完成（r44–r48）；skey/ckey 命名以行為為準（已驗）。
+
+### 15.1 wire 層（形狀已定、語義或方向未定案）
+
+| # | 項目 | 現況 | 解法 |
+|---|---|---|---|
+| 1 | ~~**5503 踢除專用 S→C**~~ **不存在（r66 反證）** | 客端五處獨立反證全無 5503 S→C handler（A.1 遊戲分派器/A.2 jump 表/A.3 呼叫點/room cmp 樹/lobby 5500s 家族表）；三送出端皆 C→S 單向（附錄 B）——kicker 回饋＝既有 6017 kind3＋3002 房況廣播，MVP 行為已正確 | 實機不需錄 || 實機錄包 |
+| 2 | **P2P 72 op 欄位語義** | wire 形狀 100% 定案（r48 前導 reader-run）；**u32v 型別已定案（r56）＝普通 u32**（C6F200≡C6F260 重複編譯副本）；u32/f32/str 各欄的遊戲語義命名（x/y/z vs playerKey…）未定 | 實機錄包比對 |
+| 3 | ~~**ENet/RakNet 框細節**~~ **已定案（r53 RE）** | **0xD1(−47)＝唯一發送前綴**（§1.4「0xD3」係 −47 符號換算錯誤；P2P 區間掃描 0xD3/0xD4 零命中）；0xD2 接收端保留變體（零發送點）；channel 0／connect channelCount=2（「channel 3」r36 誤解）；ping/斷線＝ENet 事件層（connect RTT／type2→回呼事件 4）——原「實機錄包」項改為僅餘 ENet 內部重傳/ping 週期參數（不影響 wire 契約） |
+| 4 | ~~**8304 三 key 語義**~~ **已定案（r66）＝遊戲內事件記錄 push** | `[u32 a][u32 b][u32 c]`→事件表 upsert（記錄 {a,b,c,0,0,0}、key1=a upsert 鍵）；game layer `sub_6887F0` 按 b（kind==1/3）查 c（值）→ c>0 顯示 ui_ingame_event 彈窗＋計數紋理——「開賽資料/比賽週期 key」係誤名（r39 訂正）；MVP [roomKey,roomNo,count]→kind 不為 1/3＝無害 no-op，wire 12B 保留 | 實機錄 kind 枚舉其餘值 |
+| 5 | **低信心欄位群**（讀取已解、語義未驗） | ~~5314 欄序~~ **已定案（r67）＝94B type 1..9 分派公告**；~~9500 欄距~~ **已定案（r67）＝23B [u32][char15][u32]**；8006 多欄、6740/8072 組隊記錄（MVP `Team{n}` 占位）、~~6343/6345 kind 語義~~ **已驗（r68 消費端雙端一致）**、~~7019 [0][1]~~ **已驗（r68 槽位機制定案）**、9265 stored-only（Hex-Rays 疑丟行）、6135 欄位（MVP 全 0）、8006 多欄、6740/8072 組隊記錄（MVP `Team{n}` 占位） | 錄包＋渲染器交叉 |
+| 6 | ~~r47 初讀欄序~~ **已定案（r50 多站交叉）** | 1003/1023/40001 逐欄吻合（§9.14.1）；**7093 翻案＝旗標族 [u32/u16 1]**（r47 float 係 Hex-Rays 變數重用誤讀） | 已收案 |
+| 7 | ~~**ALIVE server→client 週期**~~ **已定案（r54 RE）** | client 只要求「120s 內收到 20000」——server echo 即滿足，無需特定主動週期；斷線另需距上次自送 >10s（`sub_5E77E0` 逐行）；MVP echo＋12s 主動推送 | 已收案 |
+| 8 | **coder+24 等未引用常數** | codec 路徑未使用（+16/+20/+24/+28…），疑屬帳號加密/重連模組 | 保留常數表、忽略 |
+
+### 15.2 MVP 功能缺口（真 client 會遇到的降級；零發明維持）
+
+| # | 項目 | 現況 |
+|---|---|---|
+| 1 | **商城** | 原廠無 C→S 購買 opcode（ShellExecuteExA 外部付費網頁）；7103 已解碼 log（r47）→ 分頁可開但清單不回＝空窗 |
+| 2 | **開窗請求** | 6061/6101/6151 log-only → 背包/技能店/排名空 UI |
+| 3 | **創角流程** | 8043 log-only（1031→1004 直進大廳跳過創角） |
+| 4 | **40001 反外掛** | log-only（fire-and-forget，無等待點，但未驗證） |
+| 5 | ~~**觀戰通道**~~ **已完成（r51）** | 第二 TCP（主通道+2）＋同 CTCPClient 握手＋9000 族＋比賽廣播鏡像 9005（§11「MVP 實作」注）——`net/observer.ts`＋test-observer 13 斷言＋live E2E 觀戰段 |
+| 6 | ~~**錦標賽族**~~ **已完成（r52）** | A.5 S→C builders＋C→S 24 op handler 全量（`handlers/tournament.ts`：demo 鏈 8412→8370+8367→8366→8390+8392→8389/8391 echo→8368→8388+8398→8369/8374→8394→8406→8400+8407→8411→8399→8423→8367）；test-tournament 22 斷言＋live E2E 11 check。**GroupBattle 4 op＋8433 語義已定案（r55 §9.13 註：setter/pump 消費鏈）**，MVP 具名 log |
+| 7 | ~~P2P host 深化~~ **已完成（r50）** | 忠實 host：relay set 限前導讀取模板（43 op）；**轉譯重送 1230→1231/1240→1241/1304→1305 已實作**；1244/6612 重送空 payload；→NOP 群（1101/1102/1103/1200/1243/1245/1301/5014/5015/6613/6619/6625/6627/6628/6660）本地消費不轉發——test-p2p 6 段全驗 |
+| 8 | **ENet shim** | MVP 以 raw UDP `0xD1` 內層 shim 服務自製 client；真 client 需 ENet/RakNet shim |
+| 9 | ~~**假資料群**~~ **已集中（r57）** | 九個 seed 全數集中 `state/seed.ts`（interfaces＋資料＋db/schema.sql 對應表註解：accounts/channels/characters/friends/mails/clubs/club_members）——db 整合後唯一替換點，handlers/tests 皆 import seed；內容值不變（wire 冪等）。**r63 演練**：seed 降級為種子載入器——handlers 改讀 `state/store.ts`（node:sqlite :memory:，schema v3 補 servers 表＋friends.online/name/level/kind1/kind2＋clubs.leader＋club_members.name），wire 冪等全綠。6110 裝備/訓練欄、15014 公告、5555 告示仍為占位（等真 db/錄包） |
+
+### 15.3 測試覆蓋缺口
+
+| # | 項目 | 現況 |
+|---|---|---|
+| 1 | **live E2E 未涵蓋流** | 已涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流→問答→信箱→公會流（6440/6450/6452——r50 盤點訂正）→**觀戰通道（r51：第二 TCP 握手＋9000→9008＋比賽 9005 鏡像 checksum 驗證）**→**錦標賽族（r52：8412 進入→8370 78B＋8367 變長列表走訪→8366/8389/8391/8368/8369/8406/8411/8423 demo 鏈）**（150 斷言）→**好友細欄/信箱變長/偏好欄（r55）**（154 斷言）→**P2P UDP 全深度（r56：轉譯/空重送/NOP/tag 契約/壞 checksum，13 check）**（161 斷言，連跑冪等）**——「未 live」全數清空** |
+| 2 | ~~邊界~~ **已完成（r50＋r53）** | 9000B/16000B（r50 integration 7.5）＋**40008B >ring 0x7fff 拒收＝ring full destroy、sibling session 隔離**（r53 7.6）＋**三 session 並發**握手/ALIVE/20000B（r53 7.7）。餘：無（live 側三 client 並發屬部署測試，wire 契約已覆蓋） |
+| 3 | ~~重連~~ **已收案（r61）** | MVP 同帳二登 → 舊 session 收 1004 `[i32 −18]`（4B）→ 50ms 後關閉；integration 7.9＋live E2E（kick/EOF/重登 entry/聊天）全綠。−19 實機觸發點未錄（保留 LOGIN_RECONNECT_ALT），列 §15.5 #4 對照 |
+
+### 15.4 文件慣例（非缺口）
+
+- 附錄 B 409＝呼叫點明細口徑（含 32118/20000）；§8「約 250 種」＝opcode 種類口徑——無矛盾。
+- §13.1 模組名為實作前規劃（club→guild.ts、hackshield 未立模、p2p host 實落 net/p2p.ts）。
+- A.5 錦標賽、§9.10 資源格式（ItemShop.txt/XML 管線）為靜態分析，無 MVP 對應測試。
+- 附錄 A.2/A.3 標題保留舊表（216/55）並標注 r45/r46 全量路由；§14 歷史行為唯一時序紀錄，不隨翻案改寫（翻案以新 row 記載）。
+
+### 15.5 實機錄包作業清單（沙盒外工作；每項＝觸發動作＋錄點＋比對錨點＋折入位置）
+
+> 沙盒內可做的 RE＋實作＋測試已飽和（r51–r60）。下表把 §15 殘餘轉成**實機採集作業計畫**：
+> 有真 client＋區網環境時按表逐項錄製，回來逐項折入。錄點欄＝pcap/hook 位置；錨點欄＝Capstone 交叉核對的 sub_ 位址（詳 §9/§10/附錄）。
+
+| # | 殘留 | 實機動作 | 錄點 | 比對錨點 | 折入位置 |
+|---|---|---|---|---|---|
+| 1 | P2P app 欄位語義命名（§10.2 relay/足球欄位名） | 兩台真 client 房內開戰（足球） | UDP host 埠 pcap → ENet receive payload `[0xD1][inner]` 對 A.4 op 表 | 發送路徑 sub_C6FB40/C6FF70/C70010/C70CE0；分派器 sub_A4BE60 各 case | §10.2 欄位名＋§15.1 #1 |
+| 2 | RakNet 0x0A 事件 | 真 client 開 P2P 大廳（未開戰） | 同上 pcap，抓 0x0A 40B 週期 payload | 回呼事件表（§1.4 r53） | §10.1 |
+| 3 | ENet 內部週期（ping/斷線門檻） | 1 的 pcap 時序統計 | 同上（ENet header 層，非 app tag） | sub_C77880 host_service wrapper | §10.1 ENet 層註＋§15.3 #2 |
+| 4 | 低信心欄位群（3005 17B 偏好、6110 裝備/訓練、6330/6343/6345 副訊號 15B〔主通道 5001 已 r77 定案〕、5503、8304 keys、8060 系） | 逐 UI 動作錄 C→S（選單/裝備/聊天/隊長移交/開戰） | TCP pcap → 剝殼（§1–§6 對稱金鑰）→ inner opcode | 各 op 分派器 case offset（§9 對應節） | §9 對應節＋§15.1 |
+| 5 | 空佔位群真值（15014 公告、5555 告示、6135/6302/6773、5057 伺服器清單） | **真 db 帳號**登入，錄 S→C entry bundle 全 payload | 同上 S→C 方向 | builders 對照（§9.2/9.3/9.9） | seed.ts 真值替換＋§15.2 |
+| 6 | db 整合 | 5 錄完 → 填 schema v2 → handlers 改讀真表 | （本機驗證） | seed.ts＝唯一替換點（§15.2 #9） | §13.3 對照表檢核 |
+
+
+## 附錄 A：分派器 opcode → handler 對照
+
+### A.1 遊戲中分派器 `sub_A60CD0` 非 default 對照（202 opcode → 內联區塊 → 首個被呼叫函式）
+
+> 下表（A.1.1）為**反編譯內層 switch 逐對解出之精確 case→handler 對照（87 組）**，優先度高於
+> 下方以 jump-table 進入點窗口推得之對照（A.1 主表）；兩者衝突時以 A.1.1 為準。
+> 例：9147 在 A.1 主表窗口首個 handler 為 `sub_A6E770`（確為其 handler，11-byte 封包），
+> 而 37-byte NPCMove `sub_A71630` 的唯一呼叫點 0x00A6CA28 位於 **9132** handler 內（kind==2 分支，
+> Capstone 已驗證）。
+
+### A.1.1 遊戲分派器內層 switch 精確對照（87 組）
+
+| opcode | hex | handler |
+|---|---|---|
+| 5002 | 0x138A | `sub_A68840` |
+| 5051 | 0x13BB | `sub_A71AC0` |
+| 5552 | 0x15B0 | `sub_A68700` |
+| 5562 | 0x15BA | `sub_A687F0` |
+| 6009 | 0x1779 | `sub_A72440` |
+| 6039 | 0x1797 | `sub_A6C560` |
+| 6077 | 0x17BD | `sub_A65CA0` |
+| 6082 | 0x17C2 | `sub_A72F90` |
+| 6122 | 0x17EA | `sub_A71A60` |
+| 6140 | 0x17FC | `sub_A65D30` |
+| 6301 | 0x189D | `sub_A73C50` |
+| 6302 | 0x189E | `sub_A73E00` |
+| 6311 | 0x18A7 | `sub_A65C40` |
+| 6331 | 0x18BB | `sub_A66810` |
+| 6336 | 0x18C0 | `sub_A665F0` |
+| 6340 | 0x18C4 | `sub_A665A0` |
+| 6344 | 0x18C8 | `sub_A672D0` |
+| 6346 | 0x18CA | `sub_A679D0` |
+| 6348 | 0x18CC | `sub_A670C0` |
+| 6350 | 0x18CE | `sub_A677C0` |
+| 6381 | 0x18ED | `sub_A67EC0` |
+| 6383 | 0x18EF | `sub_A68290` |
+| 6390 | 0x18F6 | `sub_A68380` |
+| 6392 | 0x18F8 | `sub_A685E0` |
+| 7420 | 0x1CFC | `sub_A6C3C0` |
+| 7422 | 0x1CFE | `sub_A6C490` |
+| 8072 | 0x1F88 | `sub_A74120` |
+| 8304 | 0x2070 | `sub_A73FE0` |
+| 8551 | 0x2167 | `sub_A65B80` |
+| 9111 | 0x2397 | `sub_A6A040` |
+| 9120 | 0x23A0 | `sub_A69E60` |
+| 9132 | 0x23AC | `sub_A6C9E0` |
+| 9135 | 0x23AF | `sub_A6D4D0` |
+| 9136 | 0x23B0 | `sub_A6D750` |
+| 9141 | 0x23B5 | `sub_A6E4D0` |
+| 9142 | 0x23B6 | `sub_A71950` |
+| 9143 | 0x23B7 | `sub_A71550` |
+| 9147 | 0x23BB | `sub_A6E770` |
+| 9157 | 0x23C5 | `sub_A68BA0` |
+| 9158 | 0x23C6 | `sub_A68E50` |
+| 9161 | 0x23C9 | `sub_A713A0` |
+| 9171 | 0x23D3 | `sub_A695A0` |
+| 9177 | 0x23D9 | `sub_A697B0` |
+| 9191 | 0x23E7 | `sub_A72240` |
+| 9230 | 0x240E | `sub_A64E90` |
+| 9233 | 0x2411 | `sub_A64710` |
+| 9235 | 0x2413 | `sub_A65900` |
+| 9237 | 0x2415 | `sub_A65600` |
+| 9239 | 0x2417 | `sub_A65220` |
+| 9240 | 0x2418 | `sub_A65470` |
+| 9242 | 0x241A | `sub_A64670` |
+| 9250 | 0x2422 | `sub_A652C0` |
+| 9254 | 0x2426 | `sub_A64480` |
+| 9256 | 0x2428 | `sub_A65B60` |
+| 9259 | 0x242B | `sub_A642D0` |
+| 9261 | 0x242D | `sub_A62C20` |
+| 9263 | 0x242F | `sub_A62DB0` |
+| 9265 | 0x2431 | `sub_A62D50` |
+| 9267 | 0x2433 | `sub_A6DB20` |
+| 9269 | 0x2435 | `sub_A62B70` |
+| 9271 | 0x2437 | `sub_A63450` |
+| 9273 | 0x2439 | `sub_A63410` |
+| 9310 | 0x245E | `sub_A63EB0` |
+| 9311 | 0x245F | `sub_A64160` |
+| 9312 | 0x2460 | `sub_A63D90` |
+| 9313 | 0x2461 | `sub_A64010` |
+| 9314 | 0x2462 | `sub_A63F70` |
+| 9316 | 0x2464 | `sub_A63880` |
+| 9317 | 0x2465 | `sub_A63930` |
+| 9318 | 0x2466 | `sub_A635B0` |
+| 9322 | 0x246A | `sub_A6D930` |
+| 9326 | 0x246E | `sub_A6DC20` |
+| 9327 | 0x246F | `sub_A6D6C0` |
+| 9330 | 0x2472 | `sub_A62EB0` |
+| 9332 | 0x2474 | `sub_A63340` |
+| 9334 | 0x2476 | `sub_A62F60` |
+| 9338 | 0x247A | `sub_A6DD90` |
+| 9346 | 0x2482 | `sub_A639D0` |
+| 9348 | 0x2484 | `sub_A63C70` |
+| 9350 | 0x2486 | `sub_A62A40` |
+| 9351 | 0x2487 | `sub_A62AC0` |
+| 9352 | 0x2488 | `sub_A625E0` |
+| 15012 | 0x3AA4 | `sub_A6FAA0` |
+| 15014 | 0x3AA6 | `sub_A6EDE0` |
+| 15016 | 0x3AA8 | `sub_A6EBF0` |
+| 15402 | 0x3C2A | `sub_A723B0` |
+| 32106 | 0x7D6A | `sub_A701B0` |
+
+
+| 線路區塊 | 涵蓋 opcode | 首個 handler | handler 內字串提示 |
+|---|---|---|---|
+| 0x00A61358 | 9120 | 0x00A69E60 |  |
+| 0x00A61374 | 9111 | 0x00A6A040 | `szGameID: %s\n` `iMiniGameAvatarState: %d\n` `iTeamIDNumber: %d\n` |
+| 0x00A61390 | 9132 | 0x00A6C9E0 |  |
+| 0x00A613AC | 9135 | 0x00A6D4D0 |  |
+| 0x00A613C8 | 9136 | 0x00A6D750 |  |
+| 0x00A613E4 | 9327 | 0x00A6D6C0 |  |
+| 0x00A61400 | 9141 | 0x00A6E4D0 |  |
+| 0x00A6141C | 9142 | 0x00A71950 |  |
+| 0x00A61438 | 9147 | 0x00A6E770 |  |
+| 0x00A61454 | 9161 | 0x00A713A0 |  |
+| 0x00A61470 | 9143 | 0x00A71550 | `ProcessTCPPacket_NPCMoveEnd  iNPCID:%d Rotate:%f\n` |
+| 0x00A61539 | 9171 | 0x00A695A0 |  |
+| 0x00A61555 | 9177 | 0x00A697B0 |  |
+| 0x00A61571 | 5002 | 0x00A68840 |  |
+| 0x00A6158D | 9157 | 0x00A68BA0 | `T_MSG_CHAT_001` `(%s>%s:) %s` |
+| 0x00A615A9 | 9158 | 0x00A68E50 | `(%s>%s:) %s` |
+| 0x00A615C5 | 6381 | 0x00A67EC0 | `T_MSG_HS_030` |
+| 0x00A615E6 | 6383 | 0x00A68290 | `T_MSG_HS_023` `T_MSG_HS_024` `T_MSG_HS_025` |
+| 0x00A61607 | 6390 | 0x00A68380 | `T_MSG_HS_023` `T_MSG_HS_024` `T_MSG_HS_026` |
+| 0x00A61628 | 6392 | 0x00A685E0 | `T_MSG_HS_013` |
+| 0x00A61649 | 5552 | 0x00A68700 |  |
+| 0x00A61665 | 5562 | 0x00A687F0 |  |
+| 0x00A61686 | 6039 | 0x00A6C560 | `T_MSG_FRIEND_007` |
+| 0x00A616A2 | 7420 | 0x00A6C3C0 |  |
+| 0x00A616BE | 7422 | 0x00A6C490 |  |
+| 0x00A616DA | 6348 | 0x00A670C0 | `T_MSG_FRIEND_032` |
+| 0x00A616F6 | 6344 | 0x00A672D0 | `T_MSG_FRIEND_028` |
+| 0x00A61712 | 6350 | 0x00A677C0 | `T_MSG_FRIEND_034` |
+| 0x00A6172E | 6346 | 0x00A679D0 | `T_MSG_FRIEND_030` |
+| 0x00A6174A | 6331 | 0x00A66810 | `T_MSG_FRIEND_002` `T_MSG_FRIEND_024` `T_MSG_FRIEND_035` |
+| 0x00A61766 | 6336 | 0x00A665F0 | `T_MSG_FRIEND_005` |
+| 0x00A61782 | 6340 | 0x00A665A0 |  |
+| 0x00A6179E | 6140 | 0x00A65D30 | `CLogicLayer_VSLobby::Process_ChangeItemInfoApply:2514` `CLogicLayer_VSLobby::Process_ChangeItemInfoApply:2535` `LogicLayer_VSLobby.cpp` |
+| 0x00A617D6 | 6009 | 0x00A72440 | `T_MSG_LEAGUE_012` `T_MSG_LEAGUE_020` `T_MSG_LEAGUE_019` |
+| 0x00A6182A | 6082 | 0x00A72F90 | `T_MSG_NET_009` `T_MSG_NET_009` `%04u_%02u_%02u_%02u_%02u_%02u_LogOut.log` |
+| 0x00A61846 | 6077 | 0x00A65CA0 |  |
+| 0x00A61862 | 6311 | 0x00A65C40 |  |
+| 0x00A6187E | 6122 | 0x00A71A60 |  |
+| 0x00A618B6 | 6301 | 0x00A73C50 |  |
+| 0x00A618D2 | 6302 | 0x00A73E00 |  |
+| 0x00A618EE | 8304 | 0x00A73FE0 |  |
+| 0x00A6190A | 8072 | 0x00A74120 |  |
+| 0x00A61926 | 9191 | 0x00A72240 |  |
+| 0x00A61942 | 5032,5034,5046,5051,5314,5317,6017,6025,6026,6030,6033,6041,6047,6054,6055,6056,6057,6076,6084,6110,6132,6142,6144,6146… | 0x00A65B60 |  |
+| 0x00A6199F | 9256 | 0x00A65B60 |  |
+| 0x00A619BB | 9235 | 0x00A65900 | `T_MSG_VL_MINIGAME_014` `T_MSG_VL_MINIGAME_012` `T_MSG_VL_MINIGAME_009` |
+| 0x00A619D7 | 9240 | 0x00A65470 |  |
+| 0x00A619F3 | 9233 | 0x00A64710 | `T_MSG_VL_MINIGAME_014` `T_MSG_VL_MINIGAME_012` `T_MSG_VL_MINIGAME_004` |
+| 0x00A61A0F | 9237 | 0x00A65600 | `T_MSG_VL_MINIGAME_014` `T_MSG_VL_MINIGAME_012` `T_MSG_VL_MINIGAME_004` |
+| 0x00A61A2B | 9239 | 0x00A65220 | `T_MSG_VL_MINIGAME_010` |
+| 0x00A61A47 | 9250 | 0x00A652C0 | `ChangeState: %d\n` `>> minigame end <<\n` |
+| 0x00A61A63 | 9242 | 0x00A64670 | `T_MSG_VL_MINIGAME_002` |
+| 0x00A61A7F | 9254 | 0x00A64480 | `T_MSG_VL_MINIGAME_002` `call_endgame` |
+| 0x00A61A9B | 9259 | 0x00A642D0 | `StageInfo:iMyMiniGameState %d iCurUserNum %d\n` `iMyMiniGameState %d \n` |
+| 0x00A61AB7 | 9230 | 0x00A64E90 | `T_MSG_VL_MINIGAME_016` `T_MSG_VL_MINIGAME_006` `T_MSG_VL_MINIGAME_017` |
+| 0x00A61AD3 | 9318 | 0x00A635B0 | `T_MSG_VL_MINIGAME_016` `T_MSG_VL_MINIGAME_017` `T_MSG_VL_MINIGAME_018` |
+| 0x00A61AEF | 9312 | 0x00A63D90 | `Answer O\n` `Answer X\n` |
+| 0x00A61B0B | 9310 | 0x00A63EB0 | `RoundDetailState: %d\n` |
+| 0x00A61B27 | 9314 | 0x00A63F70 |  |
+| 0x00A61B43 | 9313 | 0x00A64010 | `QuestionResult  iResult : %d  iResultType: %d  \n` |
+| 0x00A61B5F | 9311 | 0x00A64160 | `%d.%s` |
+| 0x00A61B7B | 9316 | 0x00A63880 |  |
+| 0x00A61B97 | 9317 | 0x00A63930 |  |
+| 0x00A61BB3 | 9352 | 0x00A625E0 | `T_INFO_DATA_028` `T_INFO_DATA_299` `T_INFO_DATA_510` |
+| 0x00A61BCF | 9322 | 0x00A6D930 |  |
+| 0x00A61BEB | 9326 | 0x00A6DC20 |  |
+| 0x00A61C07 | 9267 | 0x00A6DB20 |  |
+| 0x00A61C23 | 9332 | 0x00A63340 |  |
+| 0x00A61C3F | 9334 | 0x00A62F60 | `CaughtCount total : %d, now : %d \n` `minigame_runaway_touch_succeed` `minigame_runaway_touch_fail` |
+| 0x00A61C5B | 9338 | 0x00A6DD90 | `LogicLayer_VSLobby.cpp` `CLogicLayer_VSLobby::ProcessTCPPacket_CharacterChangeTeam` |
+| 0x00A61C77 | 9330 | 0x00A62EB0 |  |
+| 0x00A61C93 | 9261 | 0x00A62C20 |  |
+| 0x00A61CAF | 9263 | 0x00A62DB0 | `Touch: %s, Caught: %s \n` |
+| 0x00A61CCB | 9265 | 0x00A62D50 |  |
+| 0x00A61CE7 | 9269 | 0x00A62B70 | `Runaway_Result: %d \n` |
+| 0x00A61D03 | 9271 | 0x00A63450 |  |
+| 0x00A61D1C | 9273 | 0x00A63410 |  |
+| 0x00A61D35 | 9346 | 0x00A639D0 | `T_MSG_VL_MINIGAME_REWORD_02` `T_MSG_VL_MINIGAME_REWORD_03` `T_MSG_VL_MINIGAME_REWORD_01` |
+| 0x00A61D4E | 9348 | 0x00A63C70 | `T_MSG_VL_MINIGAME_REWORD_04` |
+| 0x00A61D67 | 9350 | 0x00A62A40 |  |
+| 0x00A61D80 | 9351 | 0x00A62AC0 |  |
+| 0x00A61D97 | 5003,5004,5005,5006,5007,5008,5009,5010,5011,5012,5013,5014,5015,5016,5017,5018,5019,5020,5021,5022,5023,5024,5025,5026… | — |  |
+
+> default 區塊 `0x00A61D97`＝忽略（client 不認得但容許）。
+
+### A.2 房間分派器 `sub_A28430` 非 default 對照（r45 全量路由：handled ≈60＋IGNORE ~622；下表為 r45 前的 216 顯式 cmp 對照，payload 見 §9.13.1）
+
+| 線路區塊 | 涵蓋 opcode | 首個 handler | handler 內字串提示 |
+|---|---|---|---|
+| 0x00A286B7 | 6199 | 0x00A3DFC0 |  |
+| 0x00A286D3 | 6381 | 0x00A2F3D0 |  |
+| 0x00A286F4 | 6383 | 0x00A2F4D0 | `T_MSG_HS_023` `T_MSG_HS_024` `T_MSG_HS_025` |
+| 0x00A28715 | 6390 | 0x00A2F650 | `T_MSG_HS_023` `T_MSG_HS_024` `T_MSG_HS_026` |
+| 0x00A287F3 | 6222 | — |  |
+| 0x00A28A4A | 6200,6201,6202,6203,6204,6205,6206,6207,6208,6209,6210,6211,6212,6213,6214,6215,6216,6217,6218,6219,6220,6221,6223,6224… | — |  |
+| 0x00A28EBA | 7019 | 0x00A2DBC0 |  |
+| 0x00A28ED6 | 7052 | 0x00A2D2A0 | `T_MSG_HACK_001` `T_MSG_MATCH_002` |
+| 0x00A28F02 | 7043 | 0x00A2D2A0 | `T_MSG_HACK_001` `T_MSG_MATCH_002` |
+| 0x00A28F2E | 7063 | 0x00A2D2A0 | `T_MSG_HACK_001` `T_MSG_MATCH_002` |
+| 0x00A28FB2 | 8405 | 0x00A2C910 | `GameENDPacket-----------------\n` `GameEnd Gamemode: %d  \n` `S2C_TOURNAMENT_GAME_END\n` |
+| 0x00A2902B | 8450 | — |  |
+| 0x00A290A3 | 6172 | 0x00A2BBA0 |  |
+| 0x00A2918A | 6086 | 0x00445920 |  |
+| 0x00A29229 | 6060 | 0x00A2FC10 |  |
+| 0x00A29255 | 6059 | 0x00A2FC10 |  |
+| 0x00A292A2 | 8252 | — |  |
+| 0x00A292CE | 8204 | — |  |
+| 0x00A292FA | 8206 | — |  |
+| 0x00A29326 | 8264 | — |  |
+| 0x00A293AA | 6017 | 0x00A2E430 |  |
+| 0x00A293D6 | 6030 | 0x00A2E430（同 6017 handler：`[u32 flag]`/`[name15][12×u32]`，見 §9.3.2） |  |
+| 0x00A2952B | 6110 | 0x00A2A7F0 |  |
+| 0x00A295AB | 7071 | 0x00A2A940 |  |
+| 0x00A295CC | 8306 | 0x00A2A6F0 |  |
+| 0x00A295E8 | 6082 | 0x00A2A0A0 |  |
+| 0x00A29620 | 8280 | 0x00A2C910 | `GameENDPacket-----------------\n` `GameEnd Gamemode: %d  \n` `S2C_TOURNAMENT_GAME_END\n` |
+| 0x00A29641 | 6084 | 0x00A3D320 |  |
+| 0x00A2967E | 8431 | 0x00601100 |  |
+| 0x00A296C8 | 8433 | 0x00A29B20 |  |
+| 0x00A29794 | 6018,6019,6020,6021,6022,6023,6024,6025,6026,6027,6028,6029,6031,6032,6033,6034,6035,6036,6037,6038,6039,6040,6041,6042… | — |  |
+
+> default 區塊 `0x00A29794`＝忽略。顯式 cmp 鏈額外處理：6392(`sub_A2F910`)、8014(`sub_A3DF30`)、8017(`sub_A3DEF0`)、8432(`sub_A3DA70`)。
+
+> **r45 全量路由定案**：四張 byte-selector 表（base 6199/6017/7019/8204）＋cmp 樹已逐位元組解析，handled ≈60／其餘 ~622 全 IGNORE；payload 級對照見 **§9.13.1**。
+### A.3 大廳分派器 `sub_5ECE70` 全部 case（r46 全量路由：handled 62＝下表 55−6084/8805(DEFAULT)＋新增 7；payload 見 §9.14.2）
+
+> **r46 訂正**：全量路由＝cmp 樹 39 葉＋三張 selector 表（base 5032/6758/8302），handled 62（新增 1503/3016/3514/3515/5314/6122/6757）；6084/8805 實為 DEFAULT-ignore；payload 級對照見 **§9.14.2**。
+
+| opcode | handler | 字串提示 |
+|---|---|---|
+| 1004 (0x03EC) | sub_5F0CD0 | `T_MSG_ENTH_001` `T_MSG_ENTH_002` `T_MSG_MENTOR_003` `T_MSG_LEAGUE_012` |
+| 1302 (0x0516) | sub_5F5080 |  |
+| 1501 (0x05DD) | sub_602840 | `T_MSG_NET_048` |
+| 1502 (0x05DE) | sub_602DA0 | `T_MSG_ENTH_012` |
+| 5032 (0x13A8) | sub_5F1FE0 | `T_MSG_SHOUT_%03d` `T_MSG_SHOUT_%03d` `ui_common_chat` `ui_chatshout.bml` |
+| 5034 (0x13AA) | sub_5F6620 | `T_MSG_SHOUT_010` `T_MSG_SHOUT_012` `T_MSG_SHOUT_008` `T_MSG_SHOUT_011` |
+| 5046 (0x13B6) | sub_5F0990 |  |
+| 5051 (0x13BB) | sub_5F0610 |  |
+| 5202 (0x1452) | sub_5F1330 | `T_MSG_CLUB_064` |
+| 5203 (0x1453) | sub_5F4CC0 | `T_MSG_NOTICE_008` `T_MSG_NOTICE_008` |
+| 5205 (0x1455) | sub_5F50A0 |  |
+| 5504 (0x1580) | sub_5F5F60 | `T_MSG_GM_001` |
+| 5552 (0x15B0) | sub_5E7E20 |  |
+| 5562 (0x15BA) | sub_5F15E0 | `T_INFO_SYS_001` |
+| 6056 (0x17A8) | sub_5ECBA0 | `T_MSG_LEVELUP_BONUS` |
+| 6077 (0x17BD) | sub_5F5110 |  |
+| 6084 (0x17C4) |  |  |
+| 6110 (0x17DE) | sub_5F4120 |  |
+| 6300 (0x189C) | sub_5FC870 |  |
+| 6315 (0x18AB) | sub_5EEA30 |  |
+| 6352 (0x18D0) | sub_5E9320 |  |
+| 6381 (0x18ED) | sub_5F8090 |  |
+| 6383 (0x18EF) | sub_5F8190 | `T_MSG_HS_036` `T_MSG_HS_025` `T_MSG_HS_023` `T_MSG_HS_024` |
+| 6751 (0x1A5F) | sub_5FD5A0 |  |
+| 6753 (0x1A61) | sub_5FD970 |  |
+| 6758 (0x1A66) | sub_5EDC50 |  |
+| 6760 (0x1A68) | sub_5EDFA0 |  |
+| 6762 (0x1A6A) | sub_5EE1E0 |  |
+| 6877 (0x1ADD) | sub_5EDC30 |  |
+| 6901 (0x1AF5) | sub_5FE6A0 | `T_EVENT_REWARD_SEASON` `T_EVENT_REWARD_STEP` `T_INFO_DATA_010` `T_EVENT_REWARD_PEROID` |
+| 8280 (0x2058) | sub_5EE800 | `T_MSG_NET_045` |
+| 8302 (0x206E) |  |  |
+| 8304 (0x2070) | sub_5EEFA0 |  |
+| 8306 (0x2072) | sub_5EF0F0 | `T_EVENT_TYPE_ITEM` `T_EVENT_TYPE_POINT` `T_EVENT_TYPE_UNION_01` `T_EVENT_TYPE_FSBALL` |
+| 8309 (0x2075) | sub_5FE0C0 | `T_EVENT_POPUP_COMP_%03d` |
+| 8313 (0x2079) | sub_5EDAC0 |  |
+| 8322 (0x2082) | sub_5EECB0 | 好友狀態圖示**區間表** `[u32 N][N × [idx][lo][hi]]` → state+6064（§9.9） |
+| 8352 (0x20A0) | sub_5EEF70 | `T_MSG_HS_029` |
+| 8497 (0x2131) | sub_5EEEE0 |  |
+| 8498 (0x2132) | sub_5EEDF0 |  |
+| 8500 (0x2134) | sub_5EEC50 |  |
+| 8551 (0x2167) | sub_5EE900 |  |
+| 8713 (0x2209) | sub_5F0850 |  |
+| 8719 (0x220F) | sub_5F51B0 |  |
+| 8725 (0x2215) | sub_5EE440 |  |
+| 8727 (0x2217) | sub_5EE6F0 |  |
+| 8805 (0x2265) |  |  |
+| 9366 (0x2496) | sub_5FBEB0 |  |
+| 9445 (0x24E5) | sub_5FF820 |  |
+| 9450 (0x24EA) | sub_602930 | `T_MSG_NOTICE_014` |
+| 10023 (0x2727) | sub_5F1830 | `ui_common_chat` `ui_chatshout.bml` `text_shout` `sprite_shoutmbg1` |
+| 10024 (0x2728) | sub_5F1BF0 | `ui_common_chat` `ui_chatshout.bml` `text_shout` `sprite_shoutmbg1` |
+| 15005 (0x3A9D) | sub_5F4290 |  |
+| 15006 (0x3A9E) | sub_5F4800 |  |
+| 15010 (0x3AA2) | sub_5F4970 |  |
+
+### A.4 P2P 內層分派器 `sub_A4BE60` 全部 case（72）
+
+| opcode | handler | 字串提示 |
+|---|---|---|
+| 1000 (0x03E8) | sub_A4E430 |  |
+| 1001 (0x03E9) | sub_A4E620 |  |
+| 1003 (0x03EB) | sub_A4ECB0 |  |
+| 1004 (0x03EC) | sub_A4F3E0 |  |
+| 1007 (0x03EF) | sub_A4F950 |  |
+| 1008 (0x03F0) | sub_A50180 |  |
+| 1009 (0x03F1) | sub_A50C40 |  |
+| 1011 (0x03F3) | sub_A512D0 |  |
+| 1012 (0x03F4) | sub_A52810 |  |
+| 1013 (0x03F5) | sub_A56980 |  |
+| 1015 (0x03F7) | sub_A57590 |  |
+| 1016 (0x03F8) | sub_A55C20 |  |
+| 1017 (0x03F9) | sub_A56210 |  |
+| 1018 (0x03FA) | sub_A51AC0 |  |
+| 1019 (0x03FB) | sub_A52CC0 |  |
+| 1020 (0x03FC) | sub_A52FA0 |  |
+| 1021 (0x03FD) | sub_A556D0 |  |
+| 1022 (0x03FE) | sub_A53220 |  |
+| 1023 (0x03FF) | sub_A534A0 |  |
+| 1024 (0x0400) | sub_A536E0 |  |
+| 1025 (0x0401) | sub_A53B60 |  |
+| 1026 (0x0402) | sub_A54090 |  |
+| 1027 (0x0403) | sub_A542D0 |  |
+| 1028 (0x0404) | sub_A4E9A0 |  |
+| 1031 (0x0407) | sub_A54CB0 |  |
+| 1032 (0x0408) | sub_A54FB0 |  |
+| 1033 (0x0409) | sub_A55090 |  |
+| 1034 (0x040A) | sub_A55450 |  |
+| 1035 (0x040B) | sub_A55250 |  |
+| 1038 (0x040E) | sub_A4CB90 |  |
+| 1039 (0x040F) | sub_A4C790 |  |
+| 1040 (0x0410) | sub_A53920 |  |
+| 1041 (0x0411) | sub_A57020 |  |
+| 1042 (0x0412) | sub_A54550 |  |
+| 1043 (0x0413) | sub_A53E50 |  |
+| 1044 (0x0414) | sub_A54A30 |  |
+| 1045 (0x0415) | sub_A547D0 |  |
+| 1046 (0x0416) | sub_A54900 |  |
+| 1047 (0x0417) | sub_A59970 |  |
+| 1060 (0x0424) | sub_A55330 |  |
+| 1101 (0x044D) | sub_A4DA90 |  |
+| 1102 (0x044E) | sub_A4E2A0 |  |
+| 1103 (0x044F) | sub_A4DEE0 |  |
+| 1200 (0x04B0) | sub_A572F0 |  |
+| 1230 (0x04CE) | sub_A4CEE0 |  |
+| 1240 (0x04D8) | sub_A4D080 |  |
+| 1242 (0x04DA) | sub_A4D190 |  |
+| 1243 (0x04DB) | sub_A4D450 |  |
+| 1244 (0x04DC) | sub_A4C900 |  |
+| 1245 (0x04DD) | sub_A4CA70 |  |
+| 1300 (0x0514) | sub_A4D770 |  |
+| 1301 (0x0515) | sub_A487C0 |  |
+| 1304 (0x0518) | sub_A4CFA0 |  |
+| 5014 (0x1396) | sub_A58DE0 |  |
+| 5015 (0x1397) | sub_A58E00 |  |
+| 6612 (0x19D4) | sub_A48700 |  |
+| 6613 (0x19D5) | sub_A487A0 |  |
+| 6619 (0x19DB) | sub_A485D0 |  |
+| 6620 (0x19DC) | sub_A57FF0 |  |
+| 6621 (0x19DD) | sub_A58460 |  |
+| 6622 (0x19DE) | sub_A58580 |  |
+| 6625 (0x19E1) | sub_A48660 |  |
+| 6627 (0x19E3) | sub_A4CAA0 |  |
+| 6628 (0x19E4) | sub_A4CAD0 |  |
+| 6632 (0x19E8) | sub_A58360 |  |
+| 6633 (0x19E9) | sub_A580D0 |  |
+| 6660 (0x1A04) | sub_A4C9B0 |  |
+| 6702 (0x1A2E) | sub_A481F0 | `State Wrong: %d` `Time Wrong: %d` `Home: %d , Away: %d!!` `Ready LoseBall` |
+| 6703 (0x1A2F) | sub_A47FA0 | `Goal Blocked..!!` `Goal Reqest..!!` |
+| 6704 (0x1A30) | sub_A480B0 |  |
+| 6705 (0x1A31) | sub_A48180 | `Game didn't started yet.` |
+| 20005 (0x4E25) | sub_A4CDC0 |  |
+
+> **r48**：A.4 全 72 handler payload 級定案（前導 reader-run 抽取）——完整對照見 **§10.2**；本表保留 handler 位址對照。
+
+> 觀戰分派器 `sub_B0B290`：case 9001（→主通道 8061）、9005（內層封包+時間同步）、9006（開始）、9007（停止）、9008（UI）。
+
+### A.5 錦標賽分派器（`sub_8A9360` @0x008A9360 / `CInterfaceLayer_Tournament::sub_8A9510` @0x008A9510）
+
+兩個 UI 層錦標賽分派器（由 `sub_5EB9C0` @0x005EB9C0 進入：非 8370 → `sub_8A9360`；
+opcode 8370 → 建立 Tournament 圖層後仍以 slot172 呼叫 `sub_8A9510`）。
+四個具名 handler 與 opcode 對應在兩個分派器中**一致**：
+
+| opcode | hex | handler | 具名（由 log 字串確認） |
+|---|---|---|---|
+| 8367 | 0x20AF | `sub_8AB4C0` | |
+| 8370 | 0x20B2 | `sub_8AAC70` | **TournamentEnter_Res** |
+| 8388 | 0x20C4 | `sub_8AAB50` | **TournamentChief** |
+| 8390 | 0x20C6 | `sub_8ABE40` | |
+| 8392 | 0x20C8 | `sub_8AC0C0` | |
+| 8394 | 0x20CA | `sub_8AC5F0` | |
+| 8398 | 0x20CE | `sub_8AD2A0` | |
+| 8399 | 0x20CF | `sub_8AD490` | **ExitMakingTeam** |
+| 8400 | 0x20D0 | `sub_8AC830` | |
+| 8401 | 0x20D1 | `sub_8ACDF0` | |
+| 8407 | 0x20DF | `sub_8AE560` | **TournamentStart_Res** |
+| 8421 | 0x20E5 | `sub_8B3380` | |
+
+`sub_8A9510` 額外 case：5002、8066、8362、8363、8372（→vtable[228]）、8375、8385、
+8395、8397、8410、8414、8416、8417、8418、8422、8424、8426、10022。
+E8 呼叫掃描確認：`sub_8AAB50` 僅被 0x008A93BE/0x008A95E1（兩分派器 case 8388）呼叫、
+`sub_8AAC70` 被 0x008A95CB（case 8370）、`sub_8AD490` 被 0x008A947D/0x008A96F6（case 8399）、
+`sub_8AE560` 被 0x008A974E（case 8407）。
+
+**四個具名 handler 的 payload（逐行反編譯確認）**：
+
+| opcode | handler | payload | 行為 |
+|---|---|---|---|
+| 8388 | `sub_8AAB50` TournamentChief | **無（忽略 payload）** | `state+188=1`；`sub_8AFDF0`；以 `state+4057`（15B 玩家名，§9.8 9111 回填）格式化 `T_MSG_TOURNAMENT_001` 彈窗 |
+| 8370 | `sub_8AAC70` TournamentEnter_Res | **78 bytes**：`[i32 result][u32 roomID][u32 a][u32 b][u32 c][u32 d][u32 e][char name[33]][char name2[17]]` | 成功(0)：寫入全域 `state+96=roomID`、`+100=a`、`+104=b`、`+108=c`、`+112=d`、`+128=e`、`+133=name`、`+168=name2` 後 `sub_8AF5B0`。-31 → 回大廳流程；-4 → 開房間 UI（RoomID）；-1 → `T_MSG_MATCH_045` 彈窗；其他 → log `"Error : %d , RoomID : %d"` |
+| 8399 | `sub_8AD490` ExitMakingTeam | `[char teamName[15]]` = **15 bytes** | `state+192=-1`、`state+40=0`；名稱非空 → `T_MSG_TOURNAMENT_012`（含隊名），否則 `T_MSG_TOURNAMENT_019`，彈窗 |
+| 8407 | `sub_8AE560` TournamentStart_Res | `[u32 result]` = **4 bytes** | result==0 → `T_MSG_TOURNAMENT_007` 彈窗；非 0 → 忽略 |
+| 8367 | `sub_8AB4C0` | `[u32 ?→layer+428][u32 ?→layer+420][u32 →singleton+112][u32 teamCount N][u32 →singleton+116]` + `N × { [u32 idx][u32 key][u32 →node+2][char teamName[33]→node+12][u32 →node+48][u32 →node+52][u32 memberCount M] + M × ([u32 memberKey][char memberName[15]])（每員 19B 存 node+60+20j/+76+20j） + [u32 →node+56] }` | **錦標賽隊伍列表**（node 0x78B；`sub_89C210` 先清列表） |
+| 8390 | `sub_8ABE40` | `[char title[33]]` | **賽事房標題** → singleton+133；`textinput_troom_title` 顯示；`T_MSG_TOURNAMENT_002` 彈窗 |
+| 8392 | `sub_8AC0C0` | `[char pwd[17]]` | **賽事房密碼** → singleton+168；`textinput_troom_pass`；`T_MSG_TOURNAMENT_003` |
+| 8394 | `sub_8AC5F0` | `[u32 flag][char name[15]]` = **19 bytes** | **隊員異動**：flag==0 → name==我 → singleton+192=−1（隊長移除）+ 清隊伍列表；否則加入隊伍名單（singleton+40，`sub_89B5E0`）→ 轉 layer 84 |
+| 8398 | `sub_8AD2A0` | `[u32 ?][u32 chiefIdx →singleton+192][char teamName[33] →singleton+92]` = **41 bytes** | **隊伍更新**（隊長索引+隊名）；log `RoomIn`；`T_MSG_TOURNAMENT_011` 彈窗 |
+| 8400 | `sub_8AC830` | `[u32 phase →singleton+128][u32 sub →singleton+196]` = **8 bytes** | **賽程階段切換**（prev==2 且 new==3 → singleton+204=1）；依 phase 1/2/… 顯示 `T_MSG_TOURNAMENT_005`… |
+| 8401 | `sub_8ACDF0` | `[u32 kind]`（比對 singleton+8） | 階段收尾：kind==1 → 關閉彈窗（layer cmd 76/62） |
+| 8421 | `sub_8B3380` | **無（忽略 payload）** | **隊伍解散**：清隊伍列表（+40）、singleton+192=−1；`T_MSG_TOURNAMENT_037` 彈窗 |
+
+**C→S 發送側（r52 全量 payload 定案，24 op——Capstone 直解，Hex-Rays 變數重用垃圾已排除）**：
+
+| opcode | 發送函式 | UI 觸發（strcmp 按鈕名實證） | payload |
+|---|---|---|---|
+| 8360 | `sub_8A9FA0` | `scroll_tlobby` 翻頁（sub_8A3B80/sub_8A55B0/sub_8A5D20，idx=layer+320 ±1/(idx,0)/(0,0)） | `[u32 A][u32 B][u32 idx]` 12B；A=控制項(layer+0x108)成員@0xA8（getter `sub_C47E10`）、B=控制項(layer+0x10c)成員@0xEC（getter `sub_C40A30`） |
+| 8361 | `sub_8AA4A0` | 與 8360 成對 | `[u32 A][u32 B][u32 cur][u32 dir]` 16B；cur 由 singleton（`sub_6036E0`）走訪計算、gate layer+0x150==1；dir −1/0/+1 |
+| 8366 | `sub_8AB390` | `button_troom_prev`/`button_troom_next`（sel±1）、8394/8421 後重選 | `[u32 *(layer+428)][u32 sel=*(layer+420)±1]` 8B |
+| 8368 | `sub_8A4E30` case **10019** | 建隊 dialog（直通轉發） | `[u32 a][u32 b][char33 teamName][char17 pwd]` 58B |
+| 8369 | `sub_8AB0C0`（case **10020**/`sub_8AB240`） | 加入隊伍（帶密碼） | `[u32 A][u32 B][u32 key][char17 pwd]` 29B |
+| 8371 | `sub_5E0FA0` | 主 UI pump（進入錦標賽） | 空 |
+| 8374 | `sub_8AC390` | `button_troom_join` | 空（加入當前選取隊伍） |
+| 8376 | `sub_8A0F10` | PopupJoinTournament 列表 | `[u32 key][char15 name]` 19B |
+| 8379 | `sub_600210` | `CInterfaceLayer_UserMenu::sub_88FB90`（右鍵選單） | `[u32 flag −1/0][u32 kind+1][char15 name]` 23B |
+| 8380 | `sub_5F96F0` | 大廳滑鼠點 handler（3 呼叫點） | 空 |
+| 8384 | `sub_8ABA70` | 翻頁（gate `*(singleton+112)>0`） | `[u32 page]` 4B |
+| 8386 | `sub_8A15F0` | PopupJoinTournament | `[char33 name（strncpy *(this+47)）][u32 *(this+280)][u32 *(this+284)]` 41B |
+| 8389 | `sub_8ABBC0` | `button_troom_changeteamname`（`textinput_troom_title`，gate 與 singleton+133 異且非空，`sub_585E40` 過濾＋T_MSG_CURSE_002 髒詞確認） | `[char33 name]` 33B |
+| 8391 | `sub_8ABF60` | `button_troom_changepass`（`textinput_troom_pass`，gate 與 singleton+168 異） | `[char17 pwd]` 17B |
+| 8393 | `sub_8A1750` | PopupJoinTournament pump | 空 |
+| 8396 | `sub_8AC1C0` | S→C **8421 解散**後回發（`sub_8B3380` 內 0x8B2700 區） | `[u32 *(layer+492)][u32 *(layer+496)]` 8B |
+| 8402 | `sub_8A1C70` | PopupJoinTournament `sub_8A0B50` 密碼提交 | `[char15 pwd]` 15B |
+| 8406 | `sub_8AE4B0` | `button_troom_start` | 空（開賽請求） |
+| 8409 | `sub_8AE1A0` | sub_8A5D20 pump default（layer+512==null 分支） | 空 |
+| 8411 | `sub_8AD8F0` | `button_troom_exitteam` | 空 |
+| 8412 | `sub_6F6B20` | 大廳 `CInterfaceLayer_Lobby::sub_6F6950`＋VS 大廳 `sub_A8AA60`（2 呼叫點） | 空（進入錦標賽 → S→C 8370/8367） |
+| 8415 | `sub_89CC50` | `CInterfaceLayer_PopupCreateTournament::sub_89CBF0` | 空 |
+| 8423 | `sub_8B4850` | UI cmd **17** ← `button_totbatting_N`（bracket 點選，`sub_89C2F0(singleton, N+7)` 查 key） | `[u32 key][u32 *(layer+428)][u32 *(layer+420)]` 12B |
+| 8425 | `sub_8B49C0` | `sub_8A35A0` wrapper | 空 |
+
+> 註：8438＝`CHalfCourt::sub_7DEE10` 族（比賽內半場，非錦標賽）；8436＝`sub_901540`（0x90 層族）——皆不在本表。
+> UI 層控制項 getter：A=`*(layer+0x108)→+0xA8`、B=`*(layer+0x10c)→+0xEC`（兩者為 plain member getter，Capstone 實證；
+> Hex-Rays 誤標為 Concurrency 函式＝變數重用垃圾，r50 7093 同款陷阱）。
+
+## 附錄 B：用戶端送出 opcode 明細
+
+由 `sub_C6E600`（主通道）/`sub_C6E8E0`（觀戰通道）/`sub_C6E650`（32118 錯誤回報）全部呼叫點統計。
+
+| opcode | hex | 呼叫次數 | 送出函式 | 部分送出者 |
+|---|---|---|---|---|
+| 2 | 0x0002 | 1 | C6E600 | 0x0000693B40 |
+| 1003 | 0x03EB | 9 | C6E600 | 0x00005F5330, 0x0000623490, 0x0000636F30 … |
+| 1023 | 0x03FF | 9 | C6E600 | 0x00005F5330, 0x0000623490, 0x0000636F30 … |
+| 1031 | 0x0407 | 3 | C6E600 | 0x00005FC500, 0x0000620B10, 0x0000A71F70 |
+| 1504 | 0x05E0 | 1 | C6E600 | 0x0000602FC0 |
+| 3001 | 0x0BB9 | 2 | C6E600 | 0x0000713560, 0x0000713B10 |
+| 3003 | 0x0BBB | 6 | C6E600 | 0x000060A9C0, 0x000060AD60, 0x00006B1BC0 … |
+| 3005 | 0x0BBD | 3 | C6E600 | 0x0000655180, 0x00007121C0, 0x00007125E0 |
+| 3007 | 0x0BBF | 7 | C6E600 | 0x0000648920, 0x000069F880, 0x00007127C0 … |
+| 3015 | 0x0BC7 | 1 | C6E600 | 0x000089E960 |
+| 3407 | 0x0D4F | 2 | C6E600 | 0x0000727FB0, 0x000072BBB0 |
+| 3450 | 0x0D7A | 1 | C6E600 | 0x0000709BA0 |
+| 3460 | 0x0D84 | 3 | C6E600 | 0x0000648260, 0x0000709D20, 0x000083F450 |
+| 3501 | 0x0DAD | 2 | C6E600 | 0x0000901440, 0x00009031D0 |
+| 3503 | 0x0DAF | 2 | C6E600 | 0x00006254E0, 0x00008FB9A0 |
+| 3505 | 0x0DB1 | 4 | C6E600 | 0x00006255B0, 0x0000722E10, 0x00008FB660 … |
+| 3507 | 0x0DB3 | 1 | C6E600 | 0x00008FB890 |
+| 3509 | 0x0DB5 | 1 | C6E600 | 0x00008FB730 |
+| 3511 | 0x0DB7 | 1 | C6E600 | 0x00008FB7E0 |
+| 4001 | 0x0FA1 | 4 | C6E600 | 0x00005E0FA0, 0x00008043B0, 0x00008123D0 … |
+| 4003 | 0x0FA3 | 4 | C6E600 | 0x00006B2D10, 0x0000825E40, 0x000082DBC0 … |
+| 4005 | 0x0FA5 | 2 | C6E600 | 0x0000830090, 0x0000A86800 |
+| 4015 | 0x0FAF | 1 | C6E600 | 0x0000A2C7F0 |
+| 4017 | 0x0FB1 | 1 | C6E600 | 0x0000A48D70 |
+| 4129 | 0x1021 | 1 | C6E600 | 0x0000693B40 |
+| 4131 | 0x1023 | 1 | C6E600 | 0x0000A48EB0 |
+| 5001 | 0x1389 | 8 | C6E600 | 0x00005E8D70, 0x000069C790, 0x00006A2F30 … |
+| 5031 | 0x13A7 | 1 | C6E600 | 0x00005E8BC0 |
+| 5033 | 0x13A9 | 4 | C6E600 | 0x00005E9060, 0x0000693B40 |
+| 5041 | 0x13B1 | 2 | C6E600 | 0x000068E700, 0x0000721C60 |
+| 5043 | 0x13B3 | 1 | C6E600 | 0x0000746100 |
+| 5060 | 0x13C4 | 5 | C6E600 | 0x000074EDD0, 0x000082DBC0, 0x00008B66C0 … |
+| 5201 | 0x1451 | 1 | C6E600 | 0x00006245F0 |
+| 5315 | 0x14C3 | 2 | C6E600 | 0x0000714E00, 0x0000AB39D0 |
+| 5316 | 0x14C4 | 2 | C6E600 | 0x0000714D50, 0x0000AB3920 |
+| 5318 | 0x14C6 | 1 | C6E600 | 0x000044AD60 |
+| 5503 | 0x157F | 3 | C6E600 | 0x0000702D30, 0x0000825E40, 0x0000A9C920 |
+| 5505 | 0x1581 | 1 | C6E600 | 0x0000702D30 |
+| 5507 | 0x1583 | 1 | C6E600 | 0x0000702D30 |
+| 5509 | 0x1585 | 1 | C6E600 | 0x00006111E0 |
+| 6006 | 0x1776 | 1 | C6E600 | 0x00007120E0 |
+| 6008 | 0x1778 | 2 | C6E600 | 0x00006233C0, 0x0000631400 |
+| 6010 | 0x177A | 4 | C6E600 | 0x0000623930, 0x0000623A30, 0x0000631E60 … |
+| 6012 | 0x177C | 5 | C6E600 | 0x00006DB7A0, 0x0000714EF0, 0x000074C180 … |
+| 6016 | 0x1780 | 1 | C6E600 | 0x0000711D60 |
+| 6018 | 0x1782 | 2 | C6E600 | 0x0000811900, 0x0000AAE060 |
+| 6020 | 0x1784 | 1 | C6E600 | 0x00008120C0 |
+| 6022 | 0x1786 | 4 | C6E600 | 0x0000812240, 0x00008BC4A0, 0x00008CC5E0 … |
+| 6024 | 0x1788 | 1 | C6E600 | 0x0000A2AF90 |
+| 6028 | 0x178C | 1 | C6E600 | 0x0000A489A0 |
+| 6029 | 0x178D | 1 | C6E600 | 0x0000A2BCC0 |
+| 6031 | 0x178F | 3 | C6E600 | 0x00006E9BA0, 0x00008125D0, 0x0000AAE300 |
+| 6032 | 0x1790 | 3 | C6E600 | 0x00008126A0, 0x00008127A0, 0x0000A955D0 |
+| 6034 | 0x1792 | 2 | C6E600 | 0x0000811E20, 0x0000AACCD0 |
+| 6035 | 0x1793 | 1 | C6E600 | 0x0000935240 |
+| 6038 | 0x1796 | 27 | C6E600 | 0x000045A560, 0x0000469980, 0x0000639D30 … |
+| 6040 | 0x1798 | 1 | C6E600 | 0x000082DAF0 |
+| 6044 | 0x179C | 2 | C6E600 | 0x0000646280, 0x0000713470 |
+| 6046 | 0x179E | 2 | C6E600 | 0x0000812240, 0x0000AADED0 |
+| 6053 | 0x17A5 | 2 | C6E600 | 0x000081BD40, 0x0000A95C90 |
+| 6058 | 0x17AA | 1 | C6E600 | 0x00007F7BF0 |
+| 6061 | 0x17AD | 16 | C6E600 | 0x0000457080, 0x0000463520, 0x0000646020 … |
+| 6063 | 0x17AF | 3 | C6E600 | 0x00006DB870, 0x000074C250, 0x0000AF9340 |
+| 6065 | 0x17B1 | 5 | C6E600 | 0x00006BCD20, 0x0000725140, 0x000074C040 … |
+| 6067 | 0x17B3 | 4 | C6E600 | 0x0000643C50, 0x00006DB690, 0x0000711C50 … |
+| 6069 | 0x17B5 | 30 | C6E600 | 0x000045AF10, 0x00004658E0, 0x00004798E0 … |
+| 6073 | 0x17B9 | 7 | C6E600 | 0x0000456890, 0x0000462BE0, 0x00006D0820 … |
+| 6078 | 0x17BE | 1 | C6E600 | 0x00005F5210 |
+| 6079 | 0x17BF | 3 | C6E600 | 0x00006CA430, 0x00006DCC60, 0x0000AF27B0 |
+| 6081 | 0x17C1 | 1 | C6E600 | 0x00005E9510 |
+| 6085 | 0x17C5 | 1 | C6E600 | 0x0000A48800 |
+| 6089 | 0x17C9 | 1 | C6E600 | 0x000083B7C0 |
+| 6093 | 0x17CD | 1 | C6E600 | 0x00007BF320 |
+| 6095 | 0x17CF | 2 | C6E600 | 0x000045F6D0, 0x00006C7E90 |
+| 6099 | 0x17D3 | 1 | C6E600 | 0x000061E7A0 |
+| 6101 | 0x17D5 | 16 | C6E600 | 0x0000457080, 0x0000463520, 0x00006460F0 … |
+| 6103 | 0x17D7 | 2 | C6E600 | 0x0000763C20, 0x000085A560 |
+| 6105 | 0x17D9 | 1 | C6E600 | 0x000085A640 |
+| 6107 | 0x17DB | 1 | C6E600 | 0x000085A730 |
+| 6113 | 0x17E1 | 2 | C6E600 | 0x0000763D00, 0x000085A840 |
+| 6115 | 0x17E3 | 3 | C6E600 | 0x0000763DD0, 0x00007AE380, 0x000085A8F0 |
+| 6117 | 0x17E5 | 1 | C6E600 | 0x0000766960 |
+| 6119 | 0x17E7 | 2 | C6E600 | 0x0000766A90 |
+| 6121 | 0x17E9 | 2 | C6E600 | 0x00005E9130, 0x0000A72440 |
+| 6123 | 0x17EB | 1 | C6E600 | 0x0000751F10 |
+| 6125 | 0x17ED | 2 | C6E600 | 0x0000746100, 0x0000751F10 |
+| 6127 | 0x17EF | 1 | C6E600 | 0x0000751F10 |
+| 6129 | 0x17F1 | 1 | C6E600 | 0x0000751F10 |
+| 6131 | 0x17F3 | 1 | C6E600 | 0x000083BCF0 |
+| 6133 | 0x17F5 | 2 | C6E600 | 0x000082DBC0, 0x0000A91D30 |
+| 6134 | 0x17F6 | 1 | C6E600 | 0x000061E480 |
+| 6141 | 0x17FD | 4 | C6E600 | 0x0000823C60, 0x00008B8760, 0x00008C9120 … |
+| 6143 | 0x17FF | 4 | C6E600 | 0x000082DBC0, 0x00008B66C0, 0x00008C7800 … |
+| 6145 | 0x1801 | 3 | C6E600 | 0x00008B8760, 0x00008C9120, 0x0000A80D40 |
+| 6147 | 0x1803 | 3 | C6E600 | 0x000082DBC0, 0x00008B66C0, 0x00008C7800 |
+| 6149 | 0x1805 | 1 | C6E600 | 0x0000745EF0 |
+| 6151 | 0x1807 | 14 | C6E600 | 0x0000457080, 0x0000463520, 0x000063AEC0 … |
+| 6153 | 0x1809 | 4 | C6E600 | 0x00007DEBA0, 0x00007E0390, 0x00007E2000 … |
+| 6157 | 0x180D | 5 | C6E600 | 0x00007D4F70, 0x00007DED10, 0x00007E0500 … |
+| 6159 | 0x180F | 1 | C6E600 | 0x00007D4E90 |
+| 6161 | 0x1811 | 1 | C6E600 | 0x00007D9860 |
+| 6163 | 0x1813 | 1 | C6E600 | 0x00007D9950 |
+| 6165 | 0x1815 | 1 | C6E600 | 0x000072E480 |
+| 6167 | 0x1817 | 3 | C6E600 | 0x00006383C0, 0x0000641790, 0x00006EE640 |
+| 6173 | 0x181D | 1 | C6E600 | 0x000081BD40 |
+| 6175 | 0x181F | 1 | C6E600 | 0x000081BD40 |
+| 6185 | 0x1829 | 2 | C6E600 | 0x0000837080, 0x0000AAF720 |
+| 6197 | 0x1835 | 4 | C6E600 | 0x0000979240, 0x0000986C80, 0x0000A15760 … |
+| 6200 | 0x1838 | 3 | C6E600 | 0x00005EC450, 0x0000A2B4C0, 0x0000A47E60 |
+| 6201 | 0x1839 | 3 | C6E600 | 0x0000663280, 0x0000671560, 0x0000672A00 |
+| 6205 | 0x183D | 3 | C6E600 | 0x0000623E10, 0x000079DD80 |
+| 6211 | 0x1843 | 1 | C6E600 | 0x0000618C30 |
+| 6213 | 0x1845 | 1 | C6E600 | 0x000073F650 |
+| 6221 | 0x184D | 1 | C6E600 | 0x00005E9460 |
+| 6305 | 0x18A1 | 1 | C6E600 | 0x00007B0350 |
+| 6307 | 0x18A3 | 5 | C6E600 | 0x00007AB0D0, 0x00007AE380, 0x00007B0350 |
+| 6309 | 0x18A5 | 1 | C6E600 | 0x00007AE380 |
+| 6310 | 0x18A6 | 3 | C6E600 | 0x000065C2F0, 0x0000732EC0, 0x00007B6E10 |
+| 6316 | 0x18AC | 4 | C6E600 | 0x00007AB0D0, 0x00007AE380 |
+| 6330 | 0x18BA | 18 | C6E600 | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6335 | 0x18BF | 6 | C6E600 | 0x0000657690, 0x00006F34B0, 0x0000739D00 … |
+| 6343 | 0x18C7 | 18 | C6E600 | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6345 | 0x18C9 | 18 | C6E600 | 0x000045B170, 0x000063EEA0, 0x0000657170 … |
+| 6347 | 0x18CB | 6 | C6E600 | 0x0000657690, 0x00006F34B0, 0x0000739D00 … |
+| 6349 | 0x18CD | 6 | C6E600 | 0x0000657690, 0x00006F34B0, 0x0000739D00 … |
+| 6351 | 0x18CF | 1 | C6E600 | 0x00006BCD20 |
+| 6353 | 0x18D1 | 2 | C6E600 | 0x00004592C0, 0x0000719360 |
+| 6355 | 0x18D3 | 1 | C6E600 | 0x00004593D0 |
+| 6357 | 0x18D5 | 2 | C6E600 | 0x000044C5E0, 0x000044F1D0 |
+| 6359 | 0x18D7 | 1 | C6E600 | 0x0000459490 |
+| 6361 | 0x18D9 | 1 | C6E600 | 0x00006BCD20 |
+| 6382 | 0x18EE | 2 | C6E600 | 0x00008D04B0, 0x0000A67EC0 |
+| 6384 | 0x18F0 | 1 | C6E600 | 0x0000A2F2D0 |
+| 6385 | 0x18F1 | 5 | C6E600 | 0x0000624070, 0x00006AE6E0, 0x000094E890 … |
+| 6387 | 0x18F3 | 2 | C6E600 | 0x00008D04B0, 0x0000A67EC0 |
+| 6393 | 0x18F9 | 1 | C6E600 | 0x0000615380 |
+| 6411 | 0x190B | 10 | C6E600 | 0x0000457080, 0x0000463520, 0x00006D2230 … |
+| 6413 | 0x190D | 8 | C6E600 | 0x0000636530, 0x000063AEC0, 0x000063B720 … |
+| 6426 | 0x191A | 2 | C6E600 | 0x000065E460, 0x0000791BE0 |
+| 6428 | 0x191C | 10 | C6E600 | 0x000065E250, 0x000067B7C0, 0x0000682290 … |
+| 6440 | 0x1928 | 1 | C6E600 | 0x0000639970 |
+| 6444 | 0x192C | 1 | C6E600 | 0x0000634CD0 |
+| 6445 | 0x192D | 3 | C6E600 | 0x0000639B90, 0x000065E340, 0x0000733690 |
+| 6450 | 0x1932 | 1 | C6E600 | 0x0000790960 |
+| 6452 | 0x1934 | 2 | C6E600 | 0x0000634CD0, 0x00007387B0 |
+| 6456 | 0x1938 | 3 | C6E600 | 0x00006368A0, 0x0000639C80, 0x00007338A0 |
+| 6460 | 0x193C | 1 | C6E600 | 0x00007337C0 |
+| 6462 | 0x193E | 2 | C6E600 | 0x0000735DE0, 0x00007387B0 |
+| 6472 | 0x1948 | 2 | C6E600 | 0x0000735DE0, 0x00007387B0 |
+| 6486 | 0x1956 | 3 | C6E600 | 0x000060AD60, 0x000076D4E0, 0x000088DD00 |
+| 6487 | 0x1957 | 1 | C6E600 | 0x00006367C0 |
+| 6492 | 0x195C | 2 | C6E600 | 0x000078EA10 |
+| 6495 | 0x195F | 1 | C6E600 | 0x0000606C70 |
+| 6501 | 0x1965 | 1 | C6E600 | 0x000065E530 |
+| 6503 | 0x1967 | 3 | C6E600 | 0x000065C220, 0x0000732DF0, 0x0000792D20 |
+| 6505 | 0x1969 | 1 | C6E600 | 0x0000733B00 |
+| 6507 | 0x196B | 1 | C6E600 | 0x0000639AE0 |
+| 6510 | 0x196E | 1 | C6E600 | 0x000063AE10 |
+| 6512 | 0x1970 | 1 | C6E600 | 0x0000790960 |
+| 6514 | 0x1972 | 1 | C6E600 | 0x0000790960 |
+| 6701 | 0x1A2D | 1 | C6E600 | 0x0000865950 |
+| 6703 | 0x1A2F | 1 | C6E600 | 0x0000865AD0 |
+| 6705 | 0x1A31 | 1 | C6E600 | 0x0000868BF0 |
+| 6707 | 0x1A33 | 1 | C6E600 | 0x000076D6C0 |
+| 6709 | 0x1A35 | 1 | C6E600 | 0x000076D5F0 |
+| 6713 | 0x1A39 | 1 | C6E600 | 0x00007CF470 |
+| 6715 | 0x1A3B | 1 | C6E600 | 0x00007CF520 |
+| 6717 | 0x1A3D | 1 | C6E600 | 0x000076D770 |
+| 6719 | 0x1A3F | 1 | C6E600 | 0x000076D300 |
+| 6721 | 0x1A41 | 1 | C6E600 | 0x000076D1A0 |
+| 6723 | 0x1A43 | 1 | C6E600 | 0x000076D410 |
+| 6727 | 0x1A47 | 1 | C6E600 | 0x00007B0350 |
+| 6729 | 0x1A49 | 1 | C6E600 | 0x00007AE380 |
+| 6731 | 0x1A4B | 1 | C6E600 | 0x00007D9A20 |
+| 6733 | 0x1A4D | 1 | C6E600 | 0x00007D9B30 |
+| 6735 | 0x1A4F | 5 | C6E600 | 0x00006D2230, 0x00006FCCB0, 0x0000747B40 … |
+| 6737 | 0x1A51 | 1 | C6E600 | 0x000076D250 |
+| 6739 | 0x1A53 | 2 | C6E600 | 0x00006461D0, 0x00006F3700 |
+| 6741 | 0x1A55 | 5 | C6E600 | 0x000076D940, 0x000076E490, 0x0000772480 … |
+| 6750 | 0x1A5E | 1 | C6E600 | 0x00005FD4F0 |
+| 6752 | 0x1A60 | 1 | C6E600 | 0x00005FD8A0 |
+| 6756 | 0x1A64 | 1 | C6E600 | 0x00005FDA90 |
+| 6761 | 0x1A69 | 1 | C6E600 | 0x00005EE0F0 |
+| 6764 | 0x1A6C | 2 | C6E600 | 0x00006D43B0 |
+| 6766 | 0x1A6E | 8 | C6E600 | 0x0000457080, 0x00006D2230, 0x0000724F30 … |
+| 6768 | 0x1A70 | 1 | C6E600 | 0x0000460D20 |
+| 6774 | 0x1A76 | 2 | C6E600 | 0x0000465000, 0x0000465630 |
+| 6778 | 0x1A7A | 1 | C6E600 | 0x0000469860 |
+| 6780 | 0x1A7C | 1 | C6E600 | 0x000046AD10 |
+| 6800 | 0x1A90 | 1 | C6E600 | 0x00008D7980 |
+| 6802 | 0x1A92 | 2 | C6E600 | 0x00008EB350, 0x00008F37E0 |
+| 6804 | 0x1A94 | 1 | C6E600 | 0x00008DD9D0 |
+| 6806 | 0x1A96 | 3 | C6E600 | 0x00008DDA80, 0x00008EB470, 0x00008F3AE0 |
+| 6808 | 0x1A98 | 1 | C6E600 | 0x00008ED570 |
+| 6810 | 0x1A9A | 1 | C6E600 | 0x00008EB520 |
+| 6812 | 0x1A9C | 8 | C6E600 | 0x0000457080, 0x0000463520, 0x0000647650 … |
+| 6814 | 0x1A9E | 2 | C6E600 | 0x00008ED1B0, 0x00008F3900 |
+| 6816 | 0x1AA0 | 1 | C6E600 | 0x00008ED620 |
+| 6818 | 0x1AA2 | 1 | C6E600 | 0x00008ED2A0 |
+| 6820 | 0x1AA4 | 1 | C6E600 | 0x00008E4CD0 |
+| 6822 | 0x1AA6 | 2 | C6E600 | 0x00008ED390, 0x00008F39F0 |
+| 6824 | 0x1AA8 | 1 | C6E600 | 0x00008ED480 |
+| 6826 | 0x1AAA | 1 | C6E600 | 0x00008E5F70 |
+| 6829 | 0x1AAD | 1 | C6E600 | 0x0000794A70 |
+| 6830 | 0x1AAE | 2 | C6E600 | 0x00008DDB30, 0x00008EB5D0 |
+| 6876 | 0x1ADC | 1 | C6E600 | 0x00005EDB80 |
+| 6880 | 0x1AE0 | 1 | C6E600 | 0x0000861140 |
+| 6882 | 0x1AE2 | 1 | C6E600 | 0x00008628E0 |
+| 6884 | 0x1AE4 | 1 | C6E600 | 0x0000862FC0 |
+| 6886 | 0x1AE6 | 1 | C6E600 | 0x0000767860 |
+| 6888 | 0x1AE8 | 1 | C6E600 | 0x0000767AA0 |
+| 6890 | 0x1AEA | 1 | C6E600 | 0x0000767D60 |
+| 6892 | 0x1AEC | 1 | C6E600 | 0x0000769B10 |
+| 6895 | 0x1AEF | 4 | C6E600 | 0x00007252D0, 0x0000843190, 0x0000AB4530 … |
+| 6897 | 0x1AF1 | 1 | C6E600 | 0x000076A2A0 |
+| 7003 | 0x1B5B | 1 | C6E600 | 0x0000A488F0 |
+| 7004 | 0x1B5C | 1 | C6E600 | 0x0000A2B570 |
+| 7006 | 0x1B5E | 1 | C6E600 | 0x0000A2B150 |
+| 7008 | 0x1B60 | 1 | C6E600 | 0x0000A2B250 |
+| 7010 | 0x1B62 | 1 | C6E600 | 0x0000A2B300 |
+| 7012 | 0x1B64 | 3 | C6E600 | 0x00005EC500, 0x0000A2B3F0, 0x0000A48B00 |
+| 7014 | 0x1B66 | 2 | C6E600 | 0x00009A77B0, 0x0000A2BED0 |
+| 7028 | 0x1B74 | 2 | C6E600 | 0x00009A7910, 0x0000A2C180 |
+| 7029 | 0x1B75 | 1 | C6E600 | 0x0000A2C280 |
+| 7030 | 0x1B76 | 2 | C6E600 | 0x00009A7A10, 0x0000A2C380 |
+| 7032 | 0x1B78 | 2 | C6E600 | 0x00009A7C40, 0x0000A2C6F0 |
+| 7034 | 0x1B7A | 2 | C6E600 | 0x00009A7B40, 0x0000A2C4B0 |
+| 7036 | 0x1B7C | 1 | C6E600 | 0x0000A2C5F0 |
+| 7051 | 0x1B8B | 2 | C6E600 | 0x0000A2B660, 0x0000A48BD0 |
+| 7064 | 0x1B98 | 1 | C6E600 | 0x0000A31370 |
+| 7065 | 0x1B99 | 1 | C6E600 | 0x0000A31450 |
+| 7067 | 0x1B9B | 1 | C6E600 | 0x0000A48CA0 |
+| 7069 | 0x1B9D | 2 | C6E600 | 0x0000A2BDE0, 0x0000A6BE80 |
+| 7070 | 0x1B9E | 1 | C6E600 | 0x0000A2C000 |
+| 7072 | 0x1BA0 | 1 | C6E600 | 0x0000A2A940 |
+| 7074 | 0x1BA2 | 1 | C6E600 | 0x000069FDA0 |
+| 7076 | 0x1BA4 | 1 | C6E600 | 0x0000712000 |
+| 7083 | 0x1BAB | 1 | C6E600 | 0x0000754550 |
+| 7085 | 0x1BAD | 1 | C6E600 | 0x000074BF90 |
+| 7087 | 0x1BAF | 1 | C6E600 | 0x0000746100 |
+| 7091 | 0x1BB3 | 1 | C6E600 | 0x000082DBC0 |
+| 7093 | 0x1BB5 | 8 | C6E600 | 0x0000808DB0, 0x0000823C60, 0x0000A80D40 |
+| 7096 | 0x1BB8 | 2 | C6E600 | 0x000083F2F0, 0x0000AACB40 |
+| 7098 | 0x1BBA | 1 | C6E600 | 0x0000A31600 |
+| 7099 | 0x1BBB | 3 | C6E600 | 0x0000725840, 0x0000843700, 0x0000AB4AA0 |
+| 7101 | 0x1BBD | 3 | C6E600 | 0x000069FDA0, 0x0000942570, 0x0000A2B740 |
+| 7103 | 0x1BBF | 17 | C6E600 | 0x0000656CC0, 0x0000714FC0, 0x00007790E0 … |
+| 7105 | 0x1BC1 | 3 | C6E600 | 0x000060AA90, 0x000088DF10, 0x0000901610 |
+| 7107 | 0x1BC3 | 5 | C6E600 | 0x0000647E30, 0x0000654B60, 0x0000715470 … |
+| 7111 | 0x1BC7 | 1 | C6E600 | 0x000077DBF0 |
+| 7202 | 0x1C22 | 1 | C6E600 | 0x00007D0730 |
+| 7302 | 0x1C86 | 2 | C6E600 | 0x0000811FE0, 0x0000AACBF0 |
+| 7303 | 0x1C87 | 1 | C6E600 | 0x00006EB7A0 |
+| 7415 | 0x1CF7 | 1 | C6E600 | 0x00006EE640 |
+| 7900 | 0x1EDC | 1 | C6E600 | 0x0000A2B7F0 |
+| 8001 | 0x1F41 | 2 | C6E600 | 0x0000714170, 0x0000A99430 |
+| 8003 | 0x1F43 | 1 | C6E600 | 0x0000830360 |
+| 8005 | 0x1F45 | 8 | C6E600 | 0x0000645C50, 0x000069F880, 0x0000712AE0 … |
+| 8007 | 0x1F47 | 4 | C6E600 | 0x00005E10A0, 0x00008043B0, 0x00008124F0 … |
+| 8009 | 0x1F49 | 1 | C6E600 | 0x0000823C60 |
+| 8011 | 0x1F4B | 3 | C6E600 | 0x0000823C60, 0x000082DBC0, 0x0000A80D40 |
+| 8013 | 0x1F4D | 1 | C6E600 | 0x00008119E0 |
+| 8019 | 0x1F53 | 3 | C6E600 | 0x0000645A70, 0x0000712400, 0x0000AACE60 |
+| 8023 | 0x1F57 | 2 | C6E600 | 0x0000811F00, 0x0000AAE140 |
+| 8027 | 0x1F5B | 6 | C6E600 | 0x0000781AF0, 0x0000781EA0, 0x000081BD40 … |
+| 8029 | 0x1F5D | 2 | C6E600 | 0x0000647F20, 0x00007146F0 |
+| 8036 | 0x1F64 | 5 | C6E600 | 0x0000664590, 0x0000664730, 0x0000664CC0 … |
+| 8038 | 0x1F66 | 1 | C6E600 | 0x0000623B20 |
+| 8040 | 0x1F68 | 1 | C6E600 | 0x0000623BF0 |
+| 8043 | 0x1F6B | 7 | C6E600 | 0x0000668200, 0x0000673AA0, 0x0000673C70 … |
+| 8051 | 0x1F73 | 1 | C6E600 | 0x0000668100 |
+| 8053 | 0x1F75 | 1 | C6E600 | 0x0000667F80 |
+| 8057 | 0x1F79 | 2 | C6E600 | 0x000069FDA0, 0x0000934870 |
+| 8061 | 0x1F7D | 1 | C6E600 | 0x0000B0B290 |
+| 8063 | 0x1F7F | 2 | C6E600 | 0x000069FDA0, 0x0000A28230 |
+| 8065 | 0x1F81 | 4 | C6E600 | 0x0000712F50, 0x0000713080, 0x00008AD9A0 … |
+| 8074 | 0x1F8A | 1 | C6E600 | 0x00008305F0 |
+| 8076 | 0x1F8C | 1 | C6E600 | 0x000082DBC0 |
+| 8078 | 0x1F8E | 1 | C6E600 | 0x00005E8F20 |
+| 8080 | 0x1F90 | 1 | C6E600 | 0x0000712E00 |
+| 8082 | 0x1F92 | 1 | C6E600 | 0x0000712E00 |
+| 8100 | 0x1FA4 | 3 | C6E600 | 0x00006AD420, 0x00006AD7E0, 0x00007C4670 |
+| 8102 | 0x1FA6 | 1 | C6E600 | 0x00007C2B00 |
+| 8104 | 0x1FA8 | 1 | C6E600 | 0x00007C4670 |
+| 8201 | 0x2009 | 2 | C6E600 | 0x000095CF00, 0x00009A7590 |
+| 8203 | 0x200B | 1 | C6E600 | 0x000094E010 |
+| 8213 | 0x2015 | 1 | C6E600 | 0x0000998DE0 |
+| 8221 | 0x201D | 1 | C6E600 | 0x0000951DD0 |
+| 8251 | 0x203B | 2 | C6E600 | 0x0000951DD0, 0x00009A4BE0 |
+| 8255 | 0x203F | 1 | C6E600 | 0x0000A57EE0 |
+| 8261 | 0x2045 | 1 | C6E600 | 0x000092B560 |
+| 8263 | 0x2047 | 1 | C6E600 | 0x000099F5A0 |
+| 8305 | 0x2071 | 1 | C6E600 | 0x000061E1F0 |
+| 8307 | 0x2073 | 2 | C6E600 | 0x0000622260, 0x000078EA10 |
+| 8310 | 0x2076 | 1 | C6E600 | 0x0000623CA0 |
+| 8314 | 0x207A | 1 | C6E600 | 0x0000618C30 |
+| 8317 | 0x207D | 1 | C6E600 | 0x000061B150 |
+| 8353 | 0x20A1 | 1 | C6E600 | 0x0000625FE0 |
+| 8360 | 0x20A8 | 1 | C6E600 | 0x00008A9FA0 |
+| 8361 | 0x20A9 | 1 | C6E600 | 0x00008AA4A0 |
+| 8366 | 0x20AE | 1 | C6E600 | 0x00008AB390 |
+| 8368 | 0x20B0 | 1 | C6E600 | 0x00008A4E30 |
+| 8369 | 0x20B1 | 1 | C6E600 | 0x00008AB0C0 |
+| 8371 | 0x20B3 | 2 | C6E600 | 0x00005E1180, 0x00005E7720 |
+| 8374 | 0x20B6 | 1 | C6E600 | 0x00008AC390 |
+| 8376 | 0x20B8 | 1 | C6E600 | 0x00008A0F10 |
+| 8379 | 0x20BB | 1 | C6E600 | 0x0000600210 |
+| 8380 | 0x20BC | 1 | C6E600 | 0x00005F9870 |
+| 8384 | 0x20C0 | 1 | C6E600 | 0x00008ABA70 |
+| 8386 | 0x20C2 | 1 | C6E600 | 0x00008A15F0 |
+| 8389 | 0x20C5 | 1 | C6E600 | 0x00008ABBC0 |
+| 8391 | 0x20C7 | 1 | C6E600 | 0x00008ABF60 |
+| 8393 | 0x20C9 | 1 | C6E600 | 0x00008A1750 |
+| 8396 | 0x20CC | 1 | C6E600 | 0x00008AC1C0 |
+| 8402 | 0x20D2 | 1 | C6E600 | 0x00008A1C70 |
+| 8406 | 0x20D6 | 1 | C6E600 | 0x00008AE4B0 |
+| 8409 | 0x20D9 | 1 | C6E600 | 0x00008AE1A0 |
+| 8411 | 0x20DB | 1 | C6E600 | 0x00008AD8F0 |
+| 8412 | 0x20DC | 2 | C6E600 | 0x00006F6B20, 0x0000A8AAA0 |
+| 8415 | 0x20DF | 1 | C6E600 | 0x000089CC50 |
+| 8423 | 0x20E7 | 1 | C6E600 | 0x00008B4850 |
+| 8425 | 0x20E9 | 1 | C6E600 | 0x00008B49C0 |
+| 8436 | 0x20F4 | 1 | C6E600 | 0x0000901540 |
+| 8438 | 0x20F6 | 4 | C6E600 | 0x00007DEE10, 0x00007E0600, 0x00007E2270 … |
+| 8499 | 0x2133 | 1 | C6E600 | 0x0000A37200 |
+| 8500 | 0x2134 | 1 | C6E600 | 0x00006A9340 |
+| 8502 | 0x2136 | 1 | C6E600 | 0x0000899200 |
+| 8504 | 0x2138 | 1 | C6E600 | 0x0000623EE0 |
+| 8506 | 0x213A | 1 | C6E600 | 0x0000899130 |
+| 8508 | 0x213C | 1 | C6E600 | 0x0000898FA0 |
+| 8600 | 0x2198 | 2 | C6E600 | 0x0000811AB0, 0x0000AAE4A0 |
+| 8616 | 0x21A8 | 3 | C6E600 | 0x00008B50F0, 0x00008C6780, 0x0000A9BC00 |
+| 8617 | 0x21A9 | 3 | C6E600 | 0x00008B50F0, 0x00008C6780, 0x0000A9BC00 |
+| 8618 | 0x21AA | 1 | C6E600 | 0x0000715560 |
+| 8700 | 0x21FC | 2 | C6E600 | 0x0000811D50, 0x0000AAE3D0 |
+| 8702 | 0x21FE | 2 | C6E600 | 0x0000823C60, 0x0000A80D40 |
+| 8710 | 0x2206 | 2 | C6E600 | 0x000082D530, 0x0000A95760 |
+| 8716 | 0x220C | 1 | C6E600 | 0x0000668030 |
+| 8724 | 0x2214 | 1 | C6E600 | 0x00005EE370 |
+| 8726 | 0x2216 | 1 | C6E600 | 0x00005EE620 |
+| 8740 | 0x2224 | 1 | C6E600 | 0x0000623310 |
+| 8750 | 0x222E | 1 | C6E600 | 0x0000811BF0 |
+| 8800 | 0x2260 | 2 | C6E600 | 0x00006F2A40, 0x000092D500 |
+| 8802 | 0x2262 | 6 | C6E600 | 0x0000942570, 0x000095D660, 0x0000994950 … |
+| 8804 | 0x2264 | 1 | C6E600 | 0x0000602B50 |
+| 9000 | 0x2328 | 1 | C6E8E0 | 0x0000B0AEE0 |
+| 9002 | 0x232A | 1 | C6E8E0 | 0x0000B0B0A0 |
+| 9004 | 0x232C | 1 | C6E8E0 | 0x0000B0BD80 |
+| 9009 | 0x2331 | 1 | C6E8E0 | 0x0000B0BE50 |
+| 9100 | 0x238C | 2 | C6E600 | 0x0000A69440, 0x0000A71E80 |
+| 9102 | 0x238E | 1 | C6E600 | 0x0000A694F0 |
+| 9110 | 0x2396 | 1 | C6E600 | 0x0000A6B630 |
+| 9130 | 0x23AA | 1 | C6E600 | 0x0000A6CEE0 |
+| 9134 | 0x23AE | 1 | C6E600 | 0x0000A6D5F0 |
+| 9140 | 0x23B4 | 1 | C6E600 | 0x0000A6E610 |
+| 9146 | 0x23BA | 1 | C6E600 | 0x0000A6E860 |
+| 9156 | 0x23C4 | 1 | C6E600 | 0x0000A690C0 |
+| 9160 | 0x23C8 | 1 | C6E600 | 0x0000A71480 |
+| 9170 | 0x23D2 | 1 | C6E600 | 0x0000AAD870 |
+| 9176 | 0x23D8 | 1 | C6E600 | 0x0000AAD7C0 |
+| 9180 | 0x23DC | 1 | C6E600 | 0x0000A7B7F0 |
+| 9184 | 0x23E0 | 1 | C6E600 | 0x0000600E80 |
+| 9190 | 0x23E6 | 1 | C6E600 | 0x0000A722D0 |
+| 9194 | 0x23EA | 1 | C6E600 | 0x0000AAD040 |
+| 9198 | 0x23EE | 1 | C6E600 | 0x0000A999D0 |
+| 9200 | 0x23F0 | 1 | C6E600 | 0x0000AAD6A0 |
+| 9210 | 0x23FA | 1 | C6E600 | 0x00006EAD60 |
+| 9220 | 0x2404 | 1 | C6E600 | 0x0000A69BF0 |
+| 9226 | 0x240A | 1 | C6E600 | 0x0000A8A510 |
+| 9232 | 0x2410 | 3 | C6E600 | 0x0000913250, 0x0000AE5940, 0x0000AE59F0 |
+| 9234 | 0x2412 | 1 | C6E600 | 0x0000AE5870 |
+| 9236 | 0x2414 | 1 | C6E600 | 0x0000AE57C0 |
+| 9238 | 0x2416 | 1 | C6E600 | 0x0000AE5710 |
+| 9257 | 0x2429 | 1 | C6E600 | 0x0000A5E4E0 |
+| 9270 | 0x2436 | 1 | C6E600 | 0x0000A634E0 |
+| 9300 | 0x2454 | 1 | C6E600 | 0x00005FCAE0 |
+| 9302 | 0x2456 | 1 | C6E600 | 0x00005FD010 |
+| 9315 | 0x2463 | 1 | C6E600 | 0x0000AE59F0 |
+| 9319 | 0x2467 | 1 | C6E600 | 0x0000ADE6E0 |
+| 9320 | 0x2468 | 1 | C6E600 | 0x0000A6D880 |
+| 9323 | 0x246B | 1 | C6E600 | 0x0000A6DA70 |
+| 9340 | 0x247C | 1 | C6E600 | 0x0000A6D360 |
+| 9362 | 0x2492 | 1 | C6E600 | 0x0000AB20C0 |
+| 9444 | 0x24E4 | 4 | C6E600 | 0x0000603290, 0x0000725D50, 0x00007856A0 … |
+| 10010 | 0x271A | 2 | C6E600 | 0x00006AD7E0, 0x00007C4670 |
+| 10012 | 0x271C | 1 | C6E600 | 0x00007C2B00 |
+| 10014 | 0x271E | 1 | C6E600 | 0x00007C4670 |
+| 10021 | 0x2725 | 1 | C6E600 | 0x00005F6290 |
+| 12001 | 0x2EE1 | 2 | C6E600 | 0x0000A95C90 |
+| 15001 | 0x3A99 | 1 | C6E600 | 0x0000728EC0 |
+| 15003 | 0x3A9B | 5 | C6E600 | 0x0000597000, 0x0000784100, 0x00007856A0 … |
+| 15004 | 0x3A9C | 1 | C6E600 | 0x00005F4750 |
+| 15007 | 0x3A9F | 1 | C6E600 | 0x0000A6F920 |
+| 15009 | 0x3AA1 | 1 | C6E600 | 0x00005F4A70 |
+| 15011 | 0x3AA3 | 1 | C6E600 | 0x0000A6FEF0 |
+| 15013 | 0x3AA5 | 1 | C6E600 | 0x0000A6F310 |
+| 15015 | 0x3AA7 | 2 | C6E600 | 0x00005F4B70, 0x0000A6ECA0 |
+| 15017 | 0x3AA9 | 1 | C6E600 | 0x0000A700C0 |
+| 15018 | 0x3AAA | 1 | C6E600 | 0x0000A70250 |
+| 15019 | 0x3AAB | 1 | C6E600 | 0x0000A70250 |
+| 15020 | 0x3AAC | 1 | C6E600 | 0x0000A70250 |
+| 15301 | 0x3BC5 | 1 | C6E600 | 0x0000812190 |
+| 15401 | 0x3C29 | 1 | C6E600 | 0x00006316D0 |
+| 20000 | 0x4E20 | 1 | C6E600 | 0x00005E77E0 |
+| 20002 | 0x4E22 | 1 | C6E600 | 0x000072C230 |
+| 32101 | 0x7D65 | 4 | C6E600 | 0x0000722AF0, 0x000083D060, 0x0000A29BD0 … |
+| 32103 | 0x7D67 | 3 | C6E600 | 0x000083D320, 0x0000AA5970, 0x0000AEF220 |
+| 32107 | 0x7D6B | 3 | C6E600 | 0x000083D520, 0x0000AA5B70, 0x0000AEF630 |
+| 32109 | 0x7D6D | 3 | C6E600 | 0x000083DB10, 0x0000AA5F20, 0x0000AEFA40 |
+| 32113 | 0x7D71 | 3 | C6E600 | 0x000083E120, 0x0000AA61B0, 0x0000AEFD10 |
+| 32115 | 0x7D73 | 3 | C6E600 | 0x000083E6C0, 0x0000AA6690, 0x0000AEFE90 |
+| 32117 | 0x7D75 | 1 | C6E600 | 0x0000A2B040 |
+| 32118 | 0x7D76 | 949 | C6E650 | 0x000044AD60, 0x000044C5E0, 0x000044F1D0 … |
+| 40001 | 0x9C41 | 11 | C6E600 | 0x0000AE7560, 0x0000AE7680, 0x0000AE77A0 … |
+| 40002 | 0x9C42 | 2 | C6E600 | 0x0000702D30, 0x0000825E40 |

@@ -1,0 +1,111 @@
+# FreeStyle DEVM — MVP server
+
+FreeStyle TW（2013-04-16 DEVM build）逆向再實作：lobby／房間／比賽／好友／信箱／公會／
+小遊戲問答／P2P UDP／觀戰 TCP／錦標賽族的零依賴 MVP server。
+
+- **協定權威文檔**：[`../FREESTYLE_PACKET_PROTOCOL.md`](../FREESTYLE_PACKET_PROTOCOL.md)
+  （wire §1–§6、分派器 §7–§9、P2P §10、觀戰 §11、缺口總表 §15、附錄 A）
+- **Python 參考 codec**：`../reference/fscodec_reference.py`（live E2E 亦使用）
+- Node ≥ 22.6（原生 `--experimental-strip-types`）；零 runtime 依賴。
+
+## 快速開始
+
+```bash
+npm start          # 主 TCP 52200（PORT env）＋ P2P UDP 52201（+1）＋ 觀戰 TCP 52202（+2）
+```
+
+## 佈局
+
+```
+server/
+  selftest.ts               codec 移植自檢（對照 reference/codec_selftest.py）
+  test-login.ts             登入 builder 測試
+  src/
+    codec/coder.ts          Endpoint/DirState/headA/headB/crypt — §3 忠實移植
+    codec/frame.ts          RingBuffer(0x8000)＋TcpFramer（8B header、peekLen 驅動）
+    codec/inner.ts          CPacketComposer/Decomposer 5-byte 內層格式（§6）
+    transport/tcpSession.ts PLAIN → SENT_HELLO(1497) → ENCRYPTED 狀態機（§4）
+    handlers/               router.ts＋各族 handler：auth/login/lobby(房間)/friend/mailbox/
+                            guild/misc/tournament/minigame/event/gamesync（builder room.ts）
+    state/rooms.ts          房間/比賽狀態機（broadcast 在 playing 時 tap onMatchFrame）
+    state/seed.ts           假資料群常數（種子載入器；型別定義）
+    state/store.ts          node:sqlite 薄 repository（schema v3＋v4→灌種子→handlers 讀寫真表）
+    net/log.ts              log 分級（P0-5：info 生命週期/稽核＋dbg 逐包 VERBOSE=1＋warn/error）
+    net/alive.ts            ALIVE 20000（echo＋12s 推送；契約見 MD §5.2 r54 定案）
+    net/p2p.ts              P2P UDP host（§10：20005＋忠實 relay/translate＋足球權威）
+    net/observer.ts         觀戰 TCP host（§11：9000 族＋比賽 9005 鏡像）
+    index.ts                node:net 接線（三 listener）
+    integration.ts          in-memory client ↔ TcpSession 全握手/邊界/並發測試
+  test-support.ts           offline suite 共用骨架（makeClient/login/assert/finish；r74 集中）
+  e2e-live.py               跨語言 live E2E（python 參考 codec，195 checks）
+  db/schema.sql             SQLite schema v3＋v4 friend_edges（r73，由 state/store.ts 建表＋灌種子＋查詢）
+```
+
+## 測試（14 套 offline＋codec selftest；`npm run smoke:bun`＝Bun 全套）
+
+```bash
+npm run selftest        # 6000 筆交錯加密 round-trip＋tag 破壞檢查
+npm run integration     # 全握手＋ALIVE＋32118＋tag mismatch destroy＋7.5/7.6/7.7 邊界/並發
+npm run test-login      # 1004/3408 builder
+npm run test-room       # 大廳/房間/比賽流：builder 長度＋雙 client in-memory 流＋onMatchEnd hook
+npm run test-store      # r63/r64 store：seed 形狀鏡像＋match_results FSRE 容器 roundtrip＋cap
+npm run test-friend     # 好友族 6300/6302/6314/6331/6340/8322＋6067 流
+npm run test-mailbox    # 信箱族 6741/6306/6308/6315＋6316/6307 流
+npm run test-guild      # 公會族 6441/6443/6446/6451/6457/6009＋6440/6450/6452 流
+npm run test-pairing    # 8713/5203 entry＋8005→8006 quick/target/-21 流
+npm run test-event      # 事件彈窗 6901/8306/8309＋字典 9171/9177＋4014/6013
+npm run test-misc       # r43 misc C→S log handlers（5001 club 斜線指令等）
+npm run test-tournament # r52 錦標賽族：A.5 builders＋24 C→S demo 鏈
+npm run test-p2p        # P2P UDP host：20005＋relay/translate＋tag 契約（r53）
+npm run test-observer   # r51 觀戰：握手＋9000→9008＋9005 鏡像＋9004
+```
+
+## Live E2E
+
+```bash
+npm start &                      # 先起 server
+python3 e2e-live.py              # 195 checks；連跑冪等（再跑一次應 0 FAIL）
+python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
+python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
+npm run soak                     # 上兩者串跑（~3 分鐘總入口）
+```
+
+涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
+6022→6301→9100→8304→8499→8064（含中場 7019 換邊）→問答鏈→信箱→公會→錦標賽族
+→觀戰通道（第二 TCP＋9005 鏡像＋9002/9009）→>8KB 幀→第三 client 並發→P2P UDP→踢除/解散/交接（細項見 MD §15.3 #1）。
+
+## 下一步
+
+**`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
+
+## 狀態（r77）
+
+- §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
+  r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
+  r53 P2P wire 定案（0xD1 唯一前綴/channel 0）＋邊界/並發測試；r54 ALIVE 契約定案＋整理輪；
+  r55 GroupBattle 語義定案＋live 補流；r56 P2P live 全深度（§15.3 #1 收案）＋u32v 定案；
+  r57 假資料集中（state/seed.ts）＋ALIVE kick 可測化；r58 schema v2＋終稿校對（TOC 15/15）；
+  r59 live 邊界（第二觀戰/9000B/第三 client）；r60 ALIVE soak＋§15.5 實機錄包清單；
+  r61 重連族 1004 −18/−19 定案＋同帳二登 kick（§15.3 #3 收案）；r62 ALIVE 真踢除 soak；
+  r63 db 整合演練（store.ts，seed 降級為種子載入器）；r64 比賽結束落庫
+  （8499 → match_results.replay_blob，FSRE 容器）＋文檔可讀性整理；
+  r65 8005 quick wire 訂正（14B）＋6330 15B 對象名傾向；r66 5503 專用 S→C
+  反證不存在（五處）＋8304 翻案＝遊戲內事件記錄 push；r67 9500＝23B／
+  5314＝94B type 分派公告（Capstone cursor trace）；r68 7019 槽位機制
+  驗證（MVP [0][1] 正確）＋6343/6345 kind 消費端雙端驗證；r69 收尾總結＋狀態板；
+  r70 全面稽核（handler 計數程式化核實 94＋Server 2.0 路線圖 ROADMAP.md）；
+  r71 P0 骨架：DB_PATH 檔案 db（空庫灌種子）＋accounts/characters/sessions 持久化
+  （cert 原樣/last_ip/last_alive_at/closed）＋graceful shutdown＋--help config；
+  r72 Bun 1.4.5＋TS 7.1.1-rc strict 雙 runtime 落地（零改動全綠）；r73 好友寫操作
+  （6335/6347/6349/6385 真 handler＋friend_edges(owner,peer,kind) 落庫＋對端 6340/6336 推送）；
+  r74 整理輪：wire 原語集中 codec/wire.ts（9 檔去重）＋log 分級 net/log.ts（P0-5，
+  VERBOSE=1 開逐包）＋32118 落盤 err_reports＋測試骨架集中 test-support.ts（5 套去重）；
+  r75 信箱寫操作（6316 刪除→6317／6309 領禮→5202／6310 寫信→6314 線上通知；
+  mails.recipient/claimed 落庫——r70 規劃的「6307 刪除/6729 領取」經 RE 訂正）；
+  r76 公會持久化（6450 建會落庫 clubs+club_members／6452 退會／6440+6456 myClub 視角；
+  seed 展示會不可寫——r70 的「6440 建會」經 RE 訂正為清單/翻頁）；
+  r77 密語路由（主通道＝C→S 5001：kind3 密語 "//名字 訊息" → onlineByName 精準投遞
+  5002 kind3；kind0/2/12 廣播——r26「6330=一般文字」經 RE 訂正為副訊號）。
+- **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
+  （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
+  （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

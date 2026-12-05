@@ -1,0 +1,181 @@
+// P2P UDP host (spec §10; §13.4 item 17). Wire: [0xD1][inner 5-byte packet] datagrams. RE 定案 (r53):
+// client/server send paths both prepend 0xD1 (=−47 signed; §1.4's "0xD3" was a sign-conversion error)
+// on ENet channel 0 (enet_host_connect channelCount=2); ping/disconnect are ENet-internal events —
+// no app tags 0xD3/0xD4 exist. MVP host reads raw UDP — ENet 握手/可靠重傳未模擬，真 client 連入需 shim，
+// 留待實機錄製）。應用層：20005 ALIVE 互換、1000–1304/5014/5015/6612–6660/6660 轉發模板、
+// 足球 host 權威 6702（開球權）→6703（射門請求 gate）→6704（進球投票門檻）→6705（未開賽守門）。
+import { createSocket, type RemoteInfo } from 'node:dgram';
+import { InnerComposer, innerDecompose } from '../codec/inner.ts';
+import { dbg } from './log.ts';
+
+/** 轉發模板 opcode（讀→原樣重組→廣播；gate 11B6A68/11B696C） */
+// r49 faithful relay set (r48 leading reader-run analysis, §10.2): ONLY the
+// forward-template handlers (leading reads then per-field write-back) relay.
+// ->NOP handlers (consume locally, no rebroadcast): 1101/1102/1103/1200/1243/
+//   1245/1301/5014/5015/6613/6619/6625/6627/6628/6660 — logged, not relayed.
+// Translate-rebroadcast (re-encode same payload under new opcode):
+//   1230→1231, 1240→1241, 1304→1305. 1244 → rebroadcast EMPTY; 6612 → rebroadcast EMPTY.
+export const P2P_RELAY_OPS = new Set([
+  1000, 1001, 1003, 1004, 1007, 1008, 1009, 1011, 1012, 1013,
+  1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024,
+  1025, 1026, 1027, 1028, 1031, 1032, 1033, 1034, 1035, 1038,
+  1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1060,
+  1242,
+  6620, 6621, 6622, 6632, 6633,
+]);
+export const P2P_TRANSLATE_OPS: Record<number, number> = { 1230: 1231, 1240: 1241, 1304: 1305 };
+/** host 本地消費（不轉發）——r48 →NOP 群＋狀態機輸入 */
+export const P2P_LOCAL_OPS = new Set([
+  1101, 1102, 1103, 1200, 1243, 1245, 1301, 5014, 5015, 6613, 6619, 6625, 6627, 6628, 6660,
+]);
+
+export interface P2PPeer { addr: string; port: number; lastSeen: number; }
+
+/** 足球 host 權威狀態（CLogicLayer_Host 對應：+100/+132/+136/+192/+224/+228/+233/+252/+264） */
+export interface FootballState {
+  started: boolean;        // this+264（開賽）
+  goalReqest: boolean;     // byte_11B6081 / this+100
+  possessionSeq: number;   // 6702 重置 this+132/+136
+  shotTimer: number;       // this+192
+  goalVotes: number;       // this+228
+  goalThreshold: number;   // dword_11B608C（MVP 預設 2）
+  goalConfirmed: boolean;  // this+224/+233
+}
+
+export class P2pHost {
+  readonly port: number;
+  private socket: ReturnType<typeof createSocket>;
+  private peers = new Map<string, P2PPeer>();
+  private aliveCounter = 0;
+  readonly football: FootballState = {
+    started: false, goalReqest: false, possessionSeq: 0,
+    shotTimer: 0, goalVotes: 0, goalThreshold: 2, goalConfirmed: false,
+  };
+  lastLog = '';
+
+  constructor(port: number) {
+    this.port = port;
+    this.socket = createSocket('udp4');
+    this.socket.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
+  }
+
+  start(): void { this.socket.bind(this.port); }
+
+  stop(): void { this.socket.close(); }
+
+  peerCount(): number { return this.peers.size; }
+
+  private key(addr: string, port: number): string { return `${addr}:${port}`; }
+
+  private onDatagram(buf: Uint8Array, rinfo: RemoteInfo): void {
+    // wire: [0xD1][inner]（r53 定案：0xD2 為接收端保留變體、client 無發送點；0xD3/0xD4 不存在——
+    // ping/斷線走 ENet 事件層。MVP 僅處理 0xD1）
+    if (buf.length < 6 || buf[0] !== 0xd1) return;
+    const dec = innerDecompose(buf.subarray(1));
+    if (!dec) { this.log(`bad checksum from ${this.key(rinfo.address, rinfo.port)}`); return; }
+    const k = this.key(rinfo.address, rinfo.port);
+    if (!this.peers.has(k)) {
+      this.peers.set(k, { addr: rinfo.address, port: rinfo.port, lastSeen: Date.now() });
+      this.log(`peer join ${k} (total ${this.peers.size})`);
+    }
+    this.peers.get(k)!.lastSeen = Date.now();
+    this.dispatch(dec.packetNum, dec.payload, rinfo);
+  }
+
+  private log(msg: string): void { this.lastLog = msg; dbg(`[p2p] ${msg}`); }
+
+  private dispatch(op: number, payload: Uint8Array, from: RemoteInfo): void {
+    if (op === 20005) {                          // P2P ALIVE：[u32 peerVal] → [u32 counter%50000][u32 peerVal]
+      const peerVal = payload.length >= 4
+        ? new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true) : 0;
+      const counter = ++this.aliveCounter % 50000;
+      this.send(from, 20005, build20005Reply(counter, peerVal));
+      return;
+    }
+    if (op === 6702) {                           // 開球/持球權：重置 +132/+136、11B65C0=2
+      this.football.possessionSeq++;
+      this.football.goalReqest = false;
+      this.log(`6702 possession -> seq=${this.football.possessionSeq}`);
+      this.relay(op, payload, from);
+      return;
+    }
+    if (op === 6703) {                           // 射門請求：gate +192>0 && +264!=0 && +100==0
+      const ok = this.football.shotTimer > 0 && this.football.started && !this.football.goalReqest;
+      this.football.goalReqest = ok;
+      this.log(ok ? '6703 Goal Reqest..!!' : '6703 Goal Blocked..!!');
+      this.relay(op, payload, from);
+      return;
+    }
+    if (op === 6704) {                           // 進球投票：++votes == 門檻 → 確認
+      this.football.goalVotes++;
+      if (this.football.goalVotes >= this.football.goalThreshold) {
+        this.football.goalConfirmed = true;
+        this.log(`6704 goal confirmed (votes=${this.football.goalVotes} >= ${this.football.goalThreshold})`);
+      } else {
+        this.log(`6704 vote ${this.football.goalVotes}/${this.football.goalThreshold}`);
+      }
+      this.relay(op, payload, from);
+      return;
+    }
+    if (op === 6705) {                           // 未開賽守門：+233==0 → "Game didn't started yet."
+      if (!this.football.goalConfirmed) this.log('6705 Game didn\'t started yet.');
+      this.relay(op, payload, from);
+      return;
+    }
+    if (op === 1230 || op === 1240 || op === 1304) {   // 轉譯重送：同 payload 換 opcode（r48）
+      const out = P2P_TRANSLATE_OPS[op];
+      this.relay(out, payload, from);
+      return;
+    }
+    if (op === 1244) {                           // 存第 2 個 u32 → 重送**空 payload** 1244（r48）
+      this.relay(1244, new Uint8Array(0), from);
+      return;
+    }
+    if (op === 6612) {                           // 失球重置（11B6083=0/+94=0.0）→ 重送空 6612（r48）
+      this.football.possessionSeq = 0;
+      this.relay(6612, new Uint8Array(0), from);
+      return;
+    }
+    if (P2P_LOCAL_OPS.has(op)) {                 // →NOP：host 本地消費，不轉發（r48 逐行）
+      this.log(`local op=${op} (${payload.length}B) consumed`);
+      return;
+    }
+    if (P2P_RELAY_OPS.has(op)) { this.relay(op, payload, from); return; }
+    this.log(`unhandled op=${op} (${payload.length}B)`);
+  }
+
+  /** 轉發模板：原樣重組（inner 重封包＋0xD1 tag）→ 廣播給其他 peer */
+  private relay(op: number, payload: Uint8Array, from: RemoteInfo): void {
+    const wire = tagged(composeInner(op, payload));
+    for (const [k, peer] of this.peers) {
+      if (k === this.key(from.address, from.port)) continue;
+      this.socket.send(wire, peer.port, peer.addr);
+    }
+  }
+
+  private send(to: RemoteInfo, op: number, payload: Uint8Array): void {
+    this.socket.send(tagged(composeInner(op, payload)), to.port, to.address);
+  }
+}
+
+function composeInner(op: number, payload: Uint8Array): Uint8Array {
+  const c = new InnerComposer(op);
+  c.putBlob(payload);
+  return c.seal();
+}
+
+/** ENet app-data tag：送出方向皆前置 0xD1（§10.1 sub_C6FB40） */
+function tagged(inner: Uint8Array): Uint8Array {
+  const out = new Uint8Array(inner.length + 1);
+  out[0] = 0xd1;
+  out.set(inner, 1);
+  return out;
+}
+
+/** 20005 reply payload：[u32 counter][u32 peerVal] = 8B */
+export function build20005Reply(counter: number, peerVal: number): Uint8Array {
+  const out = new Uint8Array(8);
+  new DataView(out.buffer).setUint32(0, counter >>> 0, true);
+  new DataView(out.buffer).setUint32(4, peerVal >>> 0, true);
+  return out;
+}

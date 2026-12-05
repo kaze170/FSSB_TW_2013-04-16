@@ -1,0 +1,97 @@
+// TCP session state machine (spec §4 handshake + §13.1 transport/tcpSession.ts)
+// PLAIN → SENT_HELLO(1497) → GOT_KEY(12 ACK) → ENCRYPTED
+// recv_seq mismatch (ok=false) -> destroy (§13.5, client behavior).
+
+import { Endpoint, makeHandshakePayload, plainWire } from '../codec/coder.ts';
+import { TcpFramer } from '../codec/frame.ts';
+
+export const HANDSHAKE_HELLO = 10;    // C->S plain, empty
+export const HANDSHAKE_S2C = 1497;    // S->C plain, 16B (R1@+3, R2@+7)
+export const HANDSHAKE_ACK = 12;      // C->S plain, empty
+
+export type PacketHandler = (opcode: number, payload: Uint8Array, session: TcpSession) => void;
+
+export class TcpSession {
+  endpoint: Endpoint | null = null;   // server-side codec (mirrored state)
+  state: 'PLAIN' | 'SENT_HELLO' | 'ENCRYPTED' = 'PLAIN';
+  lastAliveAt = Date.now();
+  private framer: TcpFramer;
+  private rand: () => number;
+  private write: (data: Uint8Array) => void;
+  private destroy: () => void;
+  onPacket: PacketHandler;
+  private log: (msg: string) => void;
+
+  constructor(
+    write: (data: Uint8Array) => void,   // raw socket write
+    destroy: () => void,                 // raw socket destroy
+    onPacket: PacketHandler = () => {},
+    log: (msg: string) => void = () => {},
+    rand: () => number = () => (Math.random() * 0x100000000) >>> 0,
+  ) {
+    this.write = write;
+    this.destroy = destroy;
+    this.onPacket = onPacket;
+    this.log = log;
+    this.rand = rand;
+    this.framer = new TcpFramer(
+      (head8) => this.endpoint ? this.endpoint.peekLen(head8) : (head8[6] | (head8[7] << 8)),
+      (wire) => this.onWire(wire),
+    );
+  }
+
+  /** r72: 公開拆除（host 停止時用；destroy 欄本身 private） */
+  terminate(): void { this.destroy(); }
+
+  /** raw bytes from the socket */
+  onData(chunk: Uint8Array): void {
+    if (!this.framer.feed(chunk)) {
+      this.log('ring full -> destroy');
+      this.destroy();
+    }
+  }
+
+  send(opcode: number, payload: Uint8Array = new Uint8Array(0)): void {
+    if (this.state === 'PLAIN') { this.write(plainWire(opcode, payload)); return; }
+    this.write(this.endpoint!.encode(opcode, payload));
+  }
+
+  private onWire(wire: Uint8Array): void {
+    if (this.state === 'PLAIN') {
+      const opcode = wire[4] | (wire[5] << 8);
+      if (opcode !== HANDSHAKE_HELLO) {
+        this.log(`plain: expected hello 10, got ${opcode} -> destroy`);
+        this.destroy(); return;
+      }
+      // §4: server sends 1497 with R1/R2, then derives keys; waits for plain 12
+      const R1 = this.rand(); const R2 = this.rand();
+      this.write(plainWire(HANDSHAKE_S2C, makeHandshakePayload(R1, R2)));
+      const skey = (R1 ^ 0x45364919) >>> 0;
+      const ckey = (R2 ^ 0x178177b2) >>> 0;
+      this.endpoint = new Endpoint(skey, ckey, true); // server = mirrored state
+      this.state = 'SENT_HELLO';
+      this.log(`handshake: sent 1497 (R1=${R1.toString(16)} R2=${R2.toString(16)})`);
+      return;
+    }
+    if (this.state === 'SENT_HELLO') {
+      const opcode = wire[4] | (wire[5] << 8);
+      if (opcode !== HANDSHAKE_ACK) {
+        this.log(`plain: expected ack 12, got ${opcode} -> destroy`);
+        this.destroy(); return;
+      }
+      this.state = 'ENCRYPTED';
+      this.endpoint!.enabled = true;   // enable AFTER receiving 12 (client enables its send after 12 too)
+      this.lastAliveAt = Date.now();
+      this.log('handshake: ack 12 -> ENCRYPTED');
+      return;
+    }
+    // ENCRYPTED
+    const { opcode, payload, ok } = this.endpoint!.decode(wire);
+    if (!ok) {
+      this.log(`recv_seq mismatch (op=${opcode}) -> destroy`);
+      this.destroy(); return;
+    }
+    this.lastAliveAt = Date.now();
+    this.onPacket(opcode, payload, this);
+  }
+}

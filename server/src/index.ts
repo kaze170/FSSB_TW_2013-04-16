@@ -1,0 +1,95 @@
+// MVP entry point (spec §13). Zero-dependency; run with:
+//   node --experimental-strip-types server/src/index.ts
+// (Bun: `bun server/src/index.ts` — swap nodeAdapter for Bun.listen per §13.5.)
+
+import { createServer, type Socket } from 'node:net';
+import { P2pHost } from './net/p2p.ts';
+import { ObserverHost } from './net/observer.ts';
+import { TcpSession } from './transport/tcpSession.ts';
+import { Router } from './handlers/router.ts';
+import { AliveManager } from './net/alive.ts';
+import { RoomManager } from './state/rooms.ts';
+import { store } from './state/store.ts';
+import { roomHandlers, handleLeave } from './handlers/lobby.ts';
+import { dropAuthSession } from './handlers/auth.ts';
+import { miscHandlers } from './handlers/misc.ts';
+import { tournamentHandlers } from './handlers/tournament.ts';
+import { dbg, info } from './net/log.ts';
+
+// r71 P0-4: config 化——env 單一來源（--help 列出）
+if (process.argv.includes('--help')) {
+  console.log('FreeStyle MVP server\n' +
+    '  PORT           main TCP port   (default 52200)\n' +
+    '  P2P_PORT       P2P UDP port    (default PORT+1)\n' +
+    '  OBSERVER_PORT  observer TCP    (default PORT+2)\n' +
+    '  DB_PATH        SQLite file db  (default: :memory:; file db seeds only when empty)\n' +
+    '  VERBOSE=1      per-packet debug logs (default: lifecycle/audit only)');
+  process.exit(0);
+}
+const PORT = Number(process.env.PORT ?? 52200);
+const P2P_PORT = Number(process.env.P2P_PORT ?? PORT + 1);
+const OBS_PORT = Number(process.env.OBSERVER_PORT ?? PORT + 2);
+
+const sessions = new Set<any>();
+const DB_PATH = process.env.DB_PATH ?? '';
+const alive = new AliveManager(sessions, (s) => (s as any).destroy(), (m) => info(`[alive] ${m}`));
+alive.start();
+
+// 觀戰通道（§11）：第二 TCP＋同握手；比賽 broadcast 鏡像成 9005 串流（r51）
+const observer = new ObserverHost(OBS_PORT, (m) => dbg(m));
+const roomMgr = new RoomManager((s, opcode, payload) => s.send(opcode, payload));
+// r64: 8499 比賽結束 → match_results（replay_blob = FSRE 容器；§13.4/schema v3 該表首次啟用）
+roomMgr.onMatchEnd = ({ roomKey, mode, a, b, frames }) => {
+  const id = store.recordMatchResult(roomKey, mode, a, b, frames);
+  info(`[store] match #${id} room=${roomKey} mode=${mode} ${a}:${b} frames=${frames.length}`);
+};
+roomMgr.onMatchFrame = (op, p) => observer.tapMatchFrame(op, p);
+const router = new Router().register(roomHandlers(roomMgr, sessions)).register(miscHandlers())
+  .register(tournamentHandlers((s) => roomMgr.metaOf(s).userName ?? ''));
+// r71 P0-1: store 模式顯示（DB_PATH 檔案 db / :memory:）＋P0-2 ALIVE touch 接線
+info(`[store] ${DB_PATH ? `file db: ${DB_PATH}` : ':memory: (set DB_PATH for persistence)'}`);
+router.onAliveTouch = (s2: any) => { if (s2._sessionId) store.touchSession(s2._sessionId); };
+
+
+const server = createServer((sock: Socket) => {
+  const session = new TcpSession(
+    (data) => sock.write(Buffer.from(data)),
+    () => sock.destroy(),
+    router.dispatch,
+    (m) => dbg(`[session ${sock.remoteAddress}:${sock.remotePort}] ${m}`),
+  );
+  (session as any).destroy = () => sock.destroy();
+  (session as any)._ip = sock.remoteAddress;
+  sessions.add(session);
+  sock.on('data', (buf: Buffer) => session.onData(new Uint8Array(buf)));
+  sock.on('error', () => {});
+  sock.on('close', () => {
+    sessions.delete(session);
+    dropAuthSession(session);                 // r61: 重連族註冊表解除（同帳二登 kick 用）
+    if ((session as any)._sessionId) store.closeSession((session as any)._sessionId);  // r71 P0-2
+    handleLeave(roomMgr, sessions, session);   // 斷線清房：解散或 kind3 + 房列表刷新
+  });
+  dbg(`[server] connection from ${sock.remoteAddress}:${sock.remotePort}`);
+}).listen(PORT, '0.0.0.0', () => info(`[server] MVP listening on 0.0.0.0:${PORT}`));
+
+// P2P UDP host（§10；item 17）：wire=[0xD1][inner]，20005 ALIVE＋轉發模板＋足球權威（ENet shim 待實機錄製）
+const p2p = new P2pHost(P2P_PORT);
+p2p.start();
+info(`[server] P2P UDP host on 0.0.0.0:${P2P_PORT}`);
+
+// 觀戰 TCP host（§11；r51）：同握手＋9000 族；比賽中 frames 鏡像 9005
+observer.start();
+info(`[server] Observer TCP host on 0.0.0.0:${OBS_PORT}`);
+
+// r71 P0-3: graceful shutdown——停 listener/alive、關 db（SIGTERM/SIGINT）
+function shutdown(): void {
+  info('[server] shutting down...');
+  try { alive.stop(); } catch { /* already stopped */ }
+  try { server.close(); } catch { /* not listening */ }
+  try { observer.stop(); } catch { /* noop */ }
+  try { p2p.stop(); } catch { /* noop */ }
+  try { store.close(); } catch { /* noop */ }
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
