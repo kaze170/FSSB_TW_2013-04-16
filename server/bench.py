@@ -13,12 +13,15 @@ Sections:
   4. relay:    4 P2P UDP peers; sender floods a 1022 relay op x500
                -> datagrams/sec at each receiving peer + loss rate
 Numbers are informational (single-process node --experimental-strip-types on
-this machine); the wire contract is unchanged — this is a capacity reference
-for 實機對接, not a gate.
+this machine); the wire contract is unchanged. `--check` (r122) turns the run
+into a REGRESSION GATE: perf bounds = r97/r109/r117 measured values with 2.5-4x
+margins（login p50<=200ms / echo p50<=5ms & >=500/s / db >=50/s）——寬鬆防回歸、
+不追尖峰負載（flaky 防線：verify 負載實錄後的邊界取捨）。
 """
 import os, socket, statistics, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECK = '--check' in sys.argv          # r122: 回歸閘模式（verify 內啟用；單跑可觀測報告）
 sys.path.insert(0, os.path.join(HERE, '..', 'reference'))
 from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa: E402
 
@@ -106,7 +109,7 @@ def inner(op, payload):
     body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
     return bytes([sum(body) & 0xFF]) + body
 
-def wait_port(port, timeout=15):
+def wait_port(port, timeout=45):   # r122: 15s 在負載尖峰不足（對齊 restart/fuzz 45s）
     end = time.time() + timeout
     while time.time() < end:
         try:
@@ -134,7 +137,8 @@ def main():
             times.append(time.time() - t0)
             c.close()
         times_ms = sorted(t * 1000 for t in times)
-        note(f'1. login x{N_LOGIN}: p50={times_ms[len(times_ms)//2]:.1f}ms '
+        login_p50 = times_ms[len(times_ms) // 2]
+        note(f'1. login x{N_LOGIN}: p50={login_p50:.1f}ms '
              f'max={times_ms[-1]:.1f}ms  rate={N_LOGIN / sum(times):.1f}/s')
 
         # ── 2. ALIVE RTT distribution ───────────────────────────────────────
@@ -159,9 +163,11 @@ def main():
                 rtt.append((time.perf_counter() - t0) * 1000)
         rtt.sort()
         check(len(rtt) >= N_RTT * 0.98, f'2. echo completion {len(rtt)}/{N_RTT}')
-        note(f'2. ALIVE RTT x{len(rtt)}: p50={rtt[len(rtt)//2]:.2f}ms '
+        rtt_p50 = rtt[len(rtt) // 2]
+        echo_rate = len(rtt) / (sum(rtt) / 1000)
+        note(f'2. ALIVE RTT x{len(rtt)}: p50={rtt_p50:.2f}ms '
              f'p95={rtt[int(len(rtt)*0.95)]:.2f}ms max={rtt[-1]:.2f}ms  '
-             f'echo={len(rtt) / (sum(rtt) / 1000):.0f}/s')
+             f'echo={echo_rate:.0f}/s')
         c.close()
 
         # ── 3. DB write throughput (6310 compose -> mails INSERT + 6314 push) ─
@@ -188,7 +194,8 @@ def main():
         n = con.execute('SELECT COUNT(*) FROM mails').fetchone()[0]
         con.close()
         check(n >= 4 + N_DB * 0.98, f'3. DB rows {n} >= {4 + int(N_DB * 0.98)} (seed 4 + writes)')
-        note(f'3. 6310 compose x{N_DB} in {dt:.2f}s -> {N_DB / dt:.0f}/s '
+        db_rate = N_DB / dt
+        note(f'3. 6310 compose x{N_DB} in {dt:.2f}s -> {db_rate:.0f}/s '
              f'(INSERT + 6314 push each; rows={n})')
         c.close()
         w.close()
@@ -237,6 +244,15 @@ def main():
         check(per >= N_RELAY * 0.9, f'4. relay fan-out delivery >=90% (min {per}/{N_RELAY})')
         for s in peers:
             s.close()
+
+        # ── 5. perf regression gate (r122; --check 才生效) ────────────────────
+        # 邊界 = r97/r109/r117 歷史實測 × 2.5-4x（防回歸不追尖峰——flaky 取捨）
+        if CHECK:
+            check(login_p50 <= 200, f'5. login p50 {login_p50:.1f}ms <= 200（實測參考 48ms）')
+            check(rtt_p50 <= 5, f'5. ALIVE p50 {rtt_p50:.2f}ms <= 5（實測參考 0.8-0.9ms）')
+            check(echo_rate >= 500, f'5. echo {echo_rate:.0f}/s >= 500（實測參考 1215-1429/s）')
+            check(db_rate >= 50, f'5. db {db_rate:.0f}/s >= 50（實測參考 132/s）')
+            note('PERF GATE ' + ('OK' if failures == 0 else f'{failures} FAIL'))
     finally:
         proc.terminate()
         try:

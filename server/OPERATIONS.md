@@ -97,7 +97,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 |---|---|---|---|
 | 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
 | soak 十三段 | `npm run soak` | ~7min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
-| bench | `npm run bench` | ~1min | 吞吐四段（login p50 / ALIVE RTT / 6310 / P2P relay） |
+| bench | `npm run bench` | ~1min | 吞吐四段；**`--check` = 回歸閘**（r122：login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s——歷史實測 ×2.5-4x，verify 內啟用） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
 | 一鍵總閘 | `npm run verify` | ~10min | 25 階段全電池（served_block 自動起停 server；bun/fuzz 段 retries=1） |
 
