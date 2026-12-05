@@ -36,6 +36,9 @@ export class Store {
   static open(path: string): Store {
     mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
+    // r124: busy_timeout 3s——SQLITE_BUSY 標準解（外部 reader/writer 瞬時競爭時
+    // 等待而非立即 throw；chaos 輪實證 match_results INSERT 可撞 BUSY 靜默失落）
+    db.exec('PRAGMA busy_timeout = 3000');
     const hasSchema = db.prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='servers'",
     ).get();

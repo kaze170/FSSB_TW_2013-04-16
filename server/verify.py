@@ -52,6 +52,7 @@ STAGES_SELF = [
     ('soak-p2p-deep', 'python3 soak-p2p-deep.py', 180),
     ('soak-mixed', 'python3 soak-mixed.py', 240),
     ('soak-chaos', 'python3 soak-chaos.py', 240, 1),
+    ('soak-bun', 'python3 soak-bun.py', 240),   # bun 缺失時自 SKIP rc0
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),

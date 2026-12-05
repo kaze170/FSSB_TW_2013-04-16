@@ -84,6 +84,7 @@ python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server�
 python3 soak-memory.py           # 資源 churn＋邊界 soak（~60s；自管 server——360 login churn／mail 滿盒 255＋溢位拒收＋hole reuse（r104 P0 永久回歸）／50 房 dissolve——RSS bounded＋sessions 全 closed）
 python3 soak-fuzz.py             # fuzz-lite 邊界 soak（~12s；自管 server——92 handler ×4 畸形 payload＋垃圾加密幀——server 存活＋賽後全比賽流無損；op 清單 import 自附錄 C 產生器零漂移）
 python3 soak-config.py           # config 矩陣煙囪（r114 起 spawn 前埠 free 探測——TIME_WAIT/遲釋暫態硬化）
+python3 soak-bun.py             # bun runtime soak（~17s；第二運行時負載——login x20／比賽全流／mail pair／P2P echo／SIGTERM exit 0／boot sweep under bun；bun 缺失自 SKIP）
 python3 soak-chaos.py            # chaos soak（~8s；混合負載下 SIGKILL→恢復完整性——boot sweep／accounts 穩定／mail rows==max 無半寫／in-flight 失落＝crash 語義／負載下 SIGTERM exit 0）
 python3 soak-mixed.py            # 並行混合負載 soak（~25s；五執行緒同打一台——churn×15／比賽×3／mail pair×10／observer 200 帧／P2P relay×250；跨域 DB 斷言 room_id 集合＋FSRE 200 帧＋seed 信永存語義）
 python3 soak-p2p-deep.py         # P2P deep soak（~45s；與 r94 soak-p2p.py 分立——relay 1022×60 依序 byte-exact／爆破 400→精確 240 滑動窗／football 6702-6705 live log 契約／真 30s sweep＋rejoin）
@@ -97,7 +98,7 @@ npm run soak                     # 十二段 soak 串跑（前段 alive/kick/p2p
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r123；26 階段 ~10 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x10（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r124；27 階段 ~10 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x10（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -108,7 +109,7 @@ npm run verify                   # 一鍵總閘（r123；26 階段 ~10 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r123）
+## 狀態（r124）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -366,6 +367,14 @@ npm run verify                   # 一鍵總閘（r123；26 階段 ~10 分——
   可能失落＝crash 語義——落庫面只須無半寫無洞，不須追平發送計數）**／match_results 無半寫／
   recovery login＋compose id 續接（17==16+1）；**負載下 SIGTERM exit 0**（r111 路徑實負載版）＋
   再啟 mail id 續接（28==27+1）。soak **十四段**／verify **26 階段** ALL GREEN（587s）。
+  r124 bun runtime＋SQLITE_BUSY 輪：**抓到真 bug**——比賽結束落庫（recordMatchResult）可撞
+  **SQLITE_BUSY 靜默失落**（8064 照發＝用戶看到比賽完成、記錄卻沒了；node/bun **雙運行時皆然**，
+  bun 負載 soak 首跑即現形）——修＝Store.open **`PRAGMA busy_timeout = 3000`**（SQLITE_BUSY 標準解：
+  外部 reader〔備份/監控〕瞬時競爭時等待而非丟失寫入）；**soak-bun.py NEW**（第二運行時負載 soak
+  ——login x20／比賽全流／mail pair／P2P echo／SIGTERM exit 0／boot sweep under bun＋file db
+  node:sqlite 路徑；bun 缺失自 SKIP rc0；B4 rows==1 斷言即本 bug 回歸釘）。soak **十五段**／
+  verify **27 階段** ALL GREEN。教訓：**新 runtime/新時序的 soak 價值＝挖出既有電池時序下隱藏的
+  併發缺陷**（靜態掃描永遠看不到這類 bug）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
