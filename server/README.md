@@ -87,7 +87,7 @@ python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo 
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
 npm run soak                     # 八段 soak 串跑（~5 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
-npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
+npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分——**bootstrap 自癒**（缺 node_modules/bun 自動 npm install 重裝，模擬重置實測 0.9s 復原）＋typecheck＋smoke node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x5（memory/fuzz 邊界回歸）＋verify.py 自起 server：live node/bun x2＋alive/p2p/kick soak）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -98,7 +98,7 @@ npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r107）
+## 狀態（r108）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -237,6 +237,10 @@ npm run verify                   # 一鍵總閘（r106；19 階段 ~7.3 分—�
   一天；#1+#3 同 pcap）＋每項「動作→fsdissect 命令→收案判準→回折位置」五段式；鐵律＝
   pcap 自連線建立前開錄（金鑰還原需 S2C 1497 16B，mid-stream 拒絕）；#6 結案判準＝
   fsre2pcap --db --row 落庫重播等價）。
+  r108 再盤點輪（root README 測試板計數訂正八支 soak／verify 20 階段；verify 補
+  **fsdissect 段**——reference/test_fsdissect.py 53 斷言入總閘（原僅 offline/live/soak，
+  參考工具鏈回歸缺席）；疑慮排查四項歸檔：write-after-destroy 已由 sock.on('error')
+  吞（非 bug）、SQL 全參數化、observer 兩路徑 try/catch 已護、fuzz 排除集複核合理）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

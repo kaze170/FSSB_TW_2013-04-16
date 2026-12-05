@@ -40,6 +40,7 @@ STAGES_SELF = [
     ('audit', 'python3 opnames/audit_docs.py', 60),
     ('bench', 'python3 bench.py', 120),
     ('replay', 'python3 e2e-replay.py', 120),
+    ('fsdissect', 'python3 ../reference/test_fsdissect.py', 120),
     ('soak-observer', 'python3 soak-observer.py', 120),
     ('soak-ghost', 'python3 soak-ghost.py', 120),
     ('soak-concurrency', 'python3 soak-concurrency.py', 180),
