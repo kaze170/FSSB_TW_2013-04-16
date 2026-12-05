@@ -29,7 +29,7 @@
 | # | 項目 | 現況 → 目標 |
 |---|---|---|
 | ~~12~~ | **重連完整流** ✅ r81 | TCP close 分流：比賽中成員＝ghost（detach 拆 session↔房、席位/ready/loaded 保留、**比賽繼續不 76**；grace `RECONNECT_GRACE_MS` 逾時 sweep→原離場語義）＋3001/3003 入口同名 rejoin（restore bundle＝join bundle＋8304/7071 arm＋gamesync unicast）；idle/loading/觀戰者語義不變。−19 觸發點＋真 client 重連 UI 留實機錄製（§9.1 r61） |
-| 13 | **P2P host 強化** | p2p.ts 忠實 relay → session 逾時清理、rate limit、房間繫結校驗（0xD1 wire 已定案） |
+| ~~13~~ | **P2P host 強化** ✅ r83 | `sweep(now)` peer 逾時清理（lastSeen>30s 移除；週期 timer unref＋注入時鐘測試）＋每-peer rate limit（1s 滑動窗 240/s 超額丟棄不除名）＋房間繫結校驗（bindRoom：sender 繫結 → relay 只達同 roomKey；未繫結＝全域舊行為）——零 wire 變更 |
 | 14 | **觀戰上傳落庫** | 9002/9004 記錄即棄 → 9004 串流寫 match_results（與 8499 落庫並存） |
 | 15 | **replay 回放器** | FSRE blob 只寫不讀 → decode→9005 序重播（觀戰端壓測/偵錯工具） |
 

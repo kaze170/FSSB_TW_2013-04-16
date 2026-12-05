@@ -7,6 +7,7 @@
 import { createSocket, type RemoteInfo } from 'node:dgram';
 import { InnerComposer, innerDecompose } from '../codec/inner.ts';
 import { dbg } from './log.ts';
+import { config } from '../config.ts';
 
 /** 轉發模板 opcode（讀→原樣重組→廣播；gate 11B6A68/11B696C） */
 // r49 faithful relay set (r48 leading reader-run analysis, §10.2): ONLY the
@@ -47,6 +48,11 @@ export class P2pHost {
   private socket: ReturnType<typeof createSocket>;
   private peers = new Map<string, P2PPeer>();
   private aliveCounter = 0;
+  /** r83 P2-13: 房間繫結（addr:port → roomKey）——繫結後 relay 只達同房 peer（未繫結 sender＝全域，舊行為） */
+  private peerRooms = new Map<string, number>();
+  /** r83: 每-peer 1s 滑動 rate 視窗 */
+  private rateWin = new Map<string, { start: number; count: number }>();
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
   readonly football: FootballState = {
     started: false, goalReqest: false, possessionSeq: 0,
     shotTimer: 0, goalVotes: 0, goalThreshold: 2, goalConfirmed: false,
@@ -59,13 +65,56 @@ export class P2pHost {
     this.socket.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
   }
 
-  start(): void { this.socket.bind(this.port); }
+  start(): void {
+    this.socket.bind(this.port);
+    // r83: peer 逾時清理週期（sweep 內 lastSeen 判定；unref 不阻 process 收尾）
+    this.sweepTimer = setInterval(() => this.sweep(), config.p2pPeerTimeoutMs / 3);
+    if (typeof this.sweepTimer.unref === 'function') this.sweepTimer.unref();
+  }
 
-  stop(): void { this.socket.close(); }
+  stop(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
+    this.socket.close();
+  }
 
   peerCount(): number { return this.peers.size; }
 
+  /** r83 P2-13: 逾時清理——lastSeen 超過 p2pPeerTimeoutMs 的 peer 移除（relay 名單縮）。
+   *  週期呼叫（start timer）＋公開供測試注入時鐘（AliveManager.tick 慣例）。 */
+  sweep(now: number = Date.now()): void {
+    for (const [k, p] of this.peers) {
+      if (now - p.lastSeen > config.p2pPeerTimeoutMs) {
+        this.peers.delete(k);
+        this.rateWin.delete(k);
+        this.log(`peer timeout ${k} (total ${this.peers.size})`);
+      }
+    }
+  }
+
+  /** r83 P2-13: 房間繫結——繫結後該 peer 的 relay 只達同 roomKey peer（ALIVE unicast 不受影響）。 */
+  bindRoom(addr: string, port: number, roomKey: number): void {
+    this.peerRooms.set(this.key(addr, port), roomKey);
+  }
+
+  unbindRoom(addr: string, port: number): void {
+    this.peerRooms.delete(this.key(addr, port));
+  }
+
   private key(addr: string, port: number): string { return `${addr}:${port}`; }
+
+  /** r83: 每-peer 滑動視窗 rate 閘（1s 內超過 p2pRateLimitPerSec → 丟棄，peer 不除名）。 */
+  private allowRate(k: string): boolean {
+    const now = Date.now();
+    const w = this.rateWin.get(k);
+    if (!w || now - w.start >= 1000) {
+      this.rateWin.set(k, { start: now, count: 1 });
+      return true;
+    }
+    if (w.count >= config.p2pRateLimitPerSec) return false;
+    w.count++;
+    return true;
+  }
 
   private onDatagram(buf: Uint8Array, rinfo: RemoteInfo): void {
     // wire: [0xD1][inner]（r53 定案：0xD2 為接收端保留變體、client 無發送點；0xD3/0xD4 不存在——
@@ -79,6 +128,7 @@ export class P2pHost {
       this.log(`peer join ${k} (total ${this.peers.size})`);
     }
     this.peers.get(k)!.lastSeen = Date.now();
+    if (!this.allowRate(k)) { this.log(`rate limited ${k} (>${config.p2pRateLimitPerSec}/s)`); return; }
     this.dispatch(dec.packetNum, dec.payload, rinfo);
   }
 
@@ -144,11 +194,15 @@ export class P2pHost {
     this.log(`unhandled op=${op} (${payload.length}B)`);
   }
 
-  /** 轉發模板：原樣重組（inner 重封包＋0xD1 tag）→ 廣播給其他 peer */
+  /** 轉發模板：原樣重組（inner 重封包＋0xD1 tag）→ 廣播給其他 peer。
+   *  r83 房間繫結：sender 已繫結 → 只達同 roomKey peer；未繫結 → 全域（舊行為）。 */
   private relay(op: number, payload: Uint8Array, from: RemoteInfo): void {
     const wire = tagged(composeInner(op, payload));
+    const fromKey = this.key(from.address, from.port);
+    const room = this.peerRooms.get(fromKey);
     for (const [k, peer] of this.peers) {
-      if (k === this.key(from.address, from.port)) continue;
+      if (k === fromKey) continue;
+      if (room !== undefined && this.peerRooms.get(k) !== room) continue;   // r83: 同房校驗
       this.socket.send(wire, peer.port, peer.addr);
     }
   }

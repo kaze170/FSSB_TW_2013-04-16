@@ -27,4 +27,8 @@ export const config = {
   ringCap: 100,
   /** 比賽幀錄製／觀戰 replay buffer cap（r64/r51 同值） */
   recordCap: 1000,
+  /** r83 P2-13: P2P peer 逾時（ms）——lastSeen 超過即 sweep 移除（client ALIVE 週期 20s） */
+  p2pPeerTimeoutMs: 30_000,
+  /** r83 P2-13: P2P 每-peer datagram 上限（/s；1s 滑動窗，超過丟棄不除名） */
+  p2pRateLimitPerSec: 240,
 };

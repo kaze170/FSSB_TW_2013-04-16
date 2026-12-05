@@ -81,7 +81,7 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r81）
+## 狀態（r83）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -124,7 +124,10 @@ npm run soak                     # 上兩者串跑（~3 分鐘總入口）
   ——auth·anticheat 50ms、ring 100×3、record/observer 1000×2 全收斂）；handlers 拆分 lobby.ts
   690→412 行：roomView.ts（view/bundle 層 241 行：sendGameSync/To·ensureLobbyEntry·join/refresh/
   leave 廣播·8006/7019/6077/5555/6135 builders）＋rejoin.ts（70 行）——單向依賴無循環、
-  測試 import 同步；typecheck 0＋smoke 14×2＋live 228×2 冪等＋soak ×2 全綠）。
+  測試 import 同步；typecheck 0＋smoke 14×2＋live 228×2 冪等＋soak ×2 全綠）；
+  r83 P2P host 強化 P2-13（p2p.ts：sweep peer 逾時清理 lastSeen>30s＋每-peer 1s 滑動窗
+  rate limit 240/s 超額丟棄＋bindRoom 房間繫結 relay 校驗（sender 繫結→只達同房；未繫結＝
+  全域舊行為）——零 wire 變更，test-p2p §8）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

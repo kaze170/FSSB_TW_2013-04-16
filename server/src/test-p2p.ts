@@ -3,6 +3,7 @@
 import { createSocket, type RemoteInfo } from 'node:dgram';
 import { InnerComposer, innerDecompose } from './codec/inner.ts';
 import { P2pHost, build20005Reply, P2P_RELAY_OPS, P2P_TRANSLATE_OPS } from './net/p2p.ts';
+import { config } from './config.ts';
 
 let failures = 0;
 function assert(cond: unknown, msg: string): void {
@@ -183,6 +184,52 @@ async function main(): Promise<void> {
     A.sendTo(port, 20005, new Uint8Array([0x33, 0x33, 0x33, 0x33]));
     await tick(50);
     assert(A.got.some((x) => x.op === 20005), 'host alive after non-0xD1 datagrams');
+  }
+
+  // 8. r83 P2-13 強化：rate limit／peer 逾時 sweep／房間繫結校驗（server 內部，零 wire 變更）
+  {
+    // 8.1 rate limit：300 發快速連發（>240/s）→ 超額丟棄（B 收到 < 300、且 host 仍活）
+    const beforeB = B.got.filter((x) => x.op === 1022).length;
+    for (let i = 0; i < 300; i++) A.sendTo(port, 1022, new Uint8Array(28));
+    await tick(200);
+    const relayed = B.got.filter((x) => x.op === 1022).length - beforeB;
+    assert(relayed < 300 && relayed > 0, `8.1 rate limit caps relay (${relayed}/300)`);
+    A.sendTo(port, 20005, new Uint8Array([0x55, 0x55, 0x55, 0x55]));
+    await tick(50);
+    assert(A.got.some((x) => x.op === 20005), '8.1 host alive after rate limit (peer not evicted)');
+    // 8.2 逾時 sweep：注入時鐘（+timeout）→ peers 全數移除 → relay 無收件人；再 20005 重新註冊
+    h.sweep(Date.now() + config.p2pPeerTimeoutMs + 1000);
+    assert(h.peerCount() === 0, `8.2 sweep evicts stale peers (${h.peerCount()})`);
+    const beforeB2 = B.got.length;
+    A.sendTo(port, 1022, new Uint8Array(28));
+    await tick(50);
+    assert(B.got.length === beforeB2, '8.2 no relay after sweep (no peers)');
+    A.sendTo(port, 20005, new Uint8Array([0x66, 0x66, 0x66, 0x66]));
+    B.sendTo(port, 20005, new Uint8Array([0x77, 0x77, 0x77, 0x77]));
+    await tick(50);
+    assert(h.peerCount() === 2, '8.2 peers re-register on datagram');
+    // 8.3 房間繫結校驗：A/B 繫結 room 1、C 未繫結 → A relay 只達 B；C 繫結 room 2 亦收不到
+    const C = new P2pClient();
+    await C.bind();
+    C.sendTo(port, 20005, new Uint8Array([0x88, 0x88, 0x88, 0x88]));
+    await tick(50);
+    h.bindRoom('127.0.0.1', A.port, 1);
+    h.bindRoom('127.0.0.1', B.port, 1);
+    const b1022 = () => B.got.filter((x) => x.op === 1022).length;
+    const beforeB3 = b1022(); const beforeC = C.got.length;
+    A.sendTo(port, 1022, new Uint8Array(28));
+    await tick(50);
+    assert(b1022() > beforeB3, '8.3 same-room peer receives');
+    assert(C.got.length === beforeC, '8.3 unbound peer excluded (room check)');
+    h.bindRoom('127.0.0.1', C.port, 2);
+    A.sendTo(port, 1022, new Uint8Array(28));
+    await tick(50);
+    assert(C.got.length === beforeC, '8.3 other-room peer excluded');
+    h.unbindRoom('127.0.0.1', A.port);
+    A.sendTo(port, 1022, new Uint8Array(28));
+    await tick(50);
+    assert(C.got.length > beforeC, '8.3 unbound sender = legacy global relay');
+    C.close();
   }
 
   A.close(); B.close(); h.stop();
