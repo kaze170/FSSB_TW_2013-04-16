@@ -224,6 +224,63 @@ try:
 except SystemExit:
     check(True, 'mid-stream capture rejected with guidance')
 
+# ── 5.5 r89: P2P UDP dissection (§10 [0xD1][inner]) ──────────────────────────
+def udp_packet(c2s_dir, data, ts):
+    src, sport = ('10.0.0.1', 51999) if c2s_dir else ('10.0.0.2', 52201)
+    dst, dport = ('10.0.0.2', 52201) if c2s_dir else ('10.0.0.1', 51999)
+    udp = struct.pack('!HHHH', sport, dport, 8 + len(data), 0) + data
+    ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), 1, 0, 64, 17, 0,
+                     socket.inet_aton(src), socket.inet_aton(dst))
+    ip = ip[:10] + struct.pack('!H', ip_checksum(ip)) + ip[12:]
+    eth = b'\x00\x11\x22\x33\x44\x55' + b'\x66\x77\x88\x99\xaa\xbb' + struct.pack('!H', 0x0800)
+    return ts, eth + ip + udp
+
+def fs_inner(op, payload):
+    body = op.to_bytes(2, 'little') + len(payload).to_bytes(2, 'little') + payload
+    return bytes([sum(body) & 0xFF]) + body
+
+p2p_pcap = os.path.join(tmp, 'p2p.pcap')
+d_client = b'\xD1' + fs_inner(20005, struct.pack('<I', 77))                # ALIVE [u32 peerVal]
+d_host = b'\xD1' + fs_inner(20005, struct.pack('<2I', 3, 77))              # [u32 counter][u32 peerVal]
+d_relay = b'\xD1' + fs_inner(1022, struct.pack('<4I3f', 9, 8, 7, 6, 1.0, 2.0, 3.0))
+d_reserved = b'\xD2' + fs_inner(1022, b'\x00' * 20)                        # r53 receive-only variant
+d_bad = b'\xD1' + bytes([fs_inner(1022, b'')[0] ^ 0xFF]) + fs_inner(1022, b'')[1:]
+write_pcap(p2p_pcap, [udp_packet(True, d_client, 3.0), udp_packet(False, d_host, 3.01),
+                      udp_packet(True, d_relay, 3.02), udp_packet(True, d_reserved, 3.03),
+                      udp_packet(True, d_bad, 3.04)])
+_, pkts_p = fsdissect.parse_pcap(p2p_pcap)
+udp_segs = fsdissect.udp_payloads(1, pkts_p)
+check(len(udp_segs) == 5, f'UDP datagrams parsed (got {len(udp_segs)})')
+precs = fsdissect.dissect_p2p(udp_segs)
+kinds = [r['kind'] for r in precs]
+check(kinds == ['P2P', 'P2P', 'P2P', 'RESERVED-TAG', 'P2P'],
+      f'p2p kinds {kinds} (0xD2 reserved, 0xD1 inner)')
+check(precs[0]['fields'] == {'peerVal': 77} and precs[0]['op'] == 20005,
+      '20005 C→S [u32 peerVal]')
+check(precs[1]['fields'] == {'counter': 3, 'peerVal': 77},
+      '20005 reply [u32 counter][u32 peerVal]')
+check(precs[2]['fields'] == {'f0': 9, 'f1': 8, 'f2': 7, 'f3': 6,
+                             'f4': 1.0, 'f5': 2.0, 'f6': 3.0},
+      f'1022 position relay via P2P DSL table (got {precs[2]["fields"]})')
+check(precs[4]['ok'] is False, 'bad inner checksum flagged')
+psum = fsdissect.p2p_summary(precs)
+check(psum['ops'].get('20005') == 2 and psum['ops'].get('1022') == 2
+      and psum['ops'].get('RESERVED-TAG') == 1 and psum['badChecksum'] == 1
+      and len(psum['peers']) == 2,
+      f'p2p stats (ops={psum["ops"]}, peers={len(psum["peers"])})')
+p_j = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), p2p_pcap,
+                      '--p2p', '--json'], capture_output=True, text=True)
+pj = json.loads(p_j.stdout)
+check(pj['mode'] == 'p2p-udp' and pj['stats']['datagrams'] == 5 and
+      pj['stats']['badChecksum'] == 1, 'CLI --p2p --json: mode + stats')
+check(any(r['kind'] == 'P2P' and r['op'] == 20005 and
+          r['fields'] == {'counter': 3, 'peerVal': 77} for r in pj['records']),
+      'CLI --p2p: per-datagram records')
+p_t = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), p2p_pcap,
+                      '--list-flows'], capture_output=True, text=True)
+check('udp' in p_t.stdout and 'tcp' not in p_t.stdout.splitlines()[0],
+      f'--list-flows marks udp flows')
+
 # ── 6. CLI end-to-end (--json) ───────────────────────────────────────────────
 p = subprocess.run([sys.executable, os.path.join(HERE, 'fsdissect.py'), pcap, '--json'],
                    capture_output=True, text=True)

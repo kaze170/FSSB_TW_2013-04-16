@@ -58,8 +58,9 @@ def parse_pcap(path):
         off += incl
     return linktype, pkts
 
-def tcp_payloads(linktype, pkts):
-    """returns [(ts, src, sport, dst, dport, seq, payload)] for TCP data segments."""
+def l3_payloads(linktype, pkts, proto, min_l4):
+    """shared L2/L3 walk → [(ts, src, dst, l4_bytes)] for the given IP protocol
+    (min_l4 = smallest L4 header: 20 for TCP, 8 for UDP)."""
     out = []
     for ts, frame in pkts:
         if linktype == 1:                       # Ethernet (+ optional 802.1Q)
@@ -78,20 +79,39 @@ def tcp_payloads(linktype, pkts):
         if ethertype != 0x0800 or len(frame) < l3 + 20:
             continue
         ip = frame[l3:]
-        if ip[0] >> 4 != 4 or ip[9] != 6:       # IPv4 TCP only
+        if ip[0] >> 4 != 4 or ip[9] != proto:   # IPv4, requested protocol
             continue
         ihl = (ip[0] & 0x0F) * 4
-        if len(ip) < ihl + 20:
+        if len(ip) < ihl + min_l4:
             continue
-        src = '.'.join(map(str, ip[12:16]))
-        dst = '.'.join(map(str, ip[16:20]))
-        tcp = ip[ihl:]
+        out.append((ts, '.'.join(map(str, ip[12:16])), '.'.join(map(str, ip[16:20])),
+                    ip[ihl:]))
+    return out
+
+def tcp_payloads(linktype, pkts):
+    """returns [(ts, src, sport, dst, dport, seq, payload)] for TCP data segments."""
+    out = []
+    for ts, src, dst, ip in l3_payloads(linktype, pkts, 6, 20):
+        tcp = ip
         sport, dport = int.from_bytes(tcp[0:2], 'big'), int.from_bytes(tcp[2:4], 'big')
         seq = int.from_bytes(tcp[4:8], 'big')
         doff = (tcp[12] >> 4) * 4
         payload = tcp[doff:]
         if payload:
             out.append((ts, src, sport, dst, dport, seq, payload))
+    return out
+
+def udp_payloads(linktype, pkts):
+    """returns [(ts, src, sport, dst, dport, payload)] for UDP datagrams (r89)."""
+    out = []
+    for ts, src, dst, ip in l3_payloads(linktype, pkts, 17, 8):
+        if len(ip) < 8:
+            continue
+        sport, dport = int.from_bytes(ip[0:2], 'big'), int.from_bytes(ip[2:4], 'big')
+        ulen = int.from_bytes(ip[4:6], 'big')
+        payload = ip[8:ulen] if 8 <= ulen <= len(ip) else ip[8:]
+        if payload:
+            out.append((ts, src, sport, dst, dport, payload))
     return out
 
 def reassemble(segments):
@@ -424,6 +444,76 @@ def dissect_connection(c2s, s2c, opreg, want_ops=None, limit=0, hexdump=False):
                      'SKEY_XOR': SKEY_XOR, 'CKEY_XOR': CKEY_XOR},
             'frames': frames, 'stats': hist}
 
+# ── P2P UDP dissection (r89, §10) ────────────────────────────────────────────
+
+# §10.2 P2P 轉發欄位表（host 轉發模板；與 TCP 遊戲層略有差異——1000/1016 多欄）
+P2P_DSL = {
+    1000: '[u32][str][u32×3]', 1001: '[u32×3][f32×3]', 1003: '[u32×4][f32×6]',
+    1015: '[u32×3][f32×2]', 1016: '[u32×4][f32×3][str][u32]',
+    1021: '[u32×4][f32×5]', 1022: '[u32×4][f32×3]', 1023: '[u32×3][f32×3]',
+}
+
+def inner_decompose(d):
+    """§6 inner packet: [u8 checksum][u16 op][u16 len][payload] → (op, payload, ok)."""
+    if len(d) < 5:
+        return None
+    inlen = int.from_bytes(d[3:5], 'little')
+    if 5 + inlen > len(d):
+        return None
+    op = int.from_bytes(d[1:3], 'little')
+    ok = d[0] == sum(d[1:5 + inlen]) & 0xFF
+    return op, d[5:5 + inlen], ok
+
+def dissect_p2p(datagrams):
+    """§10 UDP flow → per-datagram records. Wire = [0xD1][§6 inner] (r53:
+    0xD2 receive-only variant, 0xD3/0xD4 nonexistent; bad checksum ignored)."""
+    recs = []
+    for ts, src, sport, dst, dport, buf in datagrams:
+        rec = {'ts': ts, 'src': src, 'sport': sport, 'dst': dst, 'dport': dport,
+               'len': len(buf), 'kind': '', 'op': None, 'payload': b'', 'ok': True}
+        if buf and buf[0] == 0xD1:
+            dec = inner_decompose(buf[1:])
+            if dec:
+                op, payload, ok = dec
+                rec.update(kind='P2P', op=op, payload=payload, ok=ok)
+            else:
+                rec.update(kind='BAD-INNER')
+        elif buf and buf[0] == 0xD2:
+            rec.update(kind='RESERVED-TAG')      # r53: receive-only variant
+        elif buf and buf[0] == 0xD3:
+            rec.update(kind='RESERVED-TAG')      # r53: nonexistent (corrupt/foreign)
+        else:
+            rec.update(kind='UNKNOWN-TAG')
+        if rec['kind'] == 'P2P' and rec['ok']:
+            if rec['op'] == 20005:               # ALIVE [u32 peerVal] → [u32 counter][u32 peerVal]
+                p = rec['payload']
+                d = {'peerVal': int.from_bytes(p[0:4], 'little')} if p[:1] and len(p) == 4 else {}
+                if len(p) == 8:
+                    d = {'counter': int.from_bytes(p[0:4], 'little'),
+                         'peerVal': int.from_bytes(p[4:8], 'little')}
+                rec['fields'] = d or None
+            else:
+                spec = P2P_DSL.get(rec['op'], DSL_LAYOUTS.get(rec['op']))
+                rec['fields'] = decode_dsl(spec, rec['payload']) if spec else None
+        recs.append(rec)
+    return recs
+
+def p2p_summary(recs):
+    hist, peers, bad = {}, set(), 0
+    for r in recs:
+        if r['kind'] == 'P2P':
+            peers.add((r['src'], r['sport']))
+            peers.add((r['dst'], r['dport']))
+            if not r['ok']:
+                bad += 1
+            if r['op'] is not None:
+                hist[str(r['op'])] = hist.get(str(r['op']), 0) + 1
+        else:
+            hist[r['kind']] = hist.get(r['kind'], 0) + 1
+    return {'ops': hist, 'peers': sorted(f'{a}:{p}' for a, p in peers),
+            'badChecksum': bad,
+            'datagrams': sum(hist.values())}
+
 # ── flow grouping / CLI ──────────────────────────────────────────────────────
 
 def pair_connections(segs):
@@ -453,15 +543,64 @@ def main():
     ap.add_argument('--hex', action='store_true', help='payload hex (first 96B)')
     ap.add_argument('--json', action='store_true', help='JSON output')
     ap.add_argument('--list-flows', action='store_true')
+    ap.add_argument('--p2p', action='store_true',
+                    help='P2P UDP dissection (§10 [0xD1][inner] datagrams)')
     a = ap.parse_args()
 
     linktype, pkts = parse_pcap(a.pcap)
     segs = tcp_payloads(linktype, pkts)
     conns = pair_connections(segs)
+    udps = udp_payloads(linktype, pkts)
+    udp_flows = {}
+    for d in udps:
+        udp_flows.setdefault(tuple(sorted([(d[1], d[2]), (d[3], d[4])])), []).append(d)
     if a.list_flows:
         for key, conn in sorted(conns.items(), key=lambda kv: -sum(len(s[6]) for s in kv[1])):
-            print(f'{flow_str(*key)}  segs={len(conn)}  '
+            print(f'{flow_str(*key)}  tcp  segs={len(conn)}  '
                   f'payload={sum(len(s[6]) for s in conn)}B')
+        for key, dgs in sorted(udp_flows.items(), key=lambda kv: -sum(len(d[5]) for d in kv[1])):
+            print(f'{flow_str(*key)}  udp  dgrams={len(dgs)}  '
+                  f'payload={sum(len(d[5]) for d in dgs)}B')
+        return
+    if a.p2p:
+        if a.flow:
+            ips, ports = a.flow.replace('-', ' ').split()
+            ip1, p1 = ips.rsplit(':', 1)
+            ip2, p2 = ports.rsplit(':', 1)
+            want = tuple(sorted([(ip1, int(p1)), (ip2, int(p2))]))
+            dgs = udp_flows.get(want)
+            if not dgs:
+                raise SystemExit(f'udp flow {a.flow} not found (try --list-flows)')
+        else:
+            dgs = max(udp_flows.values(), key=lambda d: sum(len(x[5]) for x in d)) \
+                if udp_flows else None
+            if not dgs:
+                raise SystemExit('no UDP datagrams in capture (P2P needs UDP)')
+        recs = dissect_p2p(dgs)
+        summ = p2p_summary(recs)
+        result = {'flow': flow_str(*max((((x[1], x[2]), (x[3], x[4])) for x in dgs),
+                    key=lambda e: str(e))), 'mode': 'p2p-udp',
+                  'records': recs, 'stats': summ}
+        if a.json:
+            print(json.dumps(result, ensure_ascii=False, default=str))
+            return
+        print(f'p2p udp flow {result["flow"]}  datagrams={len(recs)}  '
+              f'peers={len(summ["peers"])}')
+        print('─' * 72)
+        for i, r in enumerate(recs):
+            ts = f'{r["ts"]:.6f}' if r['ts'] else '        -        '
+            op = f'{r["op"]:5d}' if r['op'] is not None else '  ?? '
+            line = (f'#{i:<4} {ts} {r["src"]}:{r["sport"]}>{r["dst"]}:{r["dport"]} '
+                    f'op={op} {r["kind"]} len={r["len"]}')
+            if not r['ok']:
+                line += ' BAD-CKSUM'
+            print(line)
+            if r.get('fields'):
+                print('      ' + json.dumps(r['fields'], ensure_ascii=False))
+        print('ops: ' + '  '.join(f'{k}×{n}' for k, n in
+              sorted(summ['ops'].items(), key=lambda kv: (-kv[1], kv[0]))))
+        if summ['badChecksum']:
+            print(f'⚠ {summ["badChecksum"]} datagram(s) with bad inner checksum')
         return
     if a.flow:
         ips, ports = a.flow.replace('-', ' ').split()
