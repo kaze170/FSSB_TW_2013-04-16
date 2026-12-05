@@ -20,7 +20,8 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
               parity; bun missing -> SKIP, not FAIL)
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
-failure. Total ~8 min with bun, ~7 min without.
+failure (a failing stage's output tail is printed for diagnosis; the per-stage
+timeout is enforced). Total ~8 min with bun, ~7 min without.
 """
 import os
 import socket
@@ -77,23 +78,41 @@ results = []
 
 def run_stage(name, cmd, timeout, retries=0):
     """r109: retries=1 for bun-served stages — historically transient single
-    FAILs under machine load (lesson r85/r109); retry once before declaring."""
+    FAILs under machine load (lesson r85/r109); retry once before declaring.
+    r126: stage timeout now ENFORCED (was decorative — a hung stage would hang
+    verify forever; TimeoutExpired -> rc 124) and on FAIL the stage's output
+    tail is printed (r126 soak-restart opaque double-FAIL lesson: DEVNULL left
+    nothing to diagnose)."""
     t0 = time.time()
     attempt = 0
     while True:
         print(f'=== {name} START' + (f' (retry {attempt})' if attempt else ''),
               flush=True)
-        r = subprocess.run(cmd, shell=True, cwd=SERVER,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-        if r.returncode == 0 or attempt >= retries:
+        rc, out = 124, ''
+        try:
+            r = subprocess.run(cmd, shell=True, cwd=SERVER,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors='replace', timeout=timeout)
+            rc, out = r.returncode, r.stdout or ''
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout or ''
+            if isinstance(out, bytes):
+                out = out.decode(errors='replace')
+            print(f'=== {name} TIMEOUT after {timeout}s', flush=True)
+        if rc == 0 or attempt >= retries:
             break
         attempt += 1
     dt = time.time() - t0
-    ok = r.returncode == 0
+    ok = rc == 0
     results.append((name, ok, dt))
     if not ok:
         failures.append(name)
-    print(f'=== {name} {"OK" if ok else "FAIL"} {dt:.1f}s (rc={r.returncode})', flush=True)
+        lines = (out or '').splitlines()
+        if lines:
+            print(f'--- {name} output tail ---', flush=True)
+            for l in lines[-30:]:
+                print(f'  | {l}', flush=True)
+    print(f'=== {name} {"OK" if ok else "FAIL"} {dt:.1f}s (rc={rc})', flush=True)
     return ok
 
 
