@@ -79,9 +79,11 @@ python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 �
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
 python3 soak-observer.py         # 觀戰 flood soak（~15s；自管 server——9004×1200 上傳→cap 1000 shift→close flush→file DB/parse_fsre 實證）
 python3 soak-ghost.py            # ghost grace soak（~20s；自管 server RECONNECT_GRACE_MS=3000——grace 內 rejoin restore＋grace 後 sweep [76,6017,3002]）
+python3 soak-concurrency.py      # 併發正確性 soak（~30s；自管 server——16 並發 login／環形互寄 cross-talk 隔離／4 並行房間比賽流＋isolation）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；自管 server——login x50／ALIVE RTT x500／6310 compose x200＋6314 push／P2P relay fan-out x500）
-npm run soak                     # 五段 soak 串跑（~4.5 分鐘總入口）
+npm run soak                     # 六段 soak 串跑（~4 分鐘總入口；前段 alive/kick/p2p 為外接 server 型——先 npm start）
+npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -92,7 +94,7 @@ npm run soak                     # 五段 soak 串跑（~4.5 分鐘總入口）
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r97）
+## 狀態（r98）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -172,6 +174,15 @@ npm run soak                     # 五段 soak 串跑（~4.5 分鐘總入口）
   不讀 socket→push 計 0 假象；server 6314 送達經 raw pump 實證無 bug〕＋6310 char15
   等寬 slice〔原 p[1:4] 變長 43→46〕＋relay 送出節流 200/s＜r83 cap 240/s＋peer
   SO_RCVBUF 4MB〔kernel rcvbuf skb truesize ~768B→~277 個即丟＝先前 45% loss 假象〕）。
+  r98 併發正確性 soak（soak-concurrency.py 自管 server：A 16 並發 login+entry；B 環形互寄
+  x16——每位收件人**恰收 1 封 6314** 41B＋6307 開信 6306 id+content 全對（cross-talk 隔離）；
+  C 4 房×4 人循序 setup——create/join 的 broadcastRoomList 對**所有 _lobbyEntered（終身旗標）
+  session 逐房發 3002**（create 束尾＝已建房數×3002、join 束＝4010+6017×N+6030,6199,6110+
+  N房×3002、own key＝最後一筆）；D 4 並行比賽——6022→6301 roster（169B、[0]=N=4）→19 帧
+  playing bundle→8499→8064×4、per-socket 僅 own-room 8304（isolation）；E match_results rows=4
+  room_id 集合==roomKeys＋server 存活＋賽後 fresh login；2 連綠。客端教訓：compose/8499
+  payload 又踩短字串進寬 slice 的 bytearray shrink bug（ljust 修）——與 r97 bench p[1:4]
+  同類；6301 [0]=N 非 kind）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
