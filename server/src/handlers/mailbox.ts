@@ -171,6 +171,7 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
       const len = p[37] | (p[38] << 8);
       const text = new TextDecoder().decode(p.subarray(39, Math.min(39 + len, p.length)));
       const id = store.insertMail(me, title, text, to || undefined);
+      if (id === -1) { log(s, `6310 compose rejected user="${me}" — mails box full (255) (r104)`); return; }
       log(s, `6310 compose id=${id} from="${me}" to="${to}" title="${title}" ${text.length}ch`);
       const peer = to ? onlineSession(to) : undefined;
       if (peer) {

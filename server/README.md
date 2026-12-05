@@ -97,7 +97,7 @@ npm run verify                   # 一鍵總閘（r103；18 階段 ~7.3 分—�
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r103）
+## 狀態（r104）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -213,6 +213,12 @@ npm run verify                   # 一鍵總閘（r103；18 階段 ~7.3 分—�
   缺→npm install、bun 缺→npm i -g bun、仍壞才 FAIL——模擬重置實測 **0.9s 自癒**；
   e2e-replay.py 加 SERVER_RUNTIME env（node 預設／bun）→**replay:bun 全鏈綠 3.6s**；
   verify 18 階段總 435s VERIFY ALL GREEN）。
+  r104 總盤點輪＋P0 修復（程式化交叉確認 9 項全綠——handlers 97/sent 71 產生器自計數、
+  C.2 755、MD 路徑 9/9、TOC/smoke/soak/附錄 C 冪等）；**抓到並修復 P0**：insertMail
+  MAX+1 回繞 1 撞 PK→UNIQUE 例外沿無守衛 router 直上 uncaughtException——255 滿盒
+  6310 實證 server 崩潰；修＝id 取 1..255 最小空位（滿盒 -1 拒收）＋router.dispatch
+  try/catch（handler 例外不殺 process）；test-store/test-misc 回歸＋崩潰情境復測存活
+  ＋verify 18 階段綠；§14 決策表歷史缺號 row 90/104 標註不重排）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

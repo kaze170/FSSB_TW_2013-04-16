@@ -169,10 +169,18 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
-  /** r75 P1-7：寫信落庫（6310 發送）；id＝MAX+1（u8 溢出回繞 1）。回傳新信 id。 */
+  /** r75 P1-7：寫信落庫（6310 發送）；id＝MIN(1..255 未用)（u8 載體；r104 修：原 MAX+1
+   *  回繞 1 會撞 PK → UNIQUE 例外沿無守衛 router 直上 uncaughtException＝**server 崩潰**，
+   *  滿盒（255 封）實證）。全滿 → 回 -1（6310 handler 記 log 不通知）。 */
   insertMail(from: string, title: string, text: string, to?: string): number {
-    const max = this.db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM mails').get() as any;
-    const id = Number(max.n) >= 255 ? 1 : Number(max.n) + 1;
+    const used = new Set(
+      (this.db.prepare('SELECT id FROM mails').all() as any[]).map((r) => Number(r.id)),
+    );
+    let id = -1;
+    for (let i = 1; i <= 255; i++) {
+      if (!used.has(i)) { id = i; break; }
+    }
+    if (id === -1) return -1;                       // 255 封全在：box full
     this.db.prepare(
       'INSERT INTO mails(id, kind, sender, title, body, recipient, received_at) VALUES (?, 0, ?, ?, ?, ?, ?)',
     ).run(id, from, title, text, to ?? null, Date.now());

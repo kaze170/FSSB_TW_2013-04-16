@@ -38,4 +38,14 @@ A.sendRaw(8432, new Uint8Array(8));
 A.sendRaw(8433, Uint8Array.of(2, 0, 0, 0));
 assert(A.got.length === 0, `misc handlers send no frames (got ${A.got.length})`);
 
+// r104: router.dispatch 守衛——handler 例外不得殺 process（滿盒 mails UNIQUE 實證路徑）
+{
+  const r2 = new Router();
+  r2.on(999, () => { throw new Error('boom'); });
+  const fake = { send: () => {} } as any;
+  r2.dispatch(999, new Uint8Array(0), fake);   // must not throw
+  r2.dispatch(12345, new Uint8Array(4), fake); // unknown op -> dbg only
+  assert(true, 'router: throwing handler contained (no process kill)');
+}
+
 finish('MISC');

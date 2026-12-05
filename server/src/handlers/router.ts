@@ -34,7 +34,16 @@ export class Router {
   }
   dispatch: PacketHandler = (opcode, payload, session) => {
     const h = this.handlers.get(opcode);
-    if (h) { h(opcode, payload, session); return; }
+    if (h) {
+      // r104: handler throw must never kill the process (mails 滿盒 UNIQUE 例外
+      // 實證沿此路徑直上 uncaughtException) — log and keep the session alive.
+      try {
+        h(opcode, payload, session);
+      } catch (e) {
+        console.error(`[router] handler ${opcode} threw:`, e);
+      }
+      return;
+    }
     dbg(`[router] opcode ${opcode} (0x${opcode.toString(16)}) ${payload.length}B ${hex(payload)} — no handler (MVP TODO)`);
   };
 }

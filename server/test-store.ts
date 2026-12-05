@@ -122,6 +122,21 @@ function main(): void {
   assert(rr.length === 2 && rr[0].op === 8064 && rr[1].wsaErr === 0, 'err_reports persisted across reopen');
   fdb3.close();
 
+  // r104: insertMail id = smallest free in 1..255 (u8 載體) — hole reuse；滿盒 → -1
+  // （舊 MAX+1 回繞 1 會撞 PK → UNIQUE 例外＝server 崩潰向量，r104 實證後修）
+  const mdb = Store.openInMemory();
+  for (const m of mdb.mailsFor('seed')) mdb.deleteMail(m.id);   // clear seed mails (ids 1-4)
+  const ids: number[] = [];
+  for (let i = 0; i < 255; i++) ids.push(mdb.insertMail('f', 'm' + i, 'b', 'r'));
+  assert(ids[0] === 1 && ids[254] === 255, 'insertMail: ids 1..255 sequential when empty');
+  assert(mdb.insertMail('f', 'full', 'b') === -1, 'insertMail: box full (255) -> -1, no throw');
+  mdb.deleteMail(7);
+  assert(mdb.insertMail('f', 'reuse', 'b') === 7, 'insertMail: hole reuse after delete (smallest free)');
+  mdb.deleteMail(1); mdb.deleteMail(255);
+  assert(mdb.insertMail('f', 'low', 'b') === 1, 'insertMail: prefers lowest hole (1)');
+  assert(mdb.insertMail('f', 'high', 'b') === 255, 'insertMail: next hole (255)');
+  assert(mdb.insertMail('f', 'again', 'b') === -1, 'insertMail: full again -> -1');
+
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }
   console.log('ALL STORE TESTS PASSED');
 }
