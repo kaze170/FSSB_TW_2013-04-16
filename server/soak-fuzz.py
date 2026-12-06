@@ -305,9 +305,16 @@ def main():
             check(served >= 1500, f'R. bulk 仍被服務（{served} >= 1500——閘非全面封鎖）')
             check(proc_r.poll() is None, 'R. 灌入後 server 存活（丟溢不除名不踢）')
             time.sleep(1.1)                        # 窗滾動
-            R.send(ALIVE)
-            rr = R.read_any(2.0)     # read_frames 會濾掉 ALIVE（fuzz 相位設計）——echo 斷言須 read_any
-            check(any(x[0] == ALIVE for x in rr), 'R. 窗後 ALIVE echo 恢復')
+            # r131 續: 恢復探針 x3——電池負載下 echo 恢復可 >2s（r131 verify 實錄
+            # 雙 FAIL、單跑 rc0＝r121 重載暫態模式）；語義不變（單發 ALIVE << 閘）
+            ok = False
+            for _ in range(3):
+                R.send(ALIVE)
+                rr = R.read_any(2.0)  # read_frames 會濾 ALIVE——echo 斷言須 read_any
+                if any(x[0] == ALIVE for x in rr):
+                    ok = True
+                    break
+            check(ok, 'R. 窗後 ALIVE echo 恢復（探針 x3 容忍負載）')
             R.close()
         finally:
             if proc_r.poll() is None:
