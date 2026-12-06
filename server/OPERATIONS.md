@@ -116,10 +116,10 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | 閘 | 命令 | 耗時 | 覆蓋 |
 |---|---|---|---|
 | 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
-| soak 三十一場次（23 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs bun 變體） | `npm run soak` | ~26min（r137 實測 1570s） | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| soak 三十一場次（23 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs bun 變體） | `npm run soak` | ~25min（r137 實測 1470s） | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
 | bench | `npm run bench` | ~1min | 吞吐四段；**`--check` = 回歸閘**（r122：login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s——歷史實測 ×2.5-4x，verify 內啟用） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
-| 一鍵總閘 | `npm run verify` | ~31min | 43 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs 段 retries=1） |
+| 一鍵總閘 | `npm run verify` | ~30min（r137 實測 1825s） | 43 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs 段 retries=1） |
 
 暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。
