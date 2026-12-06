@@ -94,11 +94,11 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 二十一場次 soak 串跑（frag/aux/longlife x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~12 分鐘總入口）
+npm run soak                     # 二十三場次 soak 串跑（frag/aux/longlife/room x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~14 分鐘總入口）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r130；33 階段 ~11 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x18（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r131；35 階段 ~12 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x20（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r130；33 階段 ~11 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r130）
+## 狀態（r131）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -414,6 +414,16 @@ npm run verify                   # 一鍵總閘（r130；33 階段 ~11 分——
   E 斷言抓首枚 5002 誤判——**廣播語義下 buffer 累積他 session chat**（tags=[B11,RAFTER,
   CFINAL] 實證）→掃描全部 tags；G 重讀已被 login() 排水的 entry→改由 helper 回傳帧數。
   bun 變體免費獲得同覆蓋。soak **二十一場次**（18 支＋3 bun 變體）／verify **33 階段**。
+  r131 房間生命週期輪：**soak-room.py NEW**（~150s，PORT 52680/52684）——RoomManager 狀態機
+  churn 軸：**dissolve churn ×20**（roomKey 嚴格遞增**不重用**＝nextRoomKey 單調 seq 語義釘；
+  每次 leave→3003 房列表歸零）／**host 交接**（chief leave→4006＋6017 kind3 送**留房成員**
+  ＋房存活→末位 leave 解散）／**5503 kick**（被踢者 kind3＋4014→重 join 成功實證）／
+  **list refresh storm**（3 client ×10 3003 各收 10 枚 3002 一致）／**滿員邊界**（mode 4 房
+  cap 8：7 joiner 全 4010→第 9 session joinRoom null 靜默——無 4010 不炸）。**首跑三修
+  （全斷言側）**：4006 觀察者選錯（A 已離房收不到 room broadcast→改讀 B）；list 計數幀數→
+  **唯一 key 集合**（kick 觸發雙 list 廣播＝幀 2 房 1）；F1 重蹈 r130 G 教訓（login 內排水後
+  重讀——**第三次**）。伺服器零修改＝行為釘死輪。soak **二十三場次**（20 支＋4 bun 變體）／
+  verify **35 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
