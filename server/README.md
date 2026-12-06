@@ -94,11 +94,11 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 十七段 soak 串跑（frag x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~8.5 分鐘總入口）
+npm run soak                     # 十九段 soak 串跑（frag/aux x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~9 分鐘總入口）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x14（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r129；31 階段 ~10 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x16（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r128）
+## 狀態（r129）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -397,6 +397,14 @@ npm run verify                   # 一鍵總閘（r126；29 階段 ~10 分——
   verify 全階段 tmo ✓、stray 零 ✓；**修 OPERATIONS §8 三處陳舊**（soak 十三段→十七段／verify
   25→29 階段／wait_port 25s→15-45s 依段別）＋本 README soak 行括號去重＋frag docstring 標註
   bun 變體 db/port。ROADMAP 零漂移。
+  r129 輔助通道暴力輪：**soak-aux.py NEW**——r127 I 階段只覆蓋主 TCP；observer 第二 TCP
+  listener 遽拆（mid-handshake／**RST→close→flush 語義實證：row room_id==4321**／mid-frame
+  close→buffer 非空 flush row room_id=0＝r84 `roomKey ?? 0` 語義釘）＋P2P UDP 畸形 datagram
+  電池（zero/1B/wrong-magic/bad-chk/valid-unknown ×20→存活；peerVal 回聲驗證；churn ×60
+  one-shot peers）＋主通道 fresh login＋SIGTERM exit 0。伺服器零修改＝行為釘死輪。
+  **沙盒重置實錄**（工作輪中段）：.git/global bun/node_modules 丟失→`git fetch`＋
+  `reset --hard origin/<branch>`＋npm install＋重裝 bun——工作樹未 commit 的 soak-aux.py
+  倖存，恢復後雙變體全綠。soak **十九段**（17 支＋frag/aux bun 變體）／verify **31 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

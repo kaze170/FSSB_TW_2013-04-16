@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~8 min with bun, ~7 min without.
+timeout is enforced). Total ~8.3 min with bun, ~7.3 min without.
 """
 import os
 import socket
@@ -57,6 +57,8 @@ STAGES_SELF = [
     ('soak-bun', 'python3 soak-bun.py', 240),   # bun 缺失時自 SKIP rc0
     ('soak-frag', 'python3 soak-frag.py', 240, 1),   # r125: 位元組時序 torture；retries=1 慣例
     ('soak-frag:bun', 'python3 soak-frag.py bun', 240, 1),   # r126: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-aux', 'python3 soak-aux.py', 240, 1),   # r129: 輔助通道暴力（observer 運拆＋P2P 畸形）
+    ('soak-aux:bun', 'python3 soak-aux.py bun', 240, 1),   # r129: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
