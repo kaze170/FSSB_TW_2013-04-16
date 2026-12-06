@@ -158,7 +158,12 @@ async function main(): Promise<void> {
   }
 
   C.close();
-  await tick(30);
+  // r136: 30ms 單發在負載尖峰下假陰（close 事件處理 >30ms 實錄＝verify smoke 暫態 FAIL）
+  // → 輪詢至多 2s 等 observerCount 歸零（斷言語義不變——清理仍必須發生）
+  {
+    const deadline = Date.now() + 2000;
+    while (host.observerCount !== 0 && Date.now() < deadline) await tick(10);
+  }
   assert(host.observerCount === 0, 'observer cleaned up on close');
   host.stop();
   await tick(30);
