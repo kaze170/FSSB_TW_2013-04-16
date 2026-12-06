@@ -94,11 +94,11 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 三十九場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~28 分鐘總入口）
+npm run soak                     # 四十一場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~29 分鐘總入口）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r143；51 階段 ~34 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x36（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r144；53 階段 ~35 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x38（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r143；51 階段 ~34 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r143）
+## 狀態（r144）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -534,6 +534,22 @@ npm run verify                   # 一鍵總閘（r143；51 階段 ~34 分——
   Ch 進場 broadcastRoomList 3002 排水〔r134〕／want 用全名非單字元）；**K4 whisper ×50**
   B 恰 50 枚 w00..w49 順序正確、A/C 零回音；**K5 房內 kind12 → kind4** 隊伍廣播 both。
   伺服器零修改。soak **三十九場次**（27 支＋12 bun 變體）／verify **51 階段**。
+  r144 tournament 輪：**soak-tournament.py NEW**（~10s，PORT 52770/52774；VERBOSE）——
+  錦標賽族 25-op **狀態機 live wire**（r142 僅首測 8371＋13 log-only；test-tournament
+  離線只釘 builder 長度）：teams/selectedKey 為 tournament.ts **模組級共享狀態**——
+  **K1/K2 進場** 8371/8412 → 8370(78B result=0 roomID=1 "Tournament Lobby")＋8367
+  (218B N=2 全欄位解析)；**K3 選隊** 8366 sel=1 → 8390 "TeamBravo"＋8392 ""（SK=8）；
+  **K4 加入** 8374 → 8394 flag=1 "Alice"；**K5 dedup** 8369 key=7 帶密碼 → 名單已含
+  Alice 不重加（**pwd 不驗證**——程式碼僅 log）；**K6/K7 建隊** 8368 "TeamSoak" →
+  [8388 空＋8398 41B] key=max+1=9、同名再建**不重建**（**pwd 僅 log 不儲存**——
+  註解「更新密碼」與程式碼不符，行為釘死）；**K8 8423 team-detail** → 8367 重發
+  N=3（M=2/3/0·298B）；**K9/K10 echo** 8389 改名／8391 改密；**K11 退隊** 8411 →
+  8399 "TeamAlpha"（TA −Alice→M1）；**K12 開賽** 8406 → [8400 phase=1 sub=0＋8407 0]；
+  **K13 跨 session 共享**：B 8423 → 8367 讀到 A 的加入/退出（M=1/3/0·TA 恰
+  ["Bob"]·279B）；**K14 邊界組**：8366 4B sel 預設 0／8369 12B 無密碼 dedup／8389
+  20B 短載 name="" 不改名仍 echo 現名／8391 8B echo ""／13 log-only 雙靜默／8368
+  41B 短載建隊 key=10／8369 未知 key=999 → fallback teams[0]。伺服器零修改。
+  soak **四十一場次**（28 支＋13 bun 變體）／verify **53 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
