@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r131）
+## 現況（r132）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -80,7 +80,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r129 輔助通道暴力——observer TCP 運拆（RST→close→flush 落庫實證）＋P2P UDP 畸形 datagram 電池＋churn ×60）／
   r130 長生命週期——跨 sweep 流量交錯＋timeout 前救援釘（116s 靜默逃生）＋壽命中途 RST 不波及）／
   r131 房間生命週期——churn ×20 roomKey 不重用＋host 交接 4006＋kick 5503＋滿員 null 靜默＋
-  **真 bug #9 修復**——framer ring 讀塊溢位（負載 64KB 讀塊→合法 pipeline 遭拆；feed 切塊＋D3 blast 釘））＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
+  **真 bug #9 修復**——framer ring 讀塊溢位（負載 64KB 讀塊→合法 pipeline 遭拆；feed 切塊＋D3 blast 釘）／
+  r132 再盤點——十批次（計數四方/埠碰撞矩陣/frame.ts 深查/wire offset 十項零 drift）＋時長宣稱實測回填 ×5 處）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r131：35 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x20＋live node/bun ×2＋alive/p2p/kick；
