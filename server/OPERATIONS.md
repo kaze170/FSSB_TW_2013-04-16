@@ -74,6 +74,8 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-ghostchurn:bun | 52694 | r135.db/r135-ghostchurn-bun.log |
 | soak-match | 52700 | r136.db/r136-match.log（50 並發比賽） |
 | soak-match:bun | 52704 | r137.db/r137-match-bun.log |
+| soak-auth | 52710 | r138.db/r138-auth.log（握手/payload/dup-kick 邊界） |
+| soak-auth:bun | 52714 | r139.db/r139-auth-bun.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
@@ -112,10 +114,10 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | 閘 | 命令 | 耗時 | 覆蓋 |
 |---|---|---|---|
 | 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
-| soak 二十七場次（21 支＋frag/aux/longlife/room/ghostchurn/match bun 變體） | `npm run soak` | ~26min（r134 實測 1536s） | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| soak 二十九場次（22 支＋frag/aux/longlife/room/ghostchurn/match/auth bun 變體） | `npm run soak` | ~27min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
 | bench | `npm run bench` | ~1min | 吞吐四段；**`--check` = 回歸閘**（r122：login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s——歷史實測 ×2.5-4x，verify 內啟用） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
-| 一鍵總閘 | `npm run verify` | ~28min（r134 實測 1684s） | 39 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match 段 retries=1） |
+| 一鍵總閘 | `npm run verify` | ~30min | 41 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth 段 retries=1） |
 
 暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。
