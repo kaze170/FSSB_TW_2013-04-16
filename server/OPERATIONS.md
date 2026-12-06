@@ -80,6 +80,8 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-p2pobs:bun | 52724 | r141.db/r141-p2pobs-bun.log |
 | soak-social | 52730 | r142.db/r142-social.log（friend/guild/mail 持久化） |
 | soak-social:bun | 52734 | r143.db/r143-social-bun.log |
+| soak-replay | 52740 | r144.db/r144-replay.log（REPLAY_ROW e2e） |
+| soak-replay:bun | 52744 | r145.db/r145-replay-bun.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
@@ -118,10 +120,10 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | 閘 | 命令 | 耗時 | 覆蓋 |
 |---|---|---|---|
 | 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
-| soak 三十三場次（24 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social bun 變體） | `npm run soak` | ~26min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| soak 三十五場次（25 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay bun 變體） | `npm run soak` | ~27min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
 | bench | `npm run bench` | ~1min | 吞吐四段；**`--check` = 回歸閘**（r122：login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s——歷史實測 ×2.5-4x，verify 內啟用） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
-| 一鍵總閘 | `npm run verify` | ~32min（r139 實測 1915s） | 45 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social 段 retries=1）。**執行環境慣例＝bash 直跑/nohup**（r136 實錄：特定代跑環境下 smoke 觀戰清理斷言假陽——`npm run smoke` 直跑與 bash 內 verify 全綠） |
+| 一鍵總閘 | `npm run verify` | ~33min | 47 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay 段 retries=1）。**執行環境慣例＝bash 直跑/nohup**（r136 實錄：特定代跑環境下 smoke 觀戰清理斷言假陽——`npm run smoke` 直跑與 bash 內 verify 全綠） |
 
 暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。

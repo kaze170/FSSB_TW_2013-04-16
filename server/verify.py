@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~32 min with bun, ~20 min without（r139 audited 1915s；1 retry absorbed）.
+timeout is enforced). Total ~33 min with bun, ~21 min without（r140 est；r139 audited 1915s＝31.9min）.
 """
 import os
 import socket
@@ -73,6 +73,8 @@ STAGES_SELF = [
     ('soak-p2pobs:bun', 'python3 soak-p2pobs.py bun', 240, 1),   # r137: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-social', 'python3 soak-social.py', 240, 1),   # r139: friend/guild/mail 跨重啟持久化＋在線推送
     ('soak-social:bun', 'python3 soak-social.py bun', 240, 1),   # r139: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-replay', 'python3 soak-replay.py', 240, 1),   # r140: REPLAY_ROW 真庫 e2e（FSRE v2→replayer→9005 序）
+    ('soak-replay:bun', 'python3 soak-replay.py bun', 240, 1),   # r140: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
