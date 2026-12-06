@@ -422,8 +422,15 @@ npm run verify                   # 一鍵總閘（r131；35 階段 ~12 分——
   cap 8：7 joiner 全 4010→第 9 session joinRoom null 靜默——無 4010 不炸）。**首跑三修
   （全斷言側）**：4006 觀察者選錯（A 已離房收不到 room broadcast→改讀 B）；list 計數幀數→
   **唯一 key 集合**（kick 觸發雙 list 廣播＝幀 2 房 1）；F1 重蹈 r130 G 教訓（login 內排水後
-  重讀——**第三次**）。伺服器零修改＝行為釘死輪。soak **二十三場次**（20 支＋4 bun 變體）／
-  verify **35 階段**。
+  重讀——**第三次**）。soak **二十三場次**（20 支＋4 bun 變體）／verify **35 階段**。
+  **r131 續：真 bug #9——framer ring 讀塊溢位**：verify 重載暫態連擊 soak-fuzz（恢復探針
+  BrokenPipe、retry 亦敗）→單跑 rc0＝r121 模式，但 probe ×3 硬化後 verify 仍炸且診斷尾直接
+  給出 `BrokenPipeError` →法證：R 階段自管第二台 160KB pipeline blast → **ring full destroy**
+  （VERBOSE log 實錘；單跑 20000 帧 blast 亦可重現 ConnectionReset）——`TcpFramer.feed`
+  對單次 socket 讀取 >ring 32KB 直接拆線，負載下 kernel backlog 讀塊變大自發觸發。
+  **修＝feed 切 16KB 塊逐塊 drain**（合法 pipeline 不因讀塊大小被拆；單帧 > ring 仍 destroy
+  ＝soak-frag R1 釘保留）；**soak-frag D3 新釘**（160KB blast ×20000 帧 → 存活＋echo＋probe）。
+  soak-fuzz 恢復探針 ×3（負載容忍）。r124 方法論再證：新時序 soak（flood blast）挖隱藏缺陷。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

@@ -89,6 +89,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 - schema v5、18 表（`db/schema.sql`＋store 內 v4/v5 `CREATE TABLE IF NOT EXISTS`：friend_edges/err_reports/anticheat_reports）。
 - 種子（`src/state/seed.ts` 單一來源，r82）：空庫灌入（seed 帳號/角色/好友/公會 42/頻道/事件旗標等）；**既有檔案庫零寫入**。
 - **單進程假設（r121 記錄）**：一個 DB 檔案同時僅供**一個** server 進程使用——誤啟第二進程會被 boot sweep（r118）把第一進程的活躍 session 行標 closed（SQLite 檔案鎖 MVP 未實作）。部署以進程管理器確保單例。
+- **framer 讀塊切分（r131 真 bug #9）**：`TcpFramer.feed` 對單次 socket 讀取切 16KB 塊逐塊 drain——負載下 kernel backlog 使單次讀取可 >ring 32KB，修前直接 `ring full → destroy`（160KB pipeline blast 實證 ConnectionReset；verify 重載暫態即此 bug）。合法 pipeline 不得因讀塊大小被拆；單帧 > ring 仍 destroy（soak-frag R1 釘）。
 - **busy_timeout 3s**（r124）：SQLITE_BUSY 標準解——任何外部 reader（備份/監控）與 server 寫入瞬時競爭時等待而非丟失寫入（chaos 輪實證 match_results INSERT 可撞 BUSY 靜默失落）。
 - 容量政策：mails id=1..255 最小空位（滿盒 -1）；clubs id 線性探測 43..3999（r114 修 PK 碰撞）；match_results 保留最新 50。
 - sessions 表 = 斷線回溯（close 時 `state='closed'`）；稽核式樣：`SELECT COUNT(*) FROM sessions WHERE state!='closed'` 應為 0。

@@ -79,7 +79,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r128 再盤點——九批次掃描（計數三方/埠表雙向/硬編碼/as-any 基線/MD 結構）＋OPERATIONS §8 三處陳舊修復）／
   r129 輔助通道暴力——observer TCP 運拆（RST→close→flush 落庫實證）＋P2P UDP 畸形 datagram 電池＋churn ×60）／
   r130 長生命週期——跨 sweep 流量交錯＋timeout 前救援釘（116s 靜默逃生）＋壽命中途 RST 不波及）／
-  r131 房間生命週期——churn ×20 roomKey 不重用＋host 交接 4006＋kick 5503＋滿員 null 靜默）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
+  r131 房間生命週期——churn ×20 roomKey 不重用＋host 交接 4006＋kick 5503＋滿員 null 靜默＋
+  **真 bug #9 修復**——framer ring 讀塊溢位（負載 64KB 讀塊→合法 pipeline 遭拆；feed 切塊＋D3 blast 釘））＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r131：35 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x20＋live node/bun ×2＋alive/p2p/kick；

@@ -18,6 +18,8 @@ Phases:
      遞增 0..49（不失落不重排；50 op << 2000/s 速率閘）
   D2 ALIVE burst：一次 sendall 60×20000 → ≥60 枚 20000（echo 不失落；
      每枚 echo 觸發 touchSession DB UPDATE——file db 突發寫入）
+  D3 160KB pipeline blast ×20000 帧（r131 真 bug #9 回歸釘——feed 切塊修復：
+     單次 socket 讀取 >ring 32KB 不得 destroy 合法 pipeline）
   E  slow dribble mutating op：6310 compose 53B 逐位元組 3ms → 收件者恰收一枚
      6314、mails 測試列 ==1；6316 刪除後歸零（變異 op 僅在完整帧抵達時生效一次）
   F  duplicate-login race：
@@ -345,6 +347,23 @@ def main():
         n_alive = sum(1 for x in f if x[0] == ALIVE)
         check(n_alive >= 60,
               f'D2. ALIVE burst 60 → echo ≥60（環境推送只增不減；got {n_alive}）')
+        # D3: 160KB pipeline blast（r131 真 bug #9 回歸釘——feed 切塊修復前：
+        # 單次 socket 讀取 >32KB（負載 backlog）→ ring full → destroy → 客端
+        # BrokenPipe；修後任何讀塊切分皆存活）
+        D.send_raw(b''.join(D.cli.encode(ALIVE) for _ in range(20000)))
+        f = read_until(D, lambda g: sum(1 for x in g if x[0] == ALIVE) >= 500,
+                       timeout=3)
+        n_echo = sum(1 for x in f if x[0] == ALIVE)
+        probe_ok = True
+        try:
+            D.send_raw(D.cli.encode(ALIVE))
+        except (BrokenPipeError, OSError):
+            probe_ok = False
+        f2 = read_until(D, lambda g: any(x[0] == ALIVE for x in g), timeout=1.5)
+        probe_ok = probe_ok and any(x[0] == ALIVE for x in f2)
+        check(n_echo >= 500 and probe_ok and proc.poll() is None,
+              f'D3. 160KB pipeline blast → 存活＋echo {n_echo}＋probe OK'
+              f'（feed 切塊修復釘；修前 destroy＝真 bug #9）')
         D.close()
         time.sleep(0.3)
 

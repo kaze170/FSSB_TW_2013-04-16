@@ -49,8 +49,17 @@ export class TcpFramer {
     this.onFrame = onFrame;
   }
   feed(chunk: Uint8Array): boolean { // false => ring full, caller must pause/destroy
-    if (!this.ring.write(chunk)) return false;
-    this.drain();
+    // r131: 單次 socket 讀取可 > ring 容量（負載下 kernel backlog → 64KB 讀塊實證：
+    // 160KB pipeline blast → ring full → destroy → 客端 BrokenPipe；r117 flood soak
+    // verify 暫態即此 bug）。合法 pipeline 帧不得因**讀塊大小**被拆——切塊進環、
+    // 逐塊 drain。真語義保留：累積中部分帧逼近容量（單帧 > ring）仍回 false。
+    let off = 0;
+    while (off < chunk.length) {
+      const n = Math.min(chunk.length - off, 16384);
+      if (!this.ring.write(chunk.subarray(off, off + n))) return false;
+      this.drain();
+      off += n;
+    }
     return true;
   }
   private drain(): void {
