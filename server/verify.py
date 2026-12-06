@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~24 min with bun, ~21 min without.
+timeout is enforced). Total ~25 min with bun, ~22 min without.
 """
 import os
 import socket
@@ -65,6 +65,8 @@ STAGES_SELF = [
     ('soak-room:bun', 'python3 soak-room.py bun', 300, 1),   # r131: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-ghostchurn', 'python3 soak-ghostchurn.py', 240, 1),   # r133: ghost churn（grace 窗交錯）
     ('soak-ghostchurn:bun', 'python3 soak-ghostchurn.py bun', 240, 1),   # r133: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-match', 'python3 soak-match.py', 420, 1),   # r134: 50 並發比賽（recordMatchResult 並發＝busy_timeout 實戰）
+    ('soak-match:bun', 'python3 soak-match.py bun', 420, 1),   # r134: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
