@@ -102,8 +102,8 @@ def main():
     # soak:endurance) — deliberately not in the fast chain (MD row 155).
     standalone = {'soak-endurance.py'}
     check(sorted(set(soak)) == [f for f in disk if f not in standalone]
-          and len(set(soak)) == 17 and len(soak) == 19,
-          f'5. soak 鏈 {len(soak)} 段（{len(set(soak))} 支；frag/aux x2＝node+bun 雙變體 r126/r129）'
+          and len(set(soak)) == 18 and len(soak) == 21,
+          f'5. soak 鏈 {len(soak)} 段（{len(set(soak))} 支；frag/aux/longlife x2＝node+bun 雙變體 r126/r129/r130）'
           f' == 磁碟 {len(disk) - len(standalone)} 支'
           f'（standalone 排除：{", ".join(sorted(standalone))}）')
     check(os.path.exists(os.path.join(REPO, 'server', 'bench.py'))
