@@ -94,11 +94,11 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 四十一場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~32 分鐘總入口；r145 實測 1899s＝31.6min）
+npm run soak                     # 四十三場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~32 分鐘總入口；r145 實測 1899s＝31.6min）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r144；53 階段 ~34 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x38（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x40（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun/promote/promote:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r144；53 階段 ~34 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r145）
+## 狀態（r146）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -562,6 +562,17 @@ npm run verify                   # 一鍵總閘（r144；53 階段 ~34 分——
   埠 ≥52770）⑧server/src 零變更自 r136（ed4ba2a）。⑨掃描器教訓 ×2：MD row 掃描
   regex 須劃界 §14（否則吃到全文件 opcode 表列）；verify STAGES regex 59 條目＝把
   served_block 內部字串算入——以實跑 54 OK 行為準。
+  r146 offline-only 升級輪：**soak-promote.py NEW**（~12s，PORT 52780 node／52784 bun；VERBOSE）——
+  承 r145 盤點 IV 覆蓋矩陣：91 handler 中仍有 **14 op 僅離線覆蓋**（test-misc sendRaw 直測·
+  從未過真 wire）：6061/6101/6151（ui 開窗三兄弟）／6073（房內小操作）／6428/6445（club
+  翻頁對）／8043（創角 47B）／6221（probe fire-and-forget）／7103（商城 [u8 tab][u8 flag]）／
+  8014/8017/8431/8432/8433（GroupBattle 五兄弟）——全為 misc.ts **log-only**（void s 無狀態）。
+  **K1** 14 op 逐 op 送 **test-misc 完全同款 payload**（2B/47B/8B/4B 有據可依）→ wire 靜默
+  0 幀（r142 同法）；**K2 dbg log forensics 14/14**（7 標籤族 ui/room/club/probe/mall/
+  create-char/groupbattle——含 `8433 kind=2 (table+120 = 1)` 條件式輸出逐字）；**K3** 3407
+  探針＋SIGTERM exit 0。**收案後 91 op 全數 wire 實測**（三層覆蓋全 ≥2——r142 補 13＋
+  r146 補 14＝log-only 全數釘死；離線測試升級為 wire 對照）。伺服器零修改。
+  soak **四十三場次**（29 支＋14 bun 變體）／verify **55 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

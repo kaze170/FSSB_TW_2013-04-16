@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r145）
+## 現況（r146）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -58,7 +58,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   datagram 解剖＋20005 ALIVE 雙向欄位＋tag 契約＋peers 統計，CLI --p2p）；fsre2pcap（r90：
   FSRE blob → 合成 pcap，fsdissect 閉環互證——落庫重播與 wire 捕獲等價）。
 - **測試板**：15 套 offline suites＋codec selftest＋live E2E 231 checks（冪等×2）＋e2e-replay
-  全鏈 E2E＋四十一場次 soak（`npm run soak`；r98 併發正確性／r99+r105 churn＋滿盒／r106 fuzz-lite
+  全鏈 E2E＋四十三場次 soak（`npm run soak`；r98 併發正確性／r99+r105 churn＋滿盒／r106 fuzz-lite
   ／r109 容量 500 並發持連／r110 耐久 600s——cap 逐出 50/101＋零慢洩漏，
   `npm run soak:endurance` standalone／r111 重啟韌性——SIGTERM 零 stale online／r112 config 矩陣——
   13 實例＋anticheat 硬不變量釘死＋bind 碰撞 fail-fast／r113 P2P deep soak——
@@ -91,10 +91,11 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r142 handler sweep——16 個三層全零 handler 首測（13 log-only 靜默＋4005/8371/9102 變體語義）／
   r143 chat 邊界——textLen 謊報 payload-bound 空廣播／未知 kind fallback／5 人×10 輪互播 50 組全對／whisper ×50 無失落／
   r144 tournament——25-op 狀態機 live wire（teams/selectedKey 模組級共享·建隊 key=max+1·同名不重建·dedup·跨 session 可見）／
-  r145 盤點 IV——三層全零 op 歸零（16→0）＋鏈實測 1899s 訂正 ~32min·verify ~34min）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
+  r145 盤點 IV——三層全零 op 歸零（16→0）＋鏈實測 1899s 訂正 ~32min·verify ~34min／
+  r146 offline-only 升級——14 op 補上 wire 實測（91 op 全數 ≥2 層·log-only 全數釘死））＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
-  ＋**一鍵總閘 `npm run verify`**（r101 起；r144：53 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
-  node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x38＋live node/bun ×2＋alive/p2p/kick；
+  ＋**一鍵總閘 `npm run verify`**（r101 起；r146：55 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
+  node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x40＋live node/bun ×2＋alive/p2p/kick；
   暫態段 retries=1；VERIFY ALL GREEN）
   ＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單＋**§15.6** 逐項執行劇本（r107：採集總表
