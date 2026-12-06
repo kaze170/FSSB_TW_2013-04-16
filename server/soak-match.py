@@ -202,7 +202,29 @@ def send_8499(c, name):
     c.send(8499, bytes(rep))
 
 
+
+
+def free_wait(port, timeout=30):
+    # r114 慣例（soak-config）：等 TCP 埠真正可 bind——前段客端 ephemeral 埠隨機撞上
+    # 本 soak 埠且處於 60s TIME_WAIT 時，node 無 SO_REUSEADDR 的 bind 會 EADDRINUSE
+    # （r136 verify 實錄：frag:bun 數十連線之一撞 52660）。SO_REUSEADDR 探測。
+    end = time.time() + timeout
+    while time.time() < end:
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('0.0.0.0', port))
+            s.close()
+            return True
+        except OSError:
+            s.close()
+            time.sleep(0.3)
+    return False
+
+
 def spawn():
+    free_wait(PORT)
+    free_wait(PORT + 2)
     log = open(LOG, 'ab')
     return subprocess.Popen(
         [RUNTIME, 'src/index.ts'], cwd=HERE,

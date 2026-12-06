@@ -473,8 +473,12 @@ npm run verify                   # 一鍵總閘（r135；41 階段 ~30 分——
   可問（無閘）／32118 短載忽略／未知 op 1030/1032/1002 無回應／1003/1023/1031 三形等價；
   **S5 50 名 burst login**＋DB 對帳 50/50；S6 RSS＋SIGTERM exit 0（node 72 conns 95.6MB）。
   **bun 首跑 Bulk44 漏派發**（handshake ack 已 log、1031 未 dispatch、無錯跡）＝冷啟暫態
-  ——二跑全綠實錘，verify retries=1 吸收。伺服器零修改＝行為釘死輪。soak **二十九場次**
-  （22 支＋7 bun 變體）／verify **41 階段**。
+  ——二跑全綠實錘，verify retries=1 吸收。伺服器零修改＝行為釘死輪。
+  **收案 verify 首跑 soak-aux EADDRINUSE 52660 ×2**（retry 亦敗）＝**客端 ephemeral 埠隨機
+  碰撞**（frag:bun 數十連線之一抽中 52660→60s TIME_WAIT→無 SO_REUSEADDR bind 即炸；
+  r114 進程遲釋類的 ephemeral 變體）→**free_wait 慣例統一加固 ×6 自管 soak**
+  （aux＋frag/room/ghostchurn/match/auth；spawn 前 SO_REUSEADDR 探測至多 30s）→
+  aux/auth 復跑全綠。soak **二十九場次**（22 支＋7 bun 變體）／verify **41 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
