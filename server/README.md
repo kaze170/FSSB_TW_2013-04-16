@@ -94,11 +94,11 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
-npm run soak                     # 二十七場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~20 分鐘總入口；r132 盤點實測回填）
+npm run soak                     # 二十七場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~26 分鐘總入口；r134 實測 1536s 回填）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r134；39 階段 ~25 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x24（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r134；39 階段 ~28 分（實測 1684s）——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x24（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
