@@ -222,8 +222,9 @@ def db_rows(sql):
 
 
 def main():
-    if os.path.exists(DB):
-        os.remove(DB)
+    for p in (DB, LOG):
+        if os.path.exists(p):
+            os.remove(p)   # log 亦清——spawn 'ab' append，殘留會毒化 log forensics 斷言
     proc = spawn()
     try:
         check(wait_up(proc), 'P0. server up（P2P +1／observer +2；VERBOSE）')
