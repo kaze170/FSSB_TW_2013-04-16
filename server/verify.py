@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~30 min with bun, ~18 min without（r136 audited 1779s）.
+timeout is enforced). Total ~31 min with bun, ~19 min without（r137 est；r136 audited 1789s＝29.8min）.
 """
 import os
 import socket
@@ -69,6 +69,8 @@ STAGES_SELF = [
     ('soak-match:bun', 'python3 soak-match.py bun', 420, 1),   # r134: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-auth', 'python3 soak-auth.py', 240, 1),   # r135: auth/握手/同名踢除邊界（bun 冷啟偶發漏派發→retries）
     ('soak-auth:bun', 'python3 soak-auth.py bun', 240, 1),   # r135: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-p2pobs', 'python3 soak-p2pobs.py', 240, 1),   # r137: P2P datagram 閘/註冊語義＋observer recordCap 邊界
+    ('soak-p2pobs:bun', 'python3 soak-p2pobs.py bun', 240, 1),   # r137: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
