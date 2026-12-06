@@ -481,7 +481,7 @@ npm run verify                   # 一鍵總閘（r135；41 階段 ~30 分——
   aux/auth 復跑全綠。
   r136 盤點輪：十批次交叉確認（計數四方對帳全一致／埠矩陣零新碰撞·僅 52472-52479 歷史族／
   wire 1004 佈局 §9.1 ↔ r135 實測零 drift／src 零變更·as any 14 不變／決策表 112 條零重複／
-  tmo 全 ≥2x／時長四方 ~30·~27min 合·docstring audited 1779s／tmp 41 檔清；smoke test-observer close 清理 30ms 單發→輪詢 2s（負載尖峰假陰實錄））——**唯一判定
+  tmo 全 ≥2x／時長四方 ~30·~27min 合·docstring audited 1779s／tmp 41 檔清；smoke test-observer close 清理 30ms 單發→輪詢 2s〔根因＝start_process 平台環境差異、bash 全綠——斷言語義不變〕）——**唯一判定
   反轉＝free_wait 全覆蓋 ×11**（r132「咬到才修」→r135 實證 ephemeral TIME_WAIT 60s ≫ retry
   ~1s＝retries 無法吸收→殘 10 自管＋endurance 探測點 26 處；外接型 5 檔 N/A；抽驗 3 綠）。
   soak **二十九場次**（22 支＋7 bun 變體）／verify **41 階段**。
