@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~33 min with bun, ~21 min without（r142 audited 1941s）.
+timeout is enforced). Total ~34 min with bun, ~22 min without（r143 est；r142 audited 1941s＝32.3min）.
 """
 import os
 import socket
@@ -77,6 +77,8 @@ STAGES_SELF = [
     ('soak-replay:bun', 'python3 soak-replay.py bun', 240, 1),   # r140: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-hsweep', 'python3 soak-hsweep.py', 240, 1),   # r142: 16 個三層全零 handler 首測（log-only 靜默＋4005/8371/9102 變體）
     ('soak-hsweep:bun', 'python3 soak-hsweep.py bun', 240, 1),   # r142: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-chat', 'python3 soak-chat.py', 240, 1),   # r143: chat 5001/5002 邊界＋負載互播正確性
+    ('soak-chat:bun', 'python3 soak-chat.py bun', 240, 1),   # r143: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
