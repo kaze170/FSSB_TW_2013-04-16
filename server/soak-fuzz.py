@@ -44,6 +44,25 @@ sys.path.insert(0, os.path.join(HERE, '..', 'reference'))
 from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa: E402
 
 
+def free_wait(port, timeout=30):
+    # r114 慣例＋r135 實錄：客端 ephemeral 埠隨機撞本 soak 埠後 60s TIME_WAIT，
+    # node 無 SO_REUSEADDR 的 bind 會 EADDRINUSE（retry 無法吸收——窗口遠大於 retry 間隔）。
+    end = time.time() + timeout
+    while time.time() < end:
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('0.0.0.0', port))
+            s.close()
+            return True
+        except OSError:
+            s.close()
+            time.sleep(0.3)
+    return False
+
+
+
+
 def check(cond, msg):
     global failures
     print(('ok: ' if cond else 'FAIL: ') + msg, flush=True)
@@ -149,6 +168,8 @@ def main():
     if os.path.exists(DB):
         os.remove(DB)
     env = {**os.environ, 'PORT': str(PORT), 'DB_PATH': DB}
+    free_wait(PORT)
+    free_wait(PORT + 2)
     log = open(LOG, 'wb')
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -265,6 +286,8 @@ def main():
         # 6000 次同步 UPDATE 拖死事件迴圈，r117 教訓）
         PORT_R = 52600   # 全表外（52476 = 本腳本主 server observer 52474+2！r117 教訓：自管第二台須連 +1/+2 位移一起避）
         env_r = {**os.environ, 'PORT': str(PORT_R), 'DB_PATH': ':memory:'}
+        free_wait(PORT_R)
+        free_wait(PORT_R + 2)
         log_r = open('/tmp/r117-ratel.log', 'wb')
         proc_r = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                                   cwd=HERE, env=env_r, stdout=log_r, stderr=subprocess.STDOUT)

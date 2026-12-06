@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r135；41 階段 ~30 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r135）
+## 狀態（r136）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -478,7 +478,13 @@ npm run verify                   # 一鍵總閘（r135；41 階段 ~30 分——
   碰撞**（frag:bun 數十連線之一抽中 52660→60s TIME_WAIT→無 SO_REUSEADDR bind 即炸；
   r114 進程遲釋類的 ephemeral 變體）→**free_wait 慣例統一加固 ×6 自管 soak**
   （aux＋frag/room/ghostchurn/match/auth；spawn 前 SO_REUSEADDR 探測至多 30s）→
-  aux/auth 復跑全綠。soak **二十九場次**（22 支＋7 bun 變體）／verify **41 階段**。
+  aux/auth 復跑全綠。
+  r136 盤點輪：十批次交叉確認（計數四方對帳全一致／埠矩陣零新碰撞·僅 52472-52479 歷史族／
+  wire 1004 佈局 §9.1 ↔ r135 實測零 drift／src 零變更·as any 14 不變／決策表 112 條零重複／
+  tmo 全 ≥2x／時長四方 ~30·~27min 合·docstring audited 1779s／tmp 41 檔清）——**唯一判定
+  反轉＝free_wait 全覆蓋 ×11**（r132「咬到才修」→r135 實證 ephemeral TIME_WAIT 60s ≫ retry
+  ~1s＝retries 無法吸收→殘 10 自管＋endurance 探測點 26 處；外接型 5 檔 N/A；抽驗 3 綠）。
+  soak **二十九場次**（22 支＋7 bun 變體）／verify **41 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

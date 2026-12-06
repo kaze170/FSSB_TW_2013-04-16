@@ -47,6 +47,25 @@ sys.path.insert(0, os.path.join(HERE, '..', 'reference'))
 from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa: E402
 
 
+def free_wait(port, timeout=30):
+    # r114 慣例＋r135 實錄：客端 ephemeral 埠隨機撞本 soak 埠後 60s TIME_WAIT，
+    # node 無 SO_REUSEADDR 的 bind 會 EADDRINUSE。
+    end = time.time() + timeout
+    while time.time() < end:
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('0.0.0.0', port))
+            s.close()
+            return True
+        except OSError:
+            s.close()
+            time.sleep(0.3)
+    return False
+
+
+
+
 def check(cond, msg):
     global failures
     print(('ok: ' if cond else 'FAIL: ') + msg, flush=True)
@@ -141,6 +160,8 @@ def main():
         os.remove(DB)
     env = {**os.environ, 'PORT': str(PORT), 'DB_PATH': DB}
     log = open(LOG, 'wb')
+    free_wait(PORT)
+    free_wait(PORT + 2)
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
