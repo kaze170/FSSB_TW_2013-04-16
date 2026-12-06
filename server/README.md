@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r146）
+## 狀態（r147）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -570,9 +570,25 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
   **K1** 14 op 逐 op 送 **test-misc 完全同款 payload**（2B/47B/8B/4B 有據可依）→ wire 靜默
   0 幀（r142 同法）；**K2 dbg log forensics 14/14**（7 標籤族 ui/room/club/probe/mall/
   create-char/groupbattle——含 `8433 kind=2 (table+120 = 1)` 條件式輸出逐字）；**K3** 3407
-  探針＋SIGTERM exit 0。**收案後 91 op 全數 wire 實測**（三層覆蓋全 ≥2——r142 補 13＋
-  r146 補 14＝log-only 全數釘死；離線測試升級為 wire 對照）。伺服器零修改。
+  探針＋SIGTERM exit 0。**收案後 91 op 全數 ≥1 層 wire 實測**（r142 補 13＋r146 補 14＝
+  log-only 27 op 全數有 wire 首測；r147 盤點 V 勘誤：原「≥2」過度宣稱——17 op 仍單層
+  soak〔3003＋r142 H1 群＋4005/8371/9102〕，31−14=17 數學自洽）。伺服器零修改。
   soak **四十三場次**（29 支＋14 bun 變體）／verify **55 階段**。
+  r147 盤點輪 V（用戶指示「仔細再三交叉確認」——缺失／疑慮／硬編碼／未實作四大軸）：
+  **①自勘誤**：r146「三層覆蓋全 ≥2」過度宣稱→覆蓋矩陣重掃實為 **17 op 單層 soak**
+  （3003／r142 H1 群 4001,4017,6038,6095,6121,6133,6411,6413,8502,8504,8506,8508,8409／
+  4005,8371,9102——31−14=17 自洽；91 op 全 ≥1 層結論不變）。**②缺失**：真 client
+  ENet/RakNet shim＋真 db 落地＋P2P 欄位語義（§15.5 五項·沙盒外）；5001 guild channel
+  未實作（lobby.ts:391）；GroupBattle 玩法未實作（五 log-only·r55 定案）。**③疑慮**：
+  8367 f2/f48/f52/f56 低信心（demo 0）；8370 result −31/−4/−1 非零路徑未演練；tournament
+  teams 模組級狀態非持久（restart 重置·真伺服器應落 db）；6330/6343/6345 副訊號傾向
+  （§15.5 #4）。**④硬編碼**：tournament.ts demo 隊伍/名稱/roomID=1（**未集中 seed.ts**
+  ——集中化候選）；seed.ts 98L 假資料集中模組（r57 定案·合法）；config.ts 9 getter
+  單一來源 ✓；index.ts --help 文字重複埠號（文檔字串·可接受）。**⑤未實作 stub**：
+  log-only 39 op（r142 13＋r146 14＋tournament 13−8409 重疊）＝RE 判定 fire-and-forget
+  非缺口；router unknown-op 無回應（已定案）；真實作 52 op 有回應。**⑥程式化對帳**：
+  跨檔 op 重複註冊 **0**；覆蓋 91 op 全 ≥1；計數四方（43 段/29 支/55 階段/埠至 52784）
+  ✓；附錄 C 冪等 ✓；MD rows 零重複 ✓。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
