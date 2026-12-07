@@ -8,6 +8,9 @@ Sections:
                -> per-login ms (p50/max) + logins/sec
   2. rtt:      one client, 500 ALIVE (20000) echo round-trips
                -> RTT p50/p95/max ms + echoes/sec (single TCP, encrypted)
+  2b. tourchat: r151 tournament/chat RTT——8423(team-detail)→8367 list ×N_TOUR＋
+               5001(kind0)→5002 lobby broadcast self-echo ×N_CHAT（r143 廣播互播）
+               -> 各自 p50/p95/max ms（handler 鏈延遲；gate 同 ALIVE ≤5ms）
   3. db:       200 x 6310 compose (mails INSERT + online-recipient 6314 push)
                -> writes/sec (file-DB SQLite)
   4. relay:    4 P2P UDP peers; sender floods a 1022 relay op x500
@@ -15,7 +18,7 @@ Sections:
 Numbers are informational (single-process node --experimental-strip-types on
 this machine); the wire contract is unchanged. `--check` (r122) turns the run
 into a REGRESSION GATE: perf bounds = r97/r109/r117 measured values with 2.5-4x
-margins（login p50<=200ms / echo p50<=5ms & >=500/s / db >=50/s）——寬鬆防回歸、
+margins（login p50<=200ms / echo p50<=5ms & >=500/s / db >=50s→s / tour/chat p50<=5ms）——寬鬆防回歸、
 不追尖峰負載（flaky 防線：verify 負載實錄後的邊界取捨）。
 """
 import os, socket, statistics, struct, subprocess, sys, time
@@ -28,6 +31,7 @@ from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa:
 PORT = int(os.environ.get('PORT', '52450'))
 DB = os.environ.get('BENCH_DB', '/tmp/r97.db')
 N_LOGIN, N_RTT, N_DB, N_RELAY = 50, 500, 200, 500
+N_TOUR, N_CHAT = 200, 200          # r151: 2b 段 round-trip 次數
 failures = 0
 
 def note(msg):
@@ -174,6 +178,58 @@ def main():
              f'echo={echo_rate:.0f}/s')
         c.close()
 
+        # ── 2b. tournament/chat RTT（r151：handler 鏈延遲——store 讀路徑＋廣播路徑）──
+        t = login('benchTour')
+        t.send(3001)
+        t.read_frames(0, timeout=1)                     # 排水：進場 bundle（r143 閘）
+        p8423 = struct.pack('<III', 7, 0, 0)            # team-detail key=7 → 8367 全列表
+        tour = []
+        for _ in range(N_TOUR):
+            t0 = time.perf_counter()
+            t.send(8423, p8423)
+            deadline = time.perf_counter() + 1
+            got = False
+            while time.perf_counter() < deadline:
+                t.sock.settimeout(0.02)
+                try:
+                    t.buf += t.sock.recv(65536)
+                except socket.timeout:
+                    continue
+                if any(f[0] == 8367 for f in t._pump()):
+                    got = True
+                    break
+            if got:
+                tour.append((time.perf_counter() - t0) * 1000)
+        tour.sort()
+        check(len(tour) >= N_TOUR * 0.98, f'2b. tour completion {len(tour)}/{N_TOUR}')
+        tour_p50 = tour[len(tour) // 2]
+        note(f'2b. tour 8423->8367 x{len(tour)}: p50={tour_p50:.2f}ms '
+             f'p95={tour[int(len(tour)*0.95)]:.2f}ms max={tour[-1]:.2f}ms')
+        pchat = struct.pack('<II', 0, 5) + b'bench' + b'\x00'   # kind0 textLen=5
+        chat = []
+        for _ in range(N_CHAT):
+            t0 = time.perf_counter()
+            t.send(5001, pchat)
+            deadline = time.perf_counter() + 1
+            got = False
+            while time.perf_counter() < deadline:
+                t.sock.settimeout(0.02)
+                try:
+                    t.buf += t.sock.recv(65536)
+                except socket.timeout:
+                    continue
+                if any(f[0] == 5002 for f in t._pump()):
+                    got = True
+                    break
+            if got:
+                chat.append((time.perf_counter() - t0) * 1000)
+        chat.sort()
+        check(len(chat) >= N_CHAT * 0.98, f'2b. chat completion {len(chat)}/{N_CHAT}')
+        chat_p50 = chat[len(chat) // 2]
+        note(f'2b. chat 5001->5002 x{len(chat)}: p50={chat_p50:.2f}ms '
+             f'p95={chat[int(len(chat)*0.95)]:.2f}ms max={chat[-1]:.2f}ms')
+        t.close()
+
         # ── 3. DB write throughput (6310 compose -> mails INSERT + 6314 push) ─
         w = login('benchWr')                                    # online recipient
         w.send(3001)
@@ -256,6 +312,8 @@ def main():
             check(rtt_p50 <= 5, f'5. ALIVE p50 {rtt_p50:.2f}ms <= 5（實測參考 0.8-0.9ms）')
             check(echo_rate >= 500, f'5. echo {echo_rate:.0f}/s >= 500（實測參考 1215-1429/s）')
             check(db_rate >= 50, f'5. db {db_rate:.0f}/s >= 50（實測參考 132/s）')
+            check(tour_p50 <= 5, f'5. tour p50 {tour_p50:.2f}ms <= 5（實測參考 0.18ms）')
+            check(chat_p50 <= 5, f'5. chat p50 {chat_p50:.2f}ms <= 5（實測參考 0.16ms）')
             note('PERF GATE ' + ('OK' if failures == 0 else f'{failures} FAIL'))
     finally:
         proc.terminate()

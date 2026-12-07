@@ -93,7 +93,7 @@ python3 soak-restart.py          # 重啟韌性 soak（~11s；自管 server—�
 python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server——500 並發持連 login+entry 178 conn/s／per-conn ~64KB／ALIVE echo 500/500 p50 1.58ms／拆線 500 全 closed）
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
-python3 bench.py                 # 效能基準 bench（~10s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s 底線，歷史實測 x2.5-4x）
+python3 bench.py                 # 效能基準 bench（~12s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s／tour·chat p50≤5ms（r151 2b 段）底線，歷史實測 x2.5-4x）
 npm run soak                     # 四十三場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~32 分鐘總入口；r145 實測 1899s＝31.6min）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r150）
+## 狀態（r151）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -627,6 +627,14 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
   （.git 歷史歸零再現——r148 程序重放：fetch＋reset --hard origin·r150 零寫入零損失；
   env 重裝 npm+bun 1.4.5）。鏈時長免全鏈重測——增量算術：soak-tournament 11.4→
   13.1s×2＝+3.4s → 估 1903s＝31.7min·宣稱 ~32min 不變（<0.3% 增量）。
+  r151 bench 擴充輪：**bench.py 2b 段 NEW**（tournament/chat handler 鏈 RTT）——r150
+  候選三案取捨（event.ts＝純 S→C builders 無 C→S handler·Capstone 重探＝沙盒無反編譯
+  素材→bench 擴充為唯一可執行案）：**tour 8423(team-detail key=7)→8367 全列表** ×200
+  （store 讀路徑——tournamentTeams() 8367 重組 ×200）p50=**0.18ms** p95=0.39ms；
+  **chat 5001(kind0)→5002 lobby 廣播 self-echo** ×200（r143 廣播路徑·3001 進場後）
+  p50=**0.16ms** p95=0.22ms。**gate 擴充**（section 5）：tour/chat p50≤5ms（同 ALIVE
+  閘慣例——實測 0.15-0.18ms＝27× 餘裕）→ PERF GATE 6 閘全綠。completion ≥98% 閘 ×2。
+  bench ~10s→~12s。verify 55 階段不變（bench timeout 180s 裕度足）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
