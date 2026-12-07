@@ -94,7 +94,7 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~12s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s／tour·chat p50≤5ms（r151 2b 段）底線，歷史實測 x2.5-4x）
-npm run soak                     # 四十五場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~34 分鐘總入口；r154 算術 2060s＝34.3min＝r145 實測 1899s＋tournament/promote/lobbycast 增量 160s）
+npm run soak                     # 四十五場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~35 分鐘總入口；r155 算術 2086s＝34.8min＝r154 2060s＋L2b 實測增量 26s——lobbycast 71s×2→84.5s/83.8s）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
@@ -676,7 +676,9 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   [4010, 6017×2, 6030, 6199, 6110]＋10× 3002（16 ops）。首跑一修：L2b-2 斷言
   6→60（實證後定值）。**第六次沙盒重置**（.git 歸零——r148/r155 程序重放：L2b
   編輯備份→fetch＋reset --hard origin（HEAD 34561e2）→回填零損失＋env 重裝）。
-  node+bun 全綠。伺服器零修改。
+  node+bun 全綠。verify 57 ALL GREEN 2328s＝38.8min 零 retries（est ~38min ✓；
+  lobbycast 實測 84.5s/83.8s＝r154 71s×2＋L2b 增量 26s→鏈算術 2086s＝34.8min
+  vs 宣稱 ~34min→訂正 ~35min——r132 熱點第四度）。伺服器零修改。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
