@@ -96,3 +96,21 @@ export const MVP_CLUB = {
 };
 export interface ClubSearch { id: number; name: string; count: number }
 export const MVP_CLUB_SEARCH: ClubSearch[] = [{ id: 42, name: 'MyClub', count: 3 }];
+
+// ---------- 8367 錦標賽隊伍（tournament_teams 表；r148 自 tournament.ts 集中化——r147 硬編碼軸 #1） ----------
+// demo 值＝r144 行為釘死的種子狀態（key 7/8·各 M2）；in-file 註解「原廠語義值需實機錄包；
+// wire 形狀為契約」沿用。f2/f48/f52/f56 語義低信心（§15.5 #4）——demo 0 值。
+export interface TourMember { key: number; name: string }
+export interface TourTeam {
+  idx: number; key: number; f2: number; name: string;
+  f48: number; f52: number; f56: number; members: TourMember[];
+}
+export const MVP_TOURNAMENT_TEAMS: TourTeam[] = [
+  { idx: 0, key: 7, f2: 0, name: 'TeamAlpha', f48: 0, f52: 0, f56: 0,
+    members: [{ key: 1, name: 'Alice' }, { key: 2, name: 'Bob' }] },
+  { idx: 1, key: 8, f2: 0, name: 'TeamBravo', f48: 0, f52: 0, f56: 0,
+    members: [{ key: 3, name: 'Carol' }, { key: 4, name: 'Dave' }] },
+];
+
+// ---------- 8370 TournamentEnter_Res 房名（r148 集中化） ----------
+export const MVP_TOURNAMENT_ROOM = { name: 'Tournament Lobby', name2: 'lobby' } as const;

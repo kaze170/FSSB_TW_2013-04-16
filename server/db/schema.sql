@@ -109,5 +109,15 @@ CREATE TABLE IF NOT EXISTS anticheat_reports(  -- r80 P1-11：7072 驗證違規�
   kind TEXT NOT NULL,            -- LEN / UNSOLICITED / DUPLICATE / HASH_DOMAIN / HASH_MISMATCH
   detail TEXT NOT NULL           -- 人讀細節（長度、hash 對照等）
 );
+CREATE TABLE IF NOT EXISTS tournament_teams(  -- r148：8367 隊伍持久化（schema v6；seed=MVP_TOURNAMENT_TEAMS）
+  key INTEGER PRIMARY KEY,       -- 隊伍 key（8368 max+1）
+  idx INTEGER NOT NULL,          -- 8367 逐隊 idx（→node+0）
+  f2 INTEGER NOT NULL DEFAULT 0, -- 8367 →node+2（語義低信心 §15.5 #4）
+  name TEXT NOT NULL,            -- char33 隊名
+  f48 INTEGER NOT NULL DEFAULT 0,-- 8367 →node+48
+  f52 INTEGER NOT NULL DEFAULT 0,-- 8367 →node+52
+  f56 INTEGER NOT NULL DEFAULT 0,-- 8367 →node+56
+  members TEXT NOT NULL DEFAULT '[]' -- TourMember[] JSON（[u32 memberKey][char15]×M）
+);
 CREATE INDEX idx_members_room ON room_members(room_id);
 CREATE INDEX idx_results_time ON match_results(played_at);

@@ -38,6 +38,38 @@ A.sendRaw(8432, new Uint8Array(8));
 A.sendRaw(8433, Uint8Array.of(2, 0, 0, 0));
 assert(A.got.length === 0, `misc handlers send no frames (got ${A.got.length})`);
 
+// r148 Task B：lobby.ts log-only ×10（r142 H1 群）offline 層——payload 同 soak-hsweep H1
+{
+  const b16 = new Uint8Array(16); b16.set(new TextEncoder().encode('Tgt'), 0);
+  const p6038 = new Uint8Array(2 + 4 + 15);
+  new DataView(p6038.buffer).setUint16(0, 1, true);
+  new DataView(p6038.buffer).setUint32(2, 9, true);
+  p6038.set(new TextEncoder().encode('Who'), 6);
+  const nm = (s: string, n = 15) => { const b = new Uint8Array(n); b.set(new TextEncoder().encode(s)); return b; };
+  A.sendRaw(4001, new Uint8Array([7, 0, 0, 0]));
+  A.sendRaw(4017, b16);
+  A.sendRaw(6038, p6038);
+  A.sendRaw(6095); A.sendRaw(6121); A.sendRaw(6411); A.sendRaw(6413);
+  A.sendRaw(8502, new Uint8Array([1, 0, 0, 0]));
+  A.sendRaw(8504, new Uint8Array([2, 0, 0, 0]));
+  A.sendRaw(8506, new Uint8Array([42, 0, 0, 0]));
+  A.sendRaw(8508, nm('Winner'));
+  A.sendRaw(6133, nm('SelfList'));
+  assert(A.got.length === 0, `lobby log-only ×11 (4001/4017/6038/6095/6121/6411/6413/8502/8504/8506/8508/6133) -> no frames (got ${A.got.length})`);
+}
+// r148：4005（session 邀請變體）offline——目標在線 → 6039 [u32 0]（r142 H2 wire 對照）
+{
+  const B = makeClient(router, { register: allSessions, name: 'B' });
+  login(B, 'Bob');
+  B.got.length = 0;
+  const nb = new Uint8Array(15); nb.set(new TextEncoder().encode('Bob'));
+  A.sendRaw(4005, nb);
+  assert(A.got.length === 0 && B.got.length === 1 && B.got[0].opcode === 6039
+    && B.got[0].payload.length === 4
+    && new DataView(B.got[0].payload.buffer).getUint32(0, true) === 0,
+    `4005 -> B 6039 [u32 0]、A 靜默（got B ${JSON.stringify(B.got.map(f => f.opcode))}）`);
+}
+
 // r104: router.dispatch 守衛——handler 例外不得殺 process（滿盒 mails UNIQUE 實證路徑）
 {
   const r2 = new Router();

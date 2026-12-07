@@ -605,6 +605,29 @@ async function main(): Promise<void> {
     assert(mgr.rooms.get(1)!.matchState === 'idle', '10.7 match idle after halftime end');
   }
 
+  // 10.7b 9102 變體（r148 Task B；r142 H4/H4b offline 對照）：末位載入者送 9102 ≡ 9100——
+  // memberLoaded 全滿 → PLAYING_BUNDLE；playing 後再送 → matchState 閘靜默
+  {
+    const aBefore = A.got.length;
+    const bBefore = B.got.length;
+    A.sendRaw(6022, new Uint8Array([0, 0, 0, 0]));
+    assert(JSON.stringify(A.got.slice(aBefore).map((f) => f.opcode)) === JSON.stringify([6301]), '10.7b A 6301');
+    assert(JSON.stringify(B.got.slice(bBefore).map((f) => f.opcode)) === JSON.stringify([6301]), '10.7b B 6301');
+    A.sendRaw(9100);
+    assert(A.got.length === aBefore + 1, '10.7b no bundle before all loaded');
+    B.sendRaw(9102);
+    assert(JSON.stringify(A.got.slice(aBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+      '10.7b A bundle via B 9102 (last loader)');
+    assert(JSON.stringify(B.got.slice(bBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+      '10.7b B bundle');
+    const aMark = A.got.length;
+    const bMark = B.got.length;
+    A.sendRaw(9102);
+    assert(A.got.length === aMark && B.got.length === bMark, '10.7b playing-after 9102 silent (matchState gate)');
+    A.sendRaw(6046);
+    assert(mgr.rooms.get(1)!.matchState === 'idle', '10.7b 6046 -> idle');
+  }
+
   // 10.8 問答示範鏈（r34 item 16）：9232 → 9310→9311(305B)→9312→9313→9314→9316→9322→9326→9334→9191→9259
   {
     const aBefore = A.got.length;
@@ -673,6 +696,18 @@ async function main(): Promise<void> {
       const aOps = A.got.slice(aBefore2 + 2).map((f) => f.opcode);
       assert(JSON.stringify(aOps) === JSON.stringify([6017, 3002]), '10.9 A kind1(Bob rejoin) + 3002');
     }
+  }
+
+  // 10.9c 3003 大廳進場 offline（r148 Task B）：新客端 → rejoin 閘不中 → 房列表條目（≥1×3002）
+  {
+    const F = makeClient(router, { register: allSessions, name: 'F' });
+    login(F, 'Frank');
+    F.got.length = 0;
+    F.sendRaw(3003);
+    const opsF = F.got.map((f) => f.opcode);
+    assert(opsF.filter((op) => op === 3002).length >= 1,
+      `10.9c F 3003 -> room list entries (got ${JSON.stringify(opsF)}）`);
+    assert(mgr.rooms.get(1)!.members.size === 2, '10.9c room untouched by 3003');
   }
 
   // 11. B 6069 離開 → A 收 kind3 23B + 3002(109B)

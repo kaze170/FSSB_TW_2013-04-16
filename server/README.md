@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r147）
+## 狀態（r148）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -589,6 +589,23 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
   非缺口；router unknown-op 無回應（已定案）；真實作 52 op 有回應。**⑥程式化對帳**：
   跨檔 op 重複註冊 **0**；覆蓋 91 op 全 ≥1；計數四方（43 段/29 支/55 階段/埠至 52784）
   ✓；附錄 C 冪等 ✓；MD rows 零重複 ✓。
+  r148 三項修復輪（r147 盤點建議全做；**r137 以來首次 src 變更**）：**①teams 落 db**——
+  schema **v6** `tournament_teams`（schema.sql＋Store.open 補建雙保險；members 落 JSON）＋
+  seed.ts 集中化（`MVP_TOURNAMENT_TEAMS`＋`MVP_TOURNAMENT_ROOM`＋TourTeam/TourMember
+  界面搬家——r147 硬編碼軸解）；tournament.ts 改 `store.tournamentTeams()` 載入＋
+  8368/8369/8374/8389/8411 五 mutation `saveTournamentTeam()` upsert（**8391 密碼仍
+  不落盤＝r144 釘死行為不變**）；soak-tournament 新增 **K16 重啟持久段**（同 DB
+  restart → 8423 → 8367 N=4 全狀態倖存·node+bun 綠）＋K17。**②17 單層 op 升二層**
+  （r147 勘誤清單全收）：test-misc lobby log-only ×11（4001/4017/6038/6095/6121/
+  6411/6413/8502/8504/8506/8508/6133 靜默）＋**4005→6039**（B 需 `register: allSessions`
+  ——`_userName` 尋址）；test-room **10.7b 9102**（末位載入者送 9102 ≡ 9100 →
+  PLAYING_BUNDLE＋playing 後靜默＝r142 H4/H4b offline 對照）＋**10.9c 3003**（新客端
+  →房列表 ≥1×3002）；test-tournament **8371 變體**（payload 不敏感）＋**8409 靜默**。
+  **③8370 非 0 路徑演練**：builder −31/−4/−1 三形狀 78B u32 roundtrip（MVP handler
+  恆送 0＝線上釘死不變）。**收案後 91 op 覆蓋全 ≥2 層（程式化掃描背書——r147 教訓
+  實踐）**。首跑一修：in-memory 路徑缺 v6 表→schema.sql 補建（openInMemory 只跑
+  schema.sql）；4005 offline 一修（register 選項）；test-misc 覆蓋掃描抓漏 6133 補上。
+  soak **四十三場次**／verify **55 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

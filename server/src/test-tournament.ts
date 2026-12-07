@@ -21,6 +21,15 @@ function assert(cond: unknown, msg: string): void {
 
 // ---------- unit: builder lengths ---------- (A.5 逐行定案)
 assert(build8370(0, 1, 2, 3, 4, 5, 6, 'a', 'b').length === 78, '8370 = 78B (4+24+33+17)');
+{
+  // r148 Task C：result 非 0 路徑演練（−31 回大廳／−4 開房 UI／−1 彈窗——MD A.5 定案四值）。
+  // MVP handler 恆送 0（線上釘死：r144 soak K1＋本檔 8412 鏈）；builder 三非 0 路徑形狀離線釘死。
+  const neg = (v: number) => {
+    const p = build8370(v, 1, 0, 0, 0, 0, 0, 'a', 'b');
+    return p.length === 78 && new DataView(p.buffer).getUint32(0, true) === (v >>> 0);
+  };
+  assert(neg(-31) && neg(-4) && neg(-1), '8370 result -31/-4/-1 shapes 78B (u32 roundtrip)');
+}
 assert(build8390('x').length === 33, '8390 = 33B');
 assert(build8392('y').length === 17, '8392 = 17B');
 assert(build8394(1, 'Alice').length === 19, '8394 = 19B');
@@ -136,6 +145,15 @@ async function main(): Promise<void> {
   assert(f[0].payload.length === 78 && new DataView(f[0].payload.buffer).getInt32(0, true) === 0, '8370 78B result=0');
   const n8367 = walk8367(f[1].payload);
   assert(n8367 === 2, `8367 walk = 2 teams (got ${n8367}, len ${f[1].payload.length})`);
+
+  // r148：8371 變體（r142 H3 offline 對照；payload 不敏感）→ 同對
+  c.send(8371, new Uint8Array([1, 0, 0, 0]));
+  f = await c.read(2);
+  assert(f.map(x => x.opcode).join(',') === '8370,8367', `8371 -> [8370, 8367] (got ${f.map(x => x.opcode)})`);
+  // r148：8409 log-only offline（r142 H1 群最後一員的 offline 層——覆蓋升二層）
+  c.send(8409, new Uint8Array([3, 0, 0, 0]));
+  f = await c.read(0, 300);
+  assert(f.length === 0, '8409 log-only -> no reply (offline)');
 
   // 8366 select -> 8390(33B) + 8392(17B)
   c.send(8366, new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0]));

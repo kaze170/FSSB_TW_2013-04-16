@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""r144 tournament 錦標賽族 live wire soak — 25-op 狀態機（teams/selectedKey）全釘。
+"""r148 tournament 錦標賽族 live wire soak — 25-op 狀態機（teams/selectedKey）全釘＋teams 落 db 持久化。
 
 盤點（r144）：r142 hsweep 僅首測 8371（→[8370,8367]）＋13 個 log-only 靜默；
 test-tournament.ts 離線只釘 builder 長度（8370=78B／8390=33B／8394=19B／8398=41B…）。
@@ -31,7 +31,10 @@ Phases:
       13 log-only 靜默（8360/8361/8376/8379/8380/8384/8386/8393/8396/8402/8409/
       8415/8425）／8368 41B 短載建隊（pwd=""→key=10）／8369 未知 key=999 →
       fallback teams[0]（TA +Alice）
-  K15 3407 探針＋SIGTERM exit 0
+  K15 3407 探針＋SIGTERM exit 0（第一運行）
+  K16 r148 重啟持久化：同 DB restart → 8423 → 8367 N=4 全狀態倖存
+      （tournament_teams schema v6——r147 疑慮軸「模組級狀態非持久」解）
+  K17 第二運行 SIGTERM exit 0
 
 Run: python3 soak-tournament.py        # node 變體
      python3 soak-tournament.py bun    # bun 變體（缺失自 SKIP rc0）
@@ -456,7 +459,7 @@ def main():
         check(ok, f'K14g. 8369 未知 key=999 → fallback teams[0] TeamAlpha'
                   f'（+Alice）→ 8394（{ops(f)}）')
 
-        # ── K15. 探針＋SIGTERM ────────────────────────────────────────
+        # ── K15. 探針＋SIGTERM（第一運行收尾）─────────────────────────
         A.send(3407)
         f = collect(A, 1, 1.5)
         check(ops(f) == [3408], f'K15a. 全掃後 3407 健康（{ops(f)}）')
@@ -469,6 +472,37 @@ def main():
             proc.kill()
             rc = -9
         check(rc == 0, f'K15b. SIGTERM → exit 0（got {rc}）')
+
+        # ── K16. r148 teams 落 db 持久化：重啟（同 DB）→ 8423 全狀態倖存 ─
+        # 第一運行末狀態：TA[key7 M2 Bob,Alice]／TB[key8 M3]／TeamSoak[key9]／TeamX2[key10]
+        proc = spawn()
+        check(wait_up(proc), 'K16a. restart server up（同 DB——seedAll 不覆蓋既有資料）')
+        C = login('Charlie')
+        C.send(8423, p8423(7))
+        f = collect(C, 1, 2.0)
+        ok = ops(f) == [8367]
+        detail = ''
+        if ok:
+            L = f[0][1]
+            _, _, _, N, _, ts = parse8367(L)
+            ok = (N == 4
+                  and [t['name'] for t in ts]
+                  == ['TeamAlpha', 'TeamBravo', 'TeamSoak', 'TeamX2']
+                  and [t['M'] for t in ts] == [2, 3, 0, 0]
+                  and ts[0]['members'] == ['Bob', 'Alice']
+                  and ts[1]['members'] == ['Carol', 'Dave', 'Alice'])
+            detail = f'N={N} names={[t["name"] for t in ts]} M={[t["M"] for t in ts]}'
+        check(ok, f'K16b. 重啟後 8423 → 8367 N=4 全狀態倖存'
+                  f'（TA M2 [Bob,Alice]／TB M3／TeamSoak／TeamX2——tournament_teams 落 db）'
+                  f'（{detail or ops(f)}）')
+        C.close()
+        proc.terminate()
+        try:
+            rc = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            rc = -9
+        check(rc == 0, f'K17. 第二運行 SIGTERM → exit 0（got {rc}）')
     finally:
         try:
             proc.terminate()

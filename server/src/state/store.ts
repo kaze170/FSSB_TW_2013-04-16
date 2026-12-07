@@ -8,8 +8,8 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   MVP_SERVERS, MVP_CHANNELS, MVP_FLAGS, MVP_PROFILE, MVP_FRIENDS, MVP_RANGES,
-  MVP_MAILS, MVP_CLUB, type FriendInfo, type SelfProfile, type Mail,
-  type ServerLoad, type ChannelEntry, type ClubMember, type ClubSearch,
+  MVP_MAILS, MVP_CLUB, MVP_TOURNAMENT_TEAMS, type FriendInfo, type SelfProfile, type Mail,
+  type ServerLoad, type ChannelEntry, type ClubMember, type ClubSearch, type TourTeam,
 } from './seed.ts';
 
 export class Store {
@@ -54,6 +54,12 @@ export class Store {
     // r80：schema v5 anticheat_reports（7072 驗證違規落盤——P1-11 errReportLog 路徑）
     db.exec(`CREATE TABLE IF NOT EXISTS anticheat_reports(
       at INTEGER NOT NULL, user TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)`);
+    // r148：schema v6 tournament_teams（8367 隊伍持久化——r147 疑慮軸「模組級狀態非持久」解）；
+    // members 落 JSON（TourMember[]）；seed 由 seedAll 灌 MVP_TOURNAMENT_TEAMS
+    db.exec(`CREATE TABLE IF NOT EXISTS tournament_teams(
+      key INTEGER PRIMARY KEY, idx INTEGER NOT NULL, f2 INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL, f48 INTEGER NOT NULL DEFAULT 0, f52 INTEGER NOT NULL DEFAULT 0,
+      f56 INTEGER NOT NULL DEFAULT 0, members TEXT NOT NULL DEFAULT '[]')`);
     // r75：mails.recipient 欄（6310 寫信收件人）——舊庫 ALTER 補欄（冪等：有欄即跳過）
     const mailCols = db.prepare("PRAGMA table_info(mails)").all() as { name: string }[];
     if (!mailCols.some((c) => c.name === 'recipient')) {
@@ -96,6 +102,9 @@ export class Store {
       .run(MVP_CLUB.clubId, MVP_CLUB.name, MVP_CLUB.notice, MVP_CLUB.leader);
     const cm = ins('INSERT INTO club_members(club_id, char_id, name, grade, level) VALUES (?, ?, ?, ?, ?)');
     for (const m of MVP_CLUB.members) cm.run(MVP_CLUB.clubId, m.id, m.name, m.grade, m.level);
+    const tt = ins('INSERT INTO tournament_teams(key, idx, f2, name, f48, f52, f56, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const t of MVP_TOURNAMENT_TEAMS)
+      tt.run(t.key, t.idx, t.f2, t.name, t.f48, t.f52, t.f56, JSON.stringify(t.members));
   }
 
   // ---------- getters（回傳形狀與 seed 常數完全一致） ----------
@@ -280,6 +289,29 @@ export class Store {
       'SELECT c.id, c.name, COUNT(m.char_id) AS n FROM clubs c ' +
       'LEFT JOIN club_members m ON m.club_id = c.id GROUP BY c.id ORDER BY c.id',
     ).all().map((r: any) => ({ id: Number(r.id), name: String(r.name), count: Number(r.n) }));
+  }
+
+  // ---------- r148 tournament_teams（8367 隊伍持久化；schema v6） ----------
+
+  /** 讀全部隊伍（idx 序；members 由 JSON 還原）——tournament.ts 模組初始化載入。 */
+  tournamentTeams(): TourTeam[] {
+    return this.db.prepare(
+      'SELECT key, idx, f2, name, f48, f52, f56, members FROM tournament_teams ORDER BY idx, key',
+    ).all().map((r: any) => ({
+      key: Number(r.key), idx: Number(r.idx), f2: Number(r.f2), name: String(r.name),
+      f48: Number(r.f48), f52: Number(r.f52), f56: Number(r.f56),
+      members: JSON.parse(String(r.members)) as TourTeam['members'],
+    }));
+  }
+
+  /** upsert 單隊（8368 建隊／8369·8374 加入／8411 退出／8389 改名後呼叫；8391 密碼不落盤＝r144 釘死行為）。 */
+  saveTournamentTeam(t: TourTeam): void {
+    this.db.prepare(
+      'INSERT INTO tournament_teams(key, idx, f2, name, f48, f52, f56, members) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(key) DO UPDATE SET idx=excluded.idx, f2=excluded.f2, name=excluded.name, ' +
+      'f48=excluded.f48, f52=excluded.f52, f56=excluded.f56, members=excluded.members',
+    ).run(t.key, t.idx, t.f2, t.name, t.f48, t.f52, t.f56, JSON.stringify(t.members));
   }
 
   /** 3408 51B 不透明記錄（§9.1/r42）——name 取自 friends 表第 i 列。 */

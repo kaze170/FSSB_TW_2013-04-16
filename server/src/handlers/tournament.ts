@@ -19,20 +19,15 @@
 import type { PacketHandler, TcpSession } from '../transport/tcpSession.ts';
 import { cstr, concat, strField, u32le } from '../codec/wire.ts';
 import { dbg } from '../net/log.ts';
+import { store } from '../state/store.ts';
+import { MVP_TOURNAMENT_ROOM, type TourMember, type TourTeam } from '../state/seed.ts';
 
-export interface TourMember { key: number; name: string }
-export interface TourTeam {
-  idx: number; key: number; f2: number; name: string;
-  f48: number; f52: number; f56: number; members: TourMember[];
-}
+// r148：TourMember/TourTeam 界面＋demo 隊伍種子＋8370 房名集中 state/seed.ts（r147 硬編碼軸）；
+// teams 落 db tournament_teams（schema v6）——重啟持久（r147 疑慮軸解）。行為面不變：
+// 8391 密碼仍僅 log 不儲存（r144 釘死）；selectedKey/roomID 仍為行程內 UI 狀態。
+export type { TourMember, TourTeam };
 
-// ---- demo lobby state (原廠語義值需實機錄包；wire 形狀為契約) ----
-const teams: TourTeam[] = [
-  { idx: 0, key: 7, f2: 0, name: 'TeamAlpha', f48: 0, f52: 0, f56: 0,
-    members: [{ key: 1, name: 'Alice' }, { key: 2, name: 'Bob' }] },
-  { idx: 1, key: 8, f2: 0, name: 'TeamBravo', f48: 0, f52: 0, f56: 0,
-    members: [{ key: 3, name: 'Carol' }, { key: 4, name: 'Dave' }] },
-];
+let teams: TourTeam[] = store.tournamentTeams();
 let selectedKey = teams[0].key;   // *(layer+420) 對應
 let roomID = 1;
 
@@ -101,12 +96,12 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
     // 8371/sub_5E0FA0、8412/sub_6F6B20（大廳＋VS 大廳）：進入錦標賽（空）→ 8370(0)＋8367 列表
     8371: (_op, p, s) => {
       log('tournament', `8371 enter (${p.length}B)`);
-      s.send(8370, build8370(0, roomID, 0, 0, 0, 0, 0, 'Tournament Lobby', 'lobby'));
+      s.send(8370, build8370(0, roomID, 0, 0, 0, 0, 0, MVP_TOURNAMENT_ROOM.name, MVP_TOURNAMENT_ROOM.name2));
       s.send(8367, build8367(teams, teams.length, 0, 0, 0));
     },
     8412: (_op, p, s) => {
       log('tournament', `8412 enter from lobby (${p.length}B)`);
-      s.send(8370, build8370(0, roomID, 0, 0, 0, 0, 0, 'Tournament Lobby', 'lobby'));
+      s.send(8370, build8370(0, roomID, 0, 0, 0, 0, 0, MVP_TOURNAMENT_ROOM.name, MVP_TOURNAMENT_ROOM.name2));
       s.send(8367, build8367(teams, teams.length, 0, 0, 0));
     },
     // 8360/sub_8A9FA0 (12B)：[u32 A=控制項(layer+0x108)成員@0xA8][u32 B=控制項(layer+0x10c)成員@0xEC][u32 idx]
@@ -139,6 +134,7 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
         const key = teams.reduce((m, x) => Math.max(m, x.key), 0) + 1;
         t = { idx: teams.length, key, f2: 0, name: name || `Team${key}`, f48: 0, f52: 0, f56: 0, members: [] };
         teams.push(t);
+        store.saveTournamentTeam(t);   // r148：建隊落盤
       }
       selectedKey = t.key;
       log('tournament', `8368 create team a=${p.length >= 4 ? dv(p, 0) : '?'} b=${p.length >= 8 ? dv(p, 4) : '?'} name="${name}" pwd="${pwd}" (${p.length}B)`);
@@ -151,7 +147,7 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
       const pwd = p.length >= 29 ? cstr(p, 12, 17) : '';
       const t = teamOf(key) ?? teams[0];
       const me = getName(s);
-      if (me && !t.members.some(m => m.name === me)) t.members.push({ key: t.members.length + 1, name: me });
+      if (me && !t.members.some(m => m.name === me)) { t.members.push({ key: t.members.length + 1, name: me }); store.saveTournamentTeam(t); }
       log('tournament', `8369 join A=${p.length >= 4 ? dv(p, 0) : '?'} B=${p.length >= 8 ? dv(p, 4) : '?'} key=${key} pwd="${pwd}" (${p.length}B)`);
       s.send(8394, build8394(1, me));
     },
@@ -159,7 +155,7 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
     8374: (_op, p, s) => {
       const t = teamOf(selectedKey) ?? teams[0];
       const me = getName(s);
-      if (me && !t.members.some(m => m.name === me)) t.members.push({ key: t.members.length + 1, name: me });
+      if (me && !t.members.some(m => m.name === me)) { t.members.push({ key: t.members.length + 1, name: me }); store.saveTournamentTeam(t); }
       log('tournament', `8374 join team ${t.name} (${p.length}B)`);
       s.send(8394, build8394(1, me));
     },
@@ -187,7 +183,7 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
     8389: (_op, p, s) => {
       const name = p.length >= 33 ? cstr(p, 0, 33) : '';
       const t = teamOf(selectedKey) ?? teams[0];
-      if (name) t.name = name;
+      if (name) { t.name = name; store.saveTournamentTeam(t); }   // r148：改名落盤
       log('tournament', `8389 rename -> "${name}" (${p.length}B)`);
       s.send(8390, build8390(t.name));
     },
@@ -216,7 +212,7 @@ export function tournamentHandlers(getName: (s: TcpSession) => string): Record<n
       const t = teamOf(selectedKey) ?? teams[0];
       const me = getName(s);
       const i = t.members.findIndex(m => m.name === me);
-      if (i >= 0) t.members.splice(i, 1);
+      if (i >= 0) { t.members.splice(i, 1); store.saveTournamentTeam(t); }   // r148：退出落盤
       log('tournament', `8411 exit team ${t.name} (${p.length}B)`);
       s.send(8399, build8399(t.name));
     },

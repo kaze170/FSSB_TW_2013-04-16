@@ -79,7 +79,7 @@ STAGES_SELF = [
     ('soak-hsweep:bun', 'python3 soak-hsweep.py bun', 240, 1),   # r142: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-chat', 'python3 soak-chat.py', 240, 1),   # r143: chat 5001/5002 邊界＋負載互播正確性
     ('soak-chat:bun', 'python3 soak-chat.py bun', 240, 1),   # r143: 同電池第二運行時；bun 缺失自 SKIP
-    ('soak-tournament', 'python3 soak-tournament.py', 240, 1),   # r144: tournament 25-op 狀態機 live wire（teams/selectedKey 共享）
+    ('soak-tournament', 'python3 soak-tournament.py', 240, 1),   # r148: tournament 25-op 狀態機＋teams 落 db 持久化（重啟倖存 K16）
     ('soak-tournament:bun', 'python3 soak-tournament.py bun', 240, 1),   # r144: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-promote', 'python3 soak-promote.py', 240, 1),   # r146: offline-only 14 op live wire 升級（log-only 靜默＋dbg forensics）
     ('soak-promote:bun', 'python3 soak-promote.py bun', 240, 1),   # r146: 同電池第二運行時；bun 缺失自 SKIP
