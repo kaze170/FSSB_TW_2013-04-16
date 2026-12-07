@@ -94,7 +94,7 @@ python3 soak-scale.py            # 容量邊界 soak（~10s；自管 server—�
 python3 soak-endurance.py        # 耐久 soak（~10 分鐘，ENDURANCE_SECS 可調；npm run soak:endurance；時間維度——背靠背比賽 x101／cap 逐出 50/101 實證／roomKey 102 單調／RSS +1.5MB 零慢洩漏／db 148KB 有界；不入 verify 標準鏈）
 python3 soak-alive-kick.py       # ALIVE 真踢除 soak（~130s；120s 不 echo → EOF 落 (120,132]s＋重登確認）
 python3 bench.py                 # 效能基準 bench（~12s；`--check` = r122 回歸閘——login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s／tour·chat p50≤5ms（r151 2b 段）底線，歷史實測 x2.5-4x）
-npm run soak                     # 四十五場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~32 分鐘總入口；r145 實測 1899s＝31.6min）
+npm run soak                     # 四十五場次 soak 串跑（frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast x2＝node＋bun 雙變體；前段 alive/kick/p2p 為外接 server 型——先 npm start；段 4 起自管——verify.py 已自動 served_block 編排）（~34 分鐘總入口；r154 算術 2060s＝34.3min＝r145 實測 1899s＋tournament/promote/lobbycast 增量 160s）
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r153）
+## 狀態（r154）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -657,6 +657,15 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   156KB（FSRE blob 隨列逐出）·**E7** 全程存活＋fresh login 健康。**r148 schema v6
   零干擾**（tournament_teams 2 行不入耐久週期·檔案有界不變）。node-only gate（r110
   即然——bun 變體未設計）。伺服器零修改。
+  r154 盤點輪 VII（r151/r152/r153 三輪後·r136 節奏第七度）：**零功能缺失＝est 訂正輪**。
+  ①覆蓋矩陣重掃：91 op 單層 ∅ 全零 ∅（**≥2 維持**）。②計數四方（45 段/30 支/57 階段/
+  埠至 52794）＋三頭 r153 ✓。③附錄 C 冪等（755/755/34/71）✓。④MD rows 1-200 零重複。
+  ⑤v6 雙保險一致（schema.sql↔store.ts 8 欄）✓。⑥**鏈時長算術對帳**：r145 實測
+  1899s＋tournament K16-18（+3.5s×2）＋promote（+5.7s×2）＋lobbycast（+71s×2）＝
+  **2060s＝34.3min vs 宣稱 ~33min＝+1.3min 漂移→訂正 ~34min**（r132「時長宣稱是
+  漂移熱點」第三度再現——增量段未重測基準的教訓；免全鏈重測＝增量算術有據）。
+  ⑦verify est 對帳：audited 2206s＝36.8min vs 宣稱 ~37min ✓。⑧server/src 零變更自
+  r149（9befcf9——r150-r153 全為工具/文檔輪）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
