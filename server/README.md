@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r156）
+## 狀態（r157）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -696,6 +696,15 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   retries（est ~38min ✓；e2e live 31.7s/29.9s＝+12 checks 增量 ~7s→鏈算術 2093s＝
   34.9min 仍在 ~35min 免訂正）。首跑 soak-frag P0 暫態（server up 連線拒絕 60.7s
   rc=1——重跑全綠零重現＝r152/r154 暫態同族）。
+  r157 盤點輪 VIII（r136 節奏第八度·九批次）：**零功能缺失＋第七次沙盒重置恢復**。
+  ①覆蓋矩陣：98 registered ops（96 literal＋computed 32118＋ALIVE）程式化 ≥2 層全數
+  成立。②計數四方＋三頭 r156 ✓（「231」殘留 ×3 皆歷史輪段）。③附錄 C 冪等 ✓。
+  ④§14 rows 集合 {1..203}\{90,104} 零重複零缺失（101-106/116 晚補亂序＝歷史布局）。
+  ⑤v6 雙保險 8 欄一致 ✓。⑥鏈算術 2086s＝34.8min vs ~35min 免訂正（e2e +7s 屬
+  verify 不入 soak 鏈）。⑦verify est：audited 2249s＝37.5min ✓。⑧r156 src 變更面：
+  store.mails() 殘餘＝僅 store 內部；唯一 C→S u16-len 讀（6310）clamp ✓；6316 首筆
+  flag 現地 ✓。⑨**第七次沙盒重置**（盤點 B6 發現 HEAD＝f599c4d 歸零——程序重放
+  fetch＋reset --hard origin（f0e138c）→四 commit 零損失＋npm/bun 重裝＋typecheck 0）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
