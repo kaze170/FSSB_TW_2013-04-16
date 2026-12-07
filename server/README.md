@@ -692,7 +692,10 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   ④offline 收件人零通知→該收件人日後 3001 進場 entry 6301 補送（持久化鏈 live 實證）。
   e2e-live **243 checks（+12）×2 × node+bun** 全綠；test-mailbox +4 段（短包/謊報/廣播
   可見性矩陣/offline 持久鏈）node+bun 全綠；compose→delete 釋放 id＝雙跑冪等。
-  typecheck 0。smoke 15 套 ×2 全綠。
+  typecheck 0。smoke 15 套 ×2 全綠。verify 57 ALL GREEN audited 2249s＝37.5min 零
+  retries（est ~38min ✓；e2e live 31.7s/29.9s＝+12 checks 增量 ~7s→鏈算術 2093s＝
+  34.9min 仍在 ~35min 免訂正）。首跑 soak-frag P0 暫態（server up 連線拒絕 60.7s
+  rc=1——重跑全綠零重現＝r152/r154 暫態同族）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
