@@ -33,6 +33,11 @@ export const MVP_PROFILE: SelfProfile = {
   train: new Array(14).fill(0) as number[],
 };
 
+// ---------- 帳號/錢包（1004 cashPoints／6077 點數；r159 集中化——原 auth.ts/roomView.ts
+// 內联 100000 雙處違反 r147「demo 值唯一來源」軸；真值待 §15.5 #5 實機錄包替換） ----------
+export const MVP_ACCOUNT = { grade: 1, cashPoints: 100000, pcBangGrade: 0 };
+export const MVP_WALLET = { sp: 100000, bp: 50000 };
+
 // ---------- 好友（friends 表；§9.9：status 1線上/2房內/4第二清單/5遊戲中） ----------
 export interface FriendInfo {
   name: string; status: number; online: number;

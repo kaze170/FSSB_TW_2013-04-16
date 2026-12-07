@@ -6,6 +6,7 @@ import { dbg } from '../net/log.ts';
 import type { TcpSession } from '../transport/tcpSession.ts';
 import { RoomManager, type Room, type RoomMember } from '../state/rooms.ts';
 import { store } from '../state/store.ts';
+import { MVP_WALLET } from '../state/seed.ts';
 import {
   build6017Kind1, build6017Kind2, build6017Kind3, build6017Kind4,
   build6030, build4010, build3002, build76, build4006,
@@ -58,7 +59,7 @@ export function ensureLobbyEntry(s: TcpSession, mgr: RoomManager, allSessions?: 
   if (s._lobbyEntered) return;
   s._lobbyEntered = true;
   s.send(5057);                        // T_EVENT_LOGIN_01 進入頻道完成
-  s.send(6077, build6077(0, 100000, 50000)); // 點數 SP/BP
+  s.send(6077, build6077(0, MVP_WALLET.sp, MVP_WALLET.bp)); // 點數 SP/BP（r159 seed 集中化）
   s.send(5555, build5555([]));         // 無公告
   s.send(6135, build6135(0, 0, 0, 0)); // 角色選擇完成（欄位語義低信心，MVP 全 0）
   s.send(6110, build6110Lobby(selfStateOf(mgr, s))); // 自我狀態（大廳形態 159B）

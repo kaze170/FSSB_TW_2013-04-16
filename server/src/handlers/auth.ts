@@ -9,6 +9,7 @@ import {
   LOGIN_RECONNECT_KICK,
 } from './login.ts';
 import { store } from '../state/store.ts';
+import { MVP_ACCOUNT } from '../state/seed.ts';
 import { config } from '../config.ts';
 import { dbg, info } from '../net/log.ts';
 import { u32le } from '../codec/wire.ts';
@@ -50,8 +51,8 @@ function handleLoginCert(op: number, payload: Uint8Array, s: TcpSession): void {
   s._userName = userName; // r25: lobby/room 顯示名
   info(`[auth] ${op} cert=${payload.length}B user="${userName}" -> 1004 + 1497(0)`);
   s.send(1004, buildLogin1004({
-    userName, userGrade: 1, cashPoints: 100000,
-    pcBangGrade: 0, ageFlag2: 0,
+    userName, userGrade: MVP_ACCOUNT.grade, cashPoints: MVP_ACCOUNT.cashPoints,
+    pcBangGrade: MVP_ACCOUNT.pcBangGrade, ageFlag2: 0,
     servers: store.servers(), cert37, adultFlag: 0,
   }));
   s.send(APP_LOGIN_OK, u32le(0));
