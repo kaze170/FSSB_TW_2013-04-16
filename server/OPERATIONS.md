@@ -90,6 +90,8 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | soak-tournament:bun | 52774 | r151.db/r151-tour-bun.log |
 | soak-promote | 52780 | r152.db/r152-promote.log（offline-only 14 op 升級） |
 | soak-promote:bun | 52784 | r153.db/r153-promote-bun.log |
+| soak-lobbycast | 52790 | r154.db/r154-cast.log（3002 廣播風暴完整性） |
+| soak-lobbycast:bun | 52794 | r155.db/r155-cast-bun.log |
 | soak-p2p-deep | 52586（r114 挪位避 C9） | r113 |
 
 /tmp 檔案命名 = 當輪 r 號（歷史檔名保留原輪號）。
@@ -128,10 +130,10 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | 閘 | 命令 | 耗時 | 覆蓋 |
 |---|---|---|---|
 | 單元+煙囪 | `npm run smoke` | ~11s | 15 項 npm-run（store/handlers/p2p/observer/replay…） |
-| soak 四十三場次（29 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote bun 變體） | `npm run soak` | ~32min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
+| soak 四十五場次（30 支＋frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast bun 變體） | `npm run soak` | ~33min | 前段 alive/kick/p2p 需 live server 52200；段 4 起自管 |
 | bench | `npm run bench` | ~1min | 吞吐四段＋2b tour/chat RTT（r151）；**`--check` = 回歸閘**（r122＋r151：login p50≤200ms／echo p50≤5ms 且 ≥500/s／db ≥50/s／tour p50≤5ms／chat p50≤5ms——歷史實測 ×2.5-4x，verify 內啟用） |
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify） |
-| 一鍵總閘 | `npm run verify` | ~35min | 55 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote 段 retries=1）。**執行環境慣例＝bash 直跑/nohup**（r136 實錄：特定代跑環境下 smoke 觀戰清理斷言假陽——`npm run smoke` 直跑與 bash 內 verify 全綠） |
+| 一鍵總閘 | `npm run verify` | ~36min | 57 階段全電池（served_block 自動起停 server；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段 retries=1）。**執行環境慣例＝bash 直跑/nohup**（r136 實錄：特定代跑環境下 smoke 觀戰清理斷言假陽——`npm run smoke` 直跑與 bash 內 verify 全綠） |
 
 暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。

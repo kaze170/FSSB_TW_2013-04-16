@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r151）
+## 現況（r152）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -58,7 +58,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   datagram 解剖＋20005 ALIVE 雙向欄位＋tag 契約＋peers 統計，CLI --p2p）；fsre2pcap（r90：
   FSRE blob → 合成 pcap，fsdissect 閉環互證——落庫重播與 wire 捕獲等價）。
 - **測試板**：15 套 offline suites＋codec selftest＋live E2E 231 checks（冪等×2）＋e2e-replay
-  全鏈 E2E＋四十三場次 soak（`npm run soak`；r98 併發正確性／r99+r105 churn＋滿盒／r106 fuzz-lite
+  全鏈 E2E＋四十五場次 soak（`npm run soak`；r98 併發正確性／r99+r105 churn＋滿盒／r106 fuzz-lite
   ／r109 容量 500 並發持連／r110 耐久 600s——cap 逐出 50/101＋零慢洩漏，
   `npm run soak:endurance` standalone／r111 重啟韌性——SIGTERM 零 stale online／r112 config 矩陣——
   13 實例＋anticheat 硬不變量釘死＋bind 碰撞 fail-fast／r113 P2P deep soak——
@@ -95,10 +95,11 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r146 offline-only 升級——14 op 補上 wire 實測（91 op 全數 ≥1 層·log-only 27 op 全數釘死；r147 勘誤「≥2」→17 op 單層 soak）／
   r148 三項修復——tournament_teams 落 db v6＋seed 集中化·17 單層 op 升二層（**91 op 全 ≥2**）·8370 非 0 路徑演練／
   r149 舊庫相容——legacy db boot 崩潰實證＋自癒閘（teams 空表補種）＋K18 wire e2e／
-  r150 盤點 VI——兩輪 src 變更回歸總檔（91 op ≥2 程式化背書成立·v6 雙保險一致·零缺失））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r150 盤點 VI——兩輪 src 變更回歸總檔（91 op ≥2 程式化背書成立·v6 雙保險一致·零缺失）／
+  r151 bench 2b tour/chat RTT（PERF GATE 6 閘）／r152 廣播風暴——3002 事件型 per-member 完整性（55/310/55 幀精確對帳·room/lobby 雙通道語義））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
-  ＋**一鍵總閘 `npm run verify`**（r101 起；r146：55 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
-  node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x40＋live node/bun ×2＋alive/p2p/kick；
+  ＋**一鍵總閘 `npm run verify`**（r101 起；r152：57 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
+  node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；
   暫態段 retries=1；VERIFY ALL GREEN）
   ＋TOC 15/15 程式驗證。
 - **殘餘工作**：全部在 MD **§15.5** 實機錄包作業清單＋**§15.6** 逐項執行劇本（r107：採集總表

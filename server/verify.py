@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun) / soak-tournament(node+bun) / soak-promote(node+bun)
+  soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun) / soak-tournament(node+bun) / soak-promote(node+bun) / soak-lobbycast(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
   live x2     e2e-live.py twice (231 checks, idempotent)   [node server]
@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~35 min with bun, ~23 min without（r151 audited 2073s＝34.5min；r150 2061s）.
+timeout is enforced). Total ~36 min with bun, ~24 min without（r152 est；r151 audited 2073s＝34.5min）.
 """
 import os
 import socket
@@ -83,6 +83,8 @@ STAGES_SELF = [
     ('soak-tournament:bun', 'python3 soak-tournament.py bun', 240, 1),   # r144: 同電池第二運行時；bun 缺失自 SKIP
     ('soak-promote', 'python3 soak-promote.py', 240, 1),   # r146: offline-only 14 op live wire 升級（log-only 靜默＋dbg forensics）
     ('soak-promote:bun', 'python3 soak-promote.py bun', 240, 1),   # r146: 同電池第二運行時；bun 缺失自 SKIP
+    ('soak-lobbycast', 'python3 soak-lobbycast.py', 240, 1),   # r152: 3002 廣播風暴 per-member 完整性（310/55 幀對帳）
+    ('soak-lobbycast:bun', 'python3 soak-lobbycast.py bun', 240, 1),   # r152: 同電池第二運行時；bun 缺失自 SKIP
 ]
 STAGES_LIVE = [
     ('live#1', 'python3 e2e-live.py', 180),
