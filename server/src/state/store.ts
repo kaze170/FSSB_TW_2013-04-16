@@ -167,7 +167,7 @@ export class Store {
     }));
   }
 
-  /** r93：公會邀請信（kind=2，庫 1384）by id——6727 開信來源；無此信/非公會信 → undefined。 */
+  /** r93：公會邀請信（db kind=6，庫 1384）by id——6727 開信來源；無此信/非公會信 → undefined。 */
   clubMailById(id: number): { id: number; clubId: number; from: string; title: string; text: string } | undefined {
     const r: any = this.db.prepare(
       'SELECT id, club_id, sender, title, body FROM mails WHERE id = ? AND kind = 6',

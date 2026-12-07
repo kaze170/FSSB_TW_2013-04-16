@@ -115,7 +115,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
       const me = s._userName ?? '';
       dbg(`[friend] 6067 window-open ack src=${src} user="${me}" -> 8322 + 6302gifts`);
       s.send(8322, build8322(store.ranges()));
-      s.send(6302, build6302Gifts(store.mails().filter((m) => !!m.gift)));
+      s.send(6302, build6302Gifts(store.mailsFor(me).filter((m) => !!m.gift)));   // r156: mailsFor(me) 對齊 r75 owner 可見不變式（原 store.mails()＝全域——addressed 禮物信會洩漏；現 seed 禮物信皆廣播＝零可觀察差）
     },
 
     // 6385 0B 名單重整請求（sub_624070 等 5 處）→ 6300 名單 + 8322 區間表 + 6302 禮物庫
@@ -124,7 +124,7 @@ export function friendHandlers(): Record<number, PacketHandler> {
       dbg(`[friend] 6385 refresh user="${me}" -> 6300(${store.friendListOf(me).length}) + 8322 + 6302gifts`);
       s.send(6300, build6300(store.friendListOf(me)));
       s.send(8322, build8322(store.ranges()));
-      s.send(6302, build6302Gifts(store.mails().filter((m) => !!m.gift)));
+      s.send(6302, build6302Gifts(store.mailsFor(me).filter((m) => !!m.gift)));   // r156: mailsFor(me) 對齊 r75 owner 可見不變式（同 6067）
     },
 
     // 6335 [char15] 加好友 → 6344 結果（2=成功 18B / 3=無效 4=已是好友）；對端在線推 6340 新友卡

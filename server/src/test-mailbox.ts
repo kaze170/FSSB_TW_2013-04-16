@@ -220,6 +220,114 @@ async function main(): Promise<void> {
     assert(A.got.length === before3, 'club mail not openable via 6307');
   }
 
+  // ---------- r156 信箱族深挖：compose 邊界＋可見性矩陣 ----------
+  // 此時 store 僅剩 seed id=4（club）；1/2/3 已被上方 6316 刪除 → compose id 自 1 起回收。
+  function composeBuf(kind: number, to: string, title: string, text: string, lenField?: number): Uint8Array {
+    const tb = new TextEncoder().encode(text);
+    const p = new Uint8Array(39 + tb.length);
+    p[0] = kind;
+    p.set(new TextEncoder().encode(to), 1);
+    p.set(new TextEncoder().encode(title), 16);
+    const l = lenField ?? tb.length;
+    p[37] = l & 0xff; p[38] = (l >>> 8) & 0xff;
+    p.set(tb, 39);
+    return p;
+  }
+
+  // 6310 short（<39B）→ ignored（零回幀零落庫）
+  {
+    const before = A.got.length;
+    A.sendRaw(6310, new Uint8Array(20));
+    assert(A.got.length === before, '6310 short 20B = ignored');
+  }
+
+  // 6310 len 謊報（u16 len=100 > 實際 8B）→ text 截斷至 payload 末端（r143/r152 語義同族）
+  {
+    const bBefore = B.got.length;
+    A.sendRaw(6310, composeBuf(1, 'Bob', 'Liar', 'liar!!!', 100));
+    const pushes = B.got.slice(bBefore).filter((f) => f.opcode === 6314);
+    assert(pushes.length === 1, 'B got 6314 (len-liar compose still delivers)');
+    const mailId = new DataView(pushes[0].payload.buffer, pushes[0].payload.byteOffset, pushes[0].payload.byteLength).getUint32(37, true);
+    B.sendRaw(6307, Uint8Array.of(mailId));
+    const m = B.got.slice(bBefore).filter((f) => f.opcode === 6306)[0];
+    assert(!!m && new TextDecoder().decode(m.payload.slice(4)) === 'liar!!!',
+      'len-liar -> 6306 text truncated to actual 8B');
+    B.sendRaw(6316, Uint8Array.of(7, 2, mailId));           // cleanup → id 回收
+    assert(B.got.slice(bBefore).some((f) => f.opcode === 6317), 'Bob deletes liar mail');
+  }
+
+  // 6310 to='' 廣播信：零通知（to 空→無 peer）；寄件者/任何 session 皆可開（mailsFor !m.to）
+  const C = makeClient(router, { register: allSessions });   // 先建後登（entry 於 compose 後才取）
+  {
+    const bBefore = Math.max(A.got.length, B.got.length);
+    A.sendRaw(6310, composeBuf(1, '', 'Bcast', 'brd'));
+    assert(A.got.slice(bBefore).every((f) => f.opcode !== 6314)
+      && B.got.slice(bBefore).every((f) => f.opcode !== 6314),
+      'broadcast compose = no 6314 (no recipient)');
+    const mailId = 1;
+    A.sendRaw(6307, Uint8Array.of(mailId));
+    const a6306 = A.got.slice(bBefore).filter((f) => f.opcode === 6306)[0];
+    assert(!!a6306 && new TextDecoder().decode(a6306.payload.slice(4)) === 'brd',
+      'broadcast openable by sender (Alice)');
+    // Carol 事後新進大廳 → entry 6301 含廣播信（N=1＝43B）；無 6315（禮物庫空）
+    // rec=[u8 kind@1][u8 unread@2][char15 sender@3..17][char21 title@18..38][u32 id@39]
+    login(C, 'Carol');
+    C.sendRaw(3001);
+    const cEntry = C.got.filter((f) => f.opcode === 6301)[0];
+    assert(!!cEntry && cEntry.payload.length === 43
+      && new TextDecoder().decode(cEntry.payload.slice(3, 8)).replace(/\0+$/, '') === 'Alice'
+      && cEntry.payload[39] === mailId,
+      'Carol entry 6301 N=1 contains broadcast (43B)');
+    const cBefore = C.got.length;
+    C.sendRaw(6307, Uint8Array.of(mailId));
+    const c6306 = C.got.slice(cBefore).filter((f) => f.opcode === 6306)[0];
+    assert(!!c6306 && c6306.payload.slice(4).every((b, i) => b === a6306.payload.slice(4)[i]),
+      'Carol opens broadcast -> same 6306');
+    C.sendRaw(6316, Uint8Array.of(7, 2, mailId));           // Carol 刪廣播 → cleanup
+    const c6317 = C.got.slice(cBefore).filter((f) => f.opcode === 6317)[0];
+    assert(!!c6317 && c6317.payload[1] === 0 && c6317.payload[2] === 1 && c6317.payload[3] === mailId,
+      'Carol deletes broadcast -> 6317 flag=0');
+  }
+
+  // 6310 addressed（to=Bob 在線）→ 僅收件人 6314＋可開；非收件人（Carol）不可開
+  {
+    const bBefore = B.got.length;
+    const cBefore = C.got.length;
+    A.sendRaw(6310, composeBuf(0, 'Bob', 'Priv', 'for Bob'));
+    assert(B.got.slice(bBefore).filter((f) => f.opcode === 6314).length === 1
+      && C.got.length === cBefore,
+      'addressed compose -> only Bob 6314 (Carol silent)');
+    const mailId = new DataView(B.got[bBefore].payload.buffer, B.got[bBefore].payload.byteOffset, B.got[bBefore].payload.byteLength).getUint32(37, true);
+    C.sendRaw(6307, Uint8Array.of(mailId));
+    assert(C.got.length === cBefore, 'Carol cannot open Bob-addressed mail');
+    B.sendRaw(6307, Uint8Array.of(mailId));
+    const m = B.got.slice(bBefore).filter((f) => f.opcode === 6306)[0];
+    assert(!!m && new TextDecoder().decode(m.payload.slice(4)) === 'for Bob', 'Bob opens own mail');
+    B.sendRaw(6316, Uint8Array.of(7, 2, mailId));           // cleanup
+    assert(B.got.slice(bBefore).some((f) => f.opcode === 6317), 'Bob deletes addressed mail');
+  }
+
+  // 6310 offline 收件人 → 零通知；收件人日後進場 entry 6301 補送（持久化鏈）
+  {
+    const D = makeClient(router, { register: allSessions });
+    A.sendRaw(6310, composeBuf(1, 'Dave', 'Persist', 'hi Dave'));
+    const mailId = 1;
+    // Dave 離線時無任何 session 收 6314（A/B/C 全靜默）
+    const aBefore = A.got.length;
+    A.sendRaw(6065);
+    assert(A.got.length === aBefore && D.got.length === 0, 'offline compose = zero notify');
+    login(D, 'Dave');
+    D.sendRaw(3001);
+    const dEntry = D.got.filter((f) => f.opcode === 6301)[0];
+    assert(!!dEntry && dEntry.payload.length === 43 && dEntry.payload[39] === mailId,
+      'Dave entry 6301 N=1 contains persisted addressed mail');
+    D.sendRaw(6307, Uint8Array.of(mailId));
+    const m = D.got.filter((f) => f.opcode === 6306)[0];
+    assert(!!m && new TextDecoder().decode(m.payload.slice(4)) === 'hi Dave', 'Dave opens persisted mail');
+    D.sendRaw(6316, Uint8Array.of(7, 2, mailId));           // cleanup → id 回收（雙跑冪等）
+    assert(D.got.some((f) => f.opcode === 6317), 'Dave deletes persisted mail');
+  }
+
 finish('MAILBOX');
 }
 await main();

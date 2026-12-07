@@ -17,7 +17,7 @@ import { dbg } from '../net/log.ts';
 import { onlineSession } from './auth.ts';
 
 export function mailById(id: number, owner = ''): Mail | undefined {
-  // r93：club mail（kind=2，庫 1384）不在訊息/禮物庫——僅 6727→6728 路徑可及
+  // r93：club mail（db kind=6，庫 1384）不在訊息/禮物庫——僅 6727→6728 路徑可及
   return store.mailsFor(owner).find((m) => m.id === (id & 0xff) && !m.clubId);
 }
 
@@ -133,7 +133,7 @@ export function mailboxHandlers(): Record<number, PacketHandler> {
       for (const id of ids) {
         const m = mailById(id, me);
         if (!m) continue;
-        flag = m.gift ? 1 : 0;
+        if (deleted.length === 0) flag = m.gift ? 1 : 0;   // r156：flag＝首筆成功刪除信種類（原寫法＝末筆，與本註解契約矛盾——混合批次實測釘死）
         store.deleteMail(id);
         deleted.push(id);
       }

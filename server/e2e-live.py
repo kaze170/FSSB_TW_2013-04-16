@@ -481,6 +481,55 @@ def main():
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], '6065/6727/6729 no response')
 
+    # r156 mailbox deep-dive: compose edge + visibility matrix. All composes clean up
+    # (delete frees the id) so every run re-allocates id=5 deterministically.
+    def compose(kind, to, title, text, len_field=None):
+        tb = text.encode()
+        p = bytearray(39 + len(tb))
+        p[0] = kind
+        p[1:1 + len(to)] = to.encode()
+        p[16:16 + len(title)] = title.encode()
+        ln = len_field if len_field is not None else len(tb)
+        p[37:39] = ln.to_bytes(2, 'little')
+        p[39:] = tb
+        return bytes(p)
+    # 6310 short (<39B) -> ignored
+    A.send(6310, b'\x00' * 20)
+    fa = A.read_frames(0, timeout=0.4)
+    check(fa == [], 'A 6310 short 20B -> no reply')
+    # 6310 len-liar (u16 len=100 > actual 7B) -> text truncated at payload end
+    B.read_frames(0, timeout=0.4)
+    A.send(6310, compose(1, 'Bob', 'Liar', 'liar!!!', 100))
+    fb = B.read_frames(1, timeout=2)
+    check(ops(fb) == [6314] and struct.unpack_from('<I', fb[0][1], 37)[0] == 5,
+          'B len-liar compose -> 6314 id=5')
+    B.send(6307, bytes([5]))
+    fb = B.read_frames(1, timeout=2)
+    check(ops(fb) == [6306] and fb[0][1][4:] == b'liar!!!',
+          'B open liar mail -> 6306 text truncated to actual bytes')
+    B.send(6316, bytes([7, 2, 5]))
+    fb = B.read_frames(1, timeout=2)
+    check(ops(fb) == [6317] and fb[0][1][:4] == bytes([2, 0, 1, 5]), 'B deletes liar mail (id freed)')
+    # 6310 to='' broadcast -> zero notify; visible/openable by sender; entry-visible for later logins
+    A.send(6310, compose(1, '', 'Bcast', 'brd'))
+    fa = A.read_frames(0, timeout=0.6)
+    fb = B.read_frames(0, timeout=0.2)
+    check(fa == [] and fb == [], 'broadcast compose = no 6314 anywhere')
+    A.send(6307, bytes([5]))
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6306] and fa[0][1][4:] == b'brd', 'A opens own broadcast mail -> 6306')
+    A.send(6316, bytes([7, 2, 5]))
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6317] and fa[0][1][:4] == bytes([2, 0, 1, 5]), 'A deletes broadcast (id freed)')
+    # 6310 to='Carol' (offline) -> zero notify + non-recipient cannot open; stays for Carol's entry below
+    A.send(6310, compose(0, 'Carol', 'Persist', 'to Carol!!'))
+    fa = A.read_frames(0, timeout=0.6)
+    fb = B.read_frames(0, timeout=0.2)
+    check(fa == [] and fb == [], 'offline-recipient compose = no 6314')
+    B.send(6307, bytes([5]))
+    fb = B.read_frames(0, timeout=0.4)
+    check(fb == [], 'Bob cannot open Carol-addressed mail')
+
     # guild (r76 P1-8): 6440 list/refresh -> 6446+6441; 6450 create club (RE-corrected from
     # "join request") -> clubs+club_members rows + 6451+6009(dynamic id); 6444 search;
     # 6452 leave (persisted) frees membership -> seed state restored per run.
@@ -859,6 +908,18 @@ def main():
     fc = C.read_frames(14, timeout=2)
     check(ops(fc) == [5057, 6077, 5555, 6135, 6110, 8713, 5203, 15014, 6300, 6301, 6302, 6773, 6773, 6315],
           f'C 3001 lobby entry ops={ops(fc)}')
+    # r156: Carol's entry 6301 carries the mail A composed to her while offline (persistence chain):
+    # N=3 = seed msgs 1/2 + addressed id=5 (127B); rec2 sender=Alice
+    m61 = fc[9][1]
+    check(len(m61) == 1 + 42 * 3 and m61[123] == 5 and m61[87:92] == b'Alice',
+          'C entry 6301 N=3 rec2=Alice id=5 (offline compose persisted)')
+    C.send(6307, bytes([5]))
+    fc = C.read_frames(1, timeout=2)
+    check(ops(fc) == [6306] and fc[0][1][4:] == b'to Carol!!', 'C opens persisted mail -> 6306 content')
+    C.send(6316, bytes([7, 2, 5]))
+    fc = C.read_frames(1, timeout=2)
+    check(ops(fc) == [6317] and fc[0][1][:4] == bytes([2, 0, 1, 5]),
+          'C deletes persisted mail -> 6317 flag=0 (id freed for next run)')
     C.send(6330, bytes([0]) + b'hi from C' + b'\x00' * 6)
     fc = C.read_frames(1, timeout=2)
     check(5002 in ops(fc), 'C 6330 lobby chat -> 5002 (self incl.)')

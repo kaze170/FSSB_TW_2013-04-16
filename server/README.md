@@ -73,8 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 231 checks；連跑冪等（再跑一次應 0 FAIL）
-PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（231 冪等×2 實證）
+python3 e2e-live.py              # 243 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（243 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r155）
+## 狀態（r156）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -679,6 +679,20 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   node+bun 全綠。verify 57 ALL GREEN 2328s＝38.8min 零 retries（est ~38min ✓；
   lobbycast 實測 84.5s/83.8s＝r154 71s×2＋L2b 增量 26s→鏈算術 2086s＝34.8min
   vs 宣稱 ~34min→訂正 ~35min——r132 熱點第四度）。伺服器零修改。
+  r156 信箱族深挖輪：mailbox 全族盤點（6301/6302/6305/6307/6309/6310/6314/6315/6316/
+  6317/6727/6728/6773）＋ r75 不變式對帳 → **兩修復＋註解修×3＋6310 四邊界釘死**。
+  **修復 1（洩漏防禦）**：friend.ts 6067/6385 的 6302 禮物庫重建用 `store.mails()`＝全域
+  ——addressed 禮物信會洩漏給非收件人 → `mailsFor(me)` 對齊 r75 owner 可見不變式
+  （現 seed 禮物信皆廣播＝零可觀察差——潛在面防禦）。**修復 2**：6316 flag 實作＝末筆
+  vs 註解契約「首筆」矛盾 → 首筆成功刪除信種類（混合批次 offline 釘死）。
+  **註解修 ×3**：club mail「kind=2」→ db kind=6（mailbox.ts mailById/store.ts clubMailById/
+  seed.ts Mail 介面——seed.ts 三庫頭正確、三處過期複製；零行為變更）。**6310 四邊界**：
+  ①u16 len 謊報→text 截斷至 payload 末端（r143/r152 textLen 語義同族）；②short<39B
+  ignored；③to=''→廣播信（mailsFor !m.to——寄件者/任何 session 皆可開、零 6314）；
+  ④offline 收件人零通知→該收件人日後 3001 進場 entry 6301 補送（持久化鏈 live 實證）。
+  e2e-live **243 checks（+12）×2 × node+bun** 全綠；test-mailbox +4 段（短包/謊報/廣播
+  可見性矩陣/offline 持久鏈）node+bun 全綠；compose→delete 釋放 id＝雙跑冪等。
+  typecheck 0。smoke 15 套 ×2 全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
