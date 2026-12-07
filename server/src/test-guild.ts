@@ -162,6 +162,50 @@ async function main(): Promise<void> {
     assert(A.got[before3].payload[0] === 1, '6443 after leave -> n=1 (club deleted)');
   }
 
+  // ---------- r158 guild 深挖矩陣：reject 邊界＋同名雙建＋多重會籍 ----------
+  {
+    // 6450 空名（17×\0＋jointype）→ rejected 零回幀
+    const before = A.got.length;
+    A.sendRaw(6450, new Uint8Array(18));
+    assert(A.got.length === before, '6450 empty name = rejected (no reply)');
+    // 6450 short（10B <17B name 欄）→ rejected 零回幀
+    A.sendRaw(6450, new Uint8Array(10));
+    assert(A.got.length === before, '6450 short 10B = rejected (no reply)');
+    // 同名雙建：clubs.name 無 UNIQUE → 同名兩會 id 相鄰（MAX+1）；雙重會籍成立
+    function mk18(name: string): Uint8Array {
+      const p = new Uint8Array(18);
+      p.set(new TextEncoder().encode(name), 0);
+      p[17] = 1;
+      return p;
+    }
+    const c1 = A.got.length;
+    A.sendRaw(6450, mk18('G2a'));
+    const id1 = new DataView(A.got[c1 + 1].payload.buffer, A.got[c1 + 1].payload.byteOffset, 39).getUint32(35, true);
+    A.sendRaw(6450, mk18('G2a'));
+    const id2 = new DataView(A.got[A.got.length - 1].payload.buffer, A.got[A.got.length - 1].payload.byteOffset, 39).getUint32(35, true);
+    assert(id2 === id1 + 1, `same-name create ids adjacent (${id2} = ${id1}+1)`);
+    // 6440 → latest 會籍勝出（rowid DESC LIMIT 1）
+    A.sendRaw(6440, new Uint8Array([id2 & 0xff, id2 >> 8, 0, 0, 0, 0]));
+    let dv = new DataView(A.got[A.got.length - 2].payload.buffer, A.got[A.got.length - 2].payload.byteOffset, 54);
+    assert(dv.getUint32(1, true) === id2, '6440 after 2nd create -> latest club wins');
+    // 退最新 → 舊會籍浮出（多會籍殘留面）
+    A.sendRaw(6452);
+    assert(A.got[A.got.length - 1].opcode === 6457, '6452 leave latest -> 6457');
+    A.sendRaw(6440, new Uint8Array([id1 & 0xff, id1 >> 8, 0, 0, 0, 0]));
+    dv = new DataView(A.got[A.got.length - 2].payload.buffer, A.got[A.got.length - 2].payload.byteOffset, 54);
+    assert(dv.getUint32(1, true) === id1, '6440 after leave -> older membership surfaces');
+    // 退舊會（唯一成員）→ 會刪除；搜尋回到 seed-only
+    A.sendRaw(6452);
+    assert(A.got[A.got.length - 1].opcode === 6457, '6452 leave older -> 6457');
+    const before4 = A.got.length;
+    A.sendRaw(6444, Uint8Array.of(3, ...new TextEncoder().encode('G2a')));
+    assert(A.got[before4].payload[0] === 1, '6443 after both leaves -> n=1 (both deleted)');
+    // 無會籍 6452 → removed=false 仍回 6457 kind0（r76 語義釘死）
+    A.sendRaw(6452);
+    const last = A.got[A.got.length - 1];
+    assert(last.opcode === 6457 && last.payload[0] === 0, '6452 no-membership -> still 6457 kind0');
+  }
+
 finish('GUILD');
 }
 await main();

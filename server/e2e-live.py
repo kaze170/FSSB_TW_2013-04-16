@@ -572,10 +572,42 @@ def main():
     A.send(6444, bytes([8]) + b'LiveClub')
     fa = A.read_frames(1, timeout=2)
     check(ops(fa) == [6443] and fa[0][1][0] == 2, f'6444 search -> 6443 n=2 (got {fa[0][1][0]})')
+    # r158 guild deep-dive: reject edges + same-name double create + multi-membership matrix
+    A.send(6450, b'\x00' * 18)
+    fa = A.read_frames(0, timeout=0.4)
+    check(fa == [], 'A 6450 empty name -> no reply')
+    A.send(6450, b'\x00' * 10)
+    fa = A.read_frames(0, timeout=0.4)
+    check(fa == [], 'A 6450 short 10B -> no reply')
+    # same-name second create: clubs.name has no UNIQUE -> adjacent id (MAX+1); dual membership
+    p2 = bytearray(18)
+    p2[0:8] = b'LiveClub'
+    p2[17] = 2
+    A.send(6450, bytes(p2))
+    fa = A.read_frames(2, timeout=2)
+    check(ops(fa) == [6451, 6009], f'A 6450 same-name create ops={ops(fa)}')
+    GID2 = struct.unpack_from('<I', fa[1][1], 35)[0]
+    check(GID2 == GID + 1, f'6009 same-name clubId={GID2} = GID+1 (MAX+1, no UNIQUE)')
+    A.send(6440, GID2.to_bytes(4, 'little') + bytes([0]) + b'\x00')
+    fa = A.read_frames(2, timeout=2)
+    check(struct.unpack_from('<I', fa[0][1], 1)[0] == GID2,
+          '6440 after 2nd create -> latest membership wins (rowid DESC)')
+    # leave latest -> older membership surfaces
+    A.send(6452)
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 leave latest -> 6457 kind=0')
+    A.send(6440, GID.to_bytes(4, 'little') + bytes([0]) + b'\x00')
+    fa = A.read_frames(2, timeout=2)
+    check(struct.unpack_from('<I', fa[0][1], 1)[0] == GID and fa[0][1][5:13] == b'LiveClub',
+          '6440 after leave -> older LiveClub membership surfaces')
+    # leave older (sole member) -> club deleted; the tail 6452 below is now a no-op
+    A.send(6452)
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 leave older -> 6457 kind=0')
     # 6452 leave -> membership removed; empty club deleted -> 6443 back to seed-only, 6456 seed club
     A.send(6452)
     fa = A.read_frames(1, timeout=2)
-    check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 leave -> 6457 kind=0')
+    check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 no-membership -> still 6457 kind=0')
     A.send(6444, bytes([8]) + b'LiveClub')
     fa = A.read_frames(1, timeout=2)
     check(fa[0][1][0] == 1, f'6443 after leave -> n=1, LiveClub deleted (got {fa[0][1][0]})')

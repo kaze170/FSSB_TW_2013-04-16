@@ -73,8 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 243 checks；連跑冪等（再跑一次應 0 FAIL）
-PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（243 冪等×2 實證）
+python3 e2e-live.py              # 251 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（251 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r157）
+## 狀態（r158）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -707,6 +707,16 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   fetch＋reset --hard origin（f0e138c）→四 commit 零損失＋npm/bun 重裝＋typecheck 0）。
   verify 57 ALL GREEN audited 2250s＝37.5min 零 retries（est ~38min ✓；與 r156 2249s
   一致——live 31.7/31.6s 確定性增量）。
+  r158 公會族深挖輪（r156 模式套用）：guild/club 全族盤點（6440/6441/6443/6444/6446/
+  6450/6451/6452/6453/6456/6457/6009）→ **零修復＝邊界釘死輪**（r76 不變式全數成立：
+  myClubId 排除 seed 42／id MAX+1 ≥4000 線性探測 r114／唯一成員離開連會刪／cstr clamp
+  無 OOB；club mail 6727 全域可見＝seed-only 路徑無 recipient 欄位——無 r156 型洩漏
+  可修）。**新釘死 ×5**：①6450 reject 邊界（空名/短<17B 零回幀）②同名雙建
+  （clubs.name 無 UNIQUE→id 相鄰 MAX+1 43→44）③多重會籍矩陣（同用戶雙建成立；
+  myClubId rowid DESC＝最新會籍勝出；退最新→舊會浮出；逐一退會→各會連刪）
+  ④無會籍 6452→removed=false 仍回 6457 kind0 ⑤live 冪等鏈（pre-cleanup 雙退→
+  建/雙建/退×2/noop→seed 復原雙跑 id 43/44 確定性）。e2e-live **251 checks（+8）×2 ×
+  node+bun** 全綠；test-guild 深挖段 node+bun 全綠；typecheck 0。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
