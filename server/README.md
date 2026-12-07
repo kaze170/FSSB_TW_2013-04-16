@@ -705,6 +705,8 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   store.mails() 殘餘＝僅 store 內部；唯一 C→S u16-len 讀（6310）clamp ✓；6316 首筆
   flag 現地 ✓。⑨**第七次沙盒重置**（盤點 B6 發現 HEAD＝f599c4d 歸零——程序重放
   fetch＋reset --hard origin（f0e138c）→四 commit 零損失＋npm/bun 重裝＋typecheck 0）。
+  verify 57 ALL GREEN audited 2250s＝37.5min 零 retries（est ~38min ✓；與 r156 2249s
+  一致——live 31.7/31.6s 確定性增量）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
