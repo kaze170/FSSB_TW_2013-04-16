@@ -4,6 +4,7 @@ import { Store, store } from './src/state/store.ts';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 
 let failures = 0;
 function assert(cond: unknown, msg: string): void {
@@ -120,6 +121,19 @@ function main(): void {
   const fdb3 = Store.open(join(dir, 'freestyle.db'));
   const rr = fdb3.errReports();
   assert(rr.length === 2 && rr[0].op === 8064 && rr[1].wsaErr === 0, 'err_reports persisted across reopen');
+  // r149：v6 tournament_teams 自癒——刪空 team 列（模擬 r148 前舊庫）→ reopen 自動補種；
+  // 其他表（friends）不重灌。無此閘：tournament.ts module load `teams[0].key` TypeError 崩潰
+  {
+    const raw = new DatabaseSync(join(dir, 'freestyle.db'));
+    raw.exec('DELETE FROM tournament_teams');
+    raw.close();
+    const fdb4 = Store.open(join(dir, 'freestyle.db'));
+    const tt = fdb4.tournamentTeams();
+    assert(tt.length === 2 && tt[0].name === 'TeamAlpha' && tt[1].name === 'TeamBravo',
+      `tournament_teams self-heal on legacy db (got ${tt.length} rows)`);
+    assert(fdb4.friends().length === 2, 'legacy self-heal touches only tournament_teams (friends untouched)');
+    fdb4.close();
+  }
   fdb3.close();
 
   // r104: insertMail id = smallest free in 1..255 (u8 載體) — hole reuse；滿盒 → -1

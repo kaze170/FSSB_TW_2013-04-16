@@ -74,6 +74,10 @@ export class Store {
     const st = new Store(db);
     const n = db.prepare('SELECT COUNT(*) AS n FROM characters').get() as any;
     if (Number(n.n) === 0) st.seedAll();          // 僅空庫灌種子——既有資料不覆蓋
+    // r149：v6 tournament_teams 自癒——舊庫（v5 及更早建立·有資料）boot 時表空 →
+    // 補種 demo 隊伍。無此閘：tournament.ts module load `teams[0].key` TypeError 崩潰
+    const tn = db.prepare('SELECT COUNT(*) AS n FROM tournament_teams').get() as any;
+    if (Number(tn.n) === 0) st.seedTournamentTeams();
     return st;
   }
 
@@ -102,6 +106,13 @@ export class Store {
       .run(MVP_CLUB.clubId, MVP_CLUB.name, MVP_CLUB.notice, MVP_CLUB.leader);
     const cm = ins('INSERT INTO club_members(club_id, char_id, name, grade, level) VALUES (?, ?, ?, ?, ?)');
     for (const m of MVP_CLUB.members) cm.run(MVP_CLUB.clubId, m.id, m.name, m.grade, m.level);
+    this.seedTournamentTeams();
+  }
+
+  /** r149：錦標賽隊伍種子（seedAll 尾呼叫＋open() 對既有資料庫的自癒閘——
+   *  舊庫有 characters 等資料但無 team 列 → boot 自動補種；其他表資料不動）。 */
+  seedTournamentTeams(): void {
+    const ins = (sql: string) => this.db.prepare(sql);
     const tt = ins('INSERT INTO tournament_teams(key, idx, f2, name, f48, f52, f56, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     for (const t of MVP_TOURNAMENT_TEAMS)
       tt.run(t.key, t.idx, t.f2, t.name, t.f48, t.f52, t.f56, JSON.stringify(t.members));

@@ -35,6 +35,7 @@ Phases:
   K16 r148 重啟持久化：同 DB restart → 8423 → 8367 N=4 全狀態倖存
       （tournament_teams schema v6——r147 疑慮軸「模組級狀態非持久」解）
   K17 第二運行 SIGTERM exit 0
+  K18 r149 舊庫自癒 wire e2e：team 列刪空 → boot 不炸 → 8423 → 8367 N=2 補種
 
 Run: python3 soak-tournament.py        # node 變體
      python3 soak-tournament.py bun    # bun 變體（缺失自 SKIP rc0）
@@ -245,6 +246,17 @@ def spawn():
     return subprocess.Popen(
         [RUNTIME, 'src/index.ts'], cwd=HERE,
         env={**os.environ, 'PORT': str(PORT), 'DB_PATH': DB, 'VERBOSE': '1'},
+        stdout=log, stderr=subprocess.STDOUT)
+
+
+def spawn_legacy(db_path):
+    """r149 K18：以指定 DB_PATH spawn（模擬 r148 前舊庫 boot）。"""
+    free_wait(PORT)
+    free_wait(PORT + 2)
+    log = open(LOG, 'ab')
+    return subprocess.Popen(
+        [RUNTIME, 'src/index.ts'], cwd=HERE,
+        env={**os.environ, 'PORT': str(PORT), 'DB_PATH': db_path, 'VERBOSE': '1'},
         stdout=log, stderr=subprocess.STDOUT)
 
 
@@ -503,6 +515,34 @@ def main():
             proc.kill()
             rc = -9
         check(rc == 0, f'K17. 第二運行 SIGTERM → exit 0（got {rc}）')
+
+        # ── K18. r149 舊庫自癒 wire 端到端：team 列刪空（模擬 r148 前舊庫）→
+        #         boot 不炸（store 自癒閘補種）→ 8367 N=2 ─────────────────
+        import sqlite3
+        legacy = DB + '.legacy'
+        shutil.copyfile(DB, legacy)
+        con = sqlite3.connect(legacy)
+        con.execute('DELETE FROM tournament_teams')
+        con.commit()
+        con.close()
+        proc = spawn_legacy(legacy)
+        check(wait_up(proc), 'K18a. legacy db boot 不炸'
+              '（無 r149 閘＝tournament.ts teams[0].key module-load TypeError）')
+        L = login('Dave')
+        L.send(8423, p8423(7))
+        f = collect(L, 1, 2.0)
+        n = parse8367(f[0][1])[3] if ops(f) == [8367] else -1
+        check(ops(f) == [8367] and n == 2,
+              f'K18b. legacy db 8423 → 8367 自癒 N=2（TeamAlpha/TeamBravo 補種；got {ops(f)} N={n}）')
+        L.close()
+        proc.terminate()
+        try:
+            rc = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            rc = -9
+        check(rc == 0, f'K18c. legacy 運行 SIGTERM → exit 0（got {rc}）')
+        os.remove(legacy)
     finally:
         try:
             proc.terminate()

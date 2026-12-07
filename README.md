@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r148）
+## 現況（r149）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -93,7 +93,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r144 tournament——25-op 狀態機 live wire（teams/selectedKey 模組級共享·建隊 key=max+1·同名不重建·dedup·跨 session 可見）／
   r145 盤點 IV——三層全零 op 歸零（16→0）＋鏈實測 1899s 訂正 ~32min·verify ~34min／
   r146 offline-only 升級——14 op 補上 wire 實測（91 op 全數 ≥1 層·log-only 27 op 全數釘死；r147 勘誤「≥2」→17 op 單層 soak）／
-  r148 三項修復——tournament_teams 落 db v6＋seed 集中化·17 單層 op 升二層（**91 op 全 ≥2**）·8370 非 0 路徑演練）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
+  r148 三項修復——tournament_teams 落 db v6＋seed 集中化·17 單層 op 升二層（**91 op 全 ≥2**）·8370 非 0 路徑演練／
+  r149 舊庫相容——legacy db boot 崩潰實證＋自癒閘（teams 空表補種）＋K18 wire e2e）＋效能基準 bench（r97 `bench.py`，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r146：55 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x40＋live node/bun ×2＋alive/p2p/kick；

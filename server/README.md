@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r148）
+## 狀態（r149）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -605,6 +605,16 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
   恆送 0＝線上釘死不變）。**收案後 91 op 覆蓋全 ≥2 層（程式化掃描背書——r147 教訓
   實踐）**。首跑一修：in-memory 路徑缺 v6 表→schema.sql 補建（openInMemory 只跑
   schema.sql）；4005 offline 一修（register 選項）；test-misc 覆蓋掃描抓漏 6133 補上。
+  soak **四十三場次**／verify **55 階段**。
+  r149 舊庫相容輪（r148 後續自勘誤修復）：**r148 潛在 boot 崩潰實證＋三層修復**——
+  舊檔案庫（r148 前 v5 建立·有 characters 等資料）無 team 列 → tournament.ts
+  module load teams[0].key **TypeError 崩潰**（node -e 實證 reopen teams=0）。修復：
+  **①store 自癒閘**——seedTournamentTeams() 抽出（seedAll 尾呼叫）＋open() 加
+  teams-empty gate（COUNT==0 → 補種·其他表資料不動）；**②handler 防禦**——
+  teams[0]?.key ?? 0（store 閘前最後防線）；**③wire e2e**——soak-tournament
+  **K18**：python sqlite3 刪空 team 列 → boot 不炸 → 8423 → 8367 **N=2 自癒**
+  （node+bun 綠）。test-store r149 斷言：legacy reopen 自癒 N=2＋friends 不重灌。
+  一修：test-store await-import 非 async 範圍不可用→檔頂靜態 import DatabaseSync。
   soak **四十三場次**／verify **55 階段**。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值

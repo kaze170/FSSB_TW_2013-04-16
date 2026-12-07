@@ -28,7 +28,7 @@ import { MVP_TOURNAMENT_ROOM, type TourMember, type TourTeam } from '../state/se
 export type { TourMember, TourTeam };
 
 let teams: TourTeam[] = store.tournamentTeams();
-let selectedKey = teams[0].key;   // *(layer+420) 對應
+let selectedKey = teams[0]?.key ?? 0;   // *(layer+420) 對應；r149：空表防禦（store 自癒閘前的最後防線）
 let roomID = 1;
 
 
