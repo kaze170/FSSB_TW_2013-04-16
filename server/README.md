@@ -73,8 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 251 checks；連跑冪等（再跑一次應 0 FAIL）
-PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（251 冪等×2 實證）
+python3 e2e-live.py              # 257 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（257 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r159）
+## 狀態（r160）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -728,6 +728,17 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   builder-only 群＋9111/9132 零 builder 真殘餘；item 10＝r73 已實作＋6350 文件化不送）；
   §15.3 #1 live 主鏈 229→**251** 對帳。log-only＝r146 基線 27 op 維持。
   verify 57 ALL GREEN audited 2249s＝37.5min 零 retries（est ~38min ✓；連四輪 37.5min）。
+  r160 三軌接線輪（r159 候選全數執行）：**①9171/9177 比賽內字典接線**——三開賽路徑
+  （9100/9102 bundle＋rejoin restore）廣播空示範字典（N=0/A=0/B=0＝15014/5555 同族
+  零發明；RE：客端收畢置 state+6612=1）→ **playing bundle 11→13 幀**（8304,7071,
+  9171,9177,6140…8072；FSRE 記錄 13 幀）；**②5001 深挖**——kind 表 RE 定案 0/2/3/12
+  （r159 候選「4/5」不存在據此修正）＋**server 0x400 clamp NEW**（r77 RE 輸入上限
+  mirror，kind3/一般雙路徑）＋e2e kind12→kind4 隊伍 pin（客端團隊過濾 RE 背書）＋
+  0x400 邊界/超限截斷 ×2 端；**③GameEND 四變體演練**——8064/76 生產已釘；8107/201
+  無 server 觸發源 RE→codec 直送演練（test-room：[8064,8107,76,201] 皆空 payload
+  wire 實證）；8306/8309 仍 builder-only（觸發源無 RE＝零發明底線）。附帶：e2e 同
+  進程雙 run＝P2P UDP peer 表殘留暫態（fresh server ×2 全綠——r152 同族）。typecheck 0
+  ／smoke 15 套 ×2／e2e-live **257 checks（+6）** fresh node+bun 全綠／test-room ×2。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

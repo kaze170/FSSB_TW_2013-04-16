@@ -21,6 +21,7 @@ import { tryRejoinEntry } from './rejoin.ts';
 import {
   build9310, build9311, build9312, build9313, build9314, build9316,
   build9322, build9326, build9334, build9191, build9259,
+  build9171, build9177,
 } from './minigame.ts';
 
 // ---------- C→S handlers (§9.3.0) ----------
@@ -182,6 +183,9 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<TcpSession>): Re
         dbg(`[match] all loaded key=${room.roomKey} -> playing (keys ${k1}/${k2}/${k3})`);
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
         mgr.broadcast(room, 7071);              // 防作弊統計挑戰（r32 item 14；client 回 7072 80B）
+        // r160: 比賽內字典下載（同 9102——RE：客端收畢置 state+6612=1；MVP 空示範 N=0/A=0/B=0）
+        mgr.broadcast(room, 9171, build9171([]));
+        mgr.broadcast(room, 9177, build9177([], []));
         for (const sess of room.sessions) armChallenge(sess);   // r80 P1-11：arm 全房 sessions
         sendGameSync(mgr, room);               // 進場同步（r33 item 15）
       }
@@ -194,6 +198,11 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<TcpSession>): Re
         const [k1, k2, k3] = room.matchKeys;
         mgr.broadcast(room, 8304, build8304(k1, k2, k3));
         mgr.broadcast(room, 7071);
+        // r160: 比賽內字典下載（9171 系統訊息字典＋9177 資源字典——RE：客端收畢置
+        // state+6612=1；MVP 空示範 N=0/A=0/B=0（形狀＝契約、內容空＝15014/5555 同族）——
+        // 真值/時機 §15.5 #4/#5 實機錄包）
+        mgr.broadcast(room, 9171, build9171([]));
+        mgr.broadcast(room, 9177, build9177([], []));
         for (const sess of room.sessions) armChallenge(sess);   // r80 P1-11
         sendGameSync(mgr, room);
       }
@@ -371,15 +380,17 @@ export function roomHandlers(mgr: RoomManager, allSessions: Set<TcpSession>): Re
         off = 19;
         const textLen = p.length >= off + 4 ? dv.getUint32(off, true) : 0;
         const text = textLen > 0 && p.length >= off + 4 + textLen
-          ? cstr(p, off + 4, Math.min(textLen, p.length - off - 4)) : '';
+          ? cstr(p, off + 4, Math.min(textLen, p.length - off - 4, 0x400)) : '';
         const to = onlineSession(target);
         dbg(`[chat] 5001 whisper "${sender}" -> "${target}" text="${text}" ${to ? 'delivered' : 'offline(drop)'}`);
         if (to) mgr.sendTo(to, 5002, build5002(3, 0, sender, 0, text));
         return;
       }
       const textLen = p.length >= 8 ? dv.getUint32(4, true) : 0;
+      // r160：0x400 上限 server mirror（r77 RE——client 輸入端 textLen 上限 0x400；
+      // server 截斷超限＝謊報/惡意長文防禦，與 r143/r152 謊報語義同族）
       const text = textLen > 0 && p.length >= 8 + textLen
-        ? cstr(p, 8, Math.min(textLen, p.length - 8)) : '';
+        ? cstr(p, 8, Math.min(textLen, p.length - 8, 0x400)) : '';
       const scKind = kind === 2 ? 2 : kind === 12 ? 4 : 1;
       dbg(`[chat] 5001 kind=${kind} user=${sender} text="${text}" -> 5002 kind${scKind} broadcast`);
       const pkt = build5002(scKind, 0, sender, 0, text);

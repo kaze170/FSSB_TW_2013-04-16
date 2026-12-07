@@ -412,6 +412,32 @@ def main():
     fa = A.read_frames(0, timeout=0.4)
     fb = B.read_frames(0, timeout=0.4)
     check(fa == [] and fb == [], '5001 whisper offline target -> silence')
+    # r160: kind12 team chat -> 5002 kind4 broadcast (client-side team filter per RE: sub_819DD0
+    # textscroll_chat_team filters 0/4/9) + 0x400 server-side text clamp (r77 RE input limit mirror)
+    p12 = struct.pack('<II', 12, 6) + b'teamup' + b'\x00'
+    A.send(5001, p12)
+    fa = A.read_frames(1, timeout=2)
+    fb = B.read_frames(1, timeout=2)
+    for tag, fx in (('A', fa), ('B', fb)):
+        check(ops(fx) == [5002] and fx[0][1][0] == 4 and fx[0][1][24:30] == b'teamup',
+              f'{tag} 5001 kind12 -> 5002 kind4 "teamup"')
+    pCap = struct.pack('<II', 0, 0x400) + b'c' * 0x400        # exact 0x400: accepted in full
+    A.send(5001, pCap)
+    fa = A.read_frames(1, timeout=2)
+    fb = B.read_frames(1, timeout=2)
+    for tag, fx in (('A', fa), ('B', fb)):
+        check(ops(fx) == [5002] and fx[0][1][0] == 1 and len(fx[0][1]) == 25 + 0x400
+              and fx[0][1][24:24 + 0x400] == b'c' * 0x400,
+              f'{tag} 5001 textLen=0x400 accepted (cap boundary)')
+    pOver = struct.pack('<II', 0, 0x401) + b'x' * 0x401       # 0x401 -> server clamps to 0x400
+    A.send(5001, pOver)
+    fa = A.read_frames(1, timeout=2)
+    fb = B.read_frames(1, timeout=2)
+    for tag, fx in (('A', fa), ('B', fb)):
+        check(ops(fx) == [5002] and fx[0][1][0] == 1 and len(fx[0][1]) == 25 + 0x400
+              and fx[0][1][24:24 + 0x400] == b'x' * 0x400,
+              f'{tag} 5001 textLen=0x401 clamped to 0x400 (r160 server mirror)')
+
 
     # mailbox (r75 P1-7): 6305 open (u32) / 6307 open (u8) / 6309 claim -> 5202 / 6316 delete -> 6317 /
     # 6310 compose -> online recipient 6314. Seed mails untouched (idempotent double-run).
@@ -689,24 +715,24 @@ def main():
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], 'no 8304 before all loaded')
     A.send(9100)
-    fa = A.read_frames(11, timeout=2)
-    fb = B.read_frames(11, timeout=2)
+    fa = A.read_frames(13, timeout=2)
+    fb = B.read_frames(13, timeout=2)
     import struct as _s
-    check(ops(fa) == [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072] and ops(fb) == [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072], f'A/B playing bundle={ops(fa)}')
+    check(ops(fa) == [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072] and ops(fb) == [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072], f'A/B playing bundle={ops(fa)}')
     check(len(fa[0][1]) == 12 and _s.unpack_from('<III', fa[0][1], 0) == (ROOM_KEY, ROOM_NO, 2),
           f'8304 keys roomKey={ROOM_KEY} roomNo={ROOM_NO} count=2')
     check(len(fa[1][1]) == 0, 'A/B got 7071 empty challenge (r32 item 14)')
     # game-sync bundle (r33 item 15): 6140 35B / 9135 8B / 9141+9142 20B / 8072 18B
-    check(len(fa[2][1]) == 47 and _s.unpack_from('<II', fa[2][1], 0) == (0, 1)
-          and fa[2][1][8:13] == b'Alice', '6140 rec0 47B idx=0 slot=1 Alice (r39 47+4N)')
-    check(len(fa[6][1]) == 47 and _s.unpack_from('<II', fa[6][1], 0) == (1, 2)
-          and fa[6][1][8:11] == b'Bob', '6140 rec1 47B idx=1 slot=2 Bob')
-    check(len(fa[3][1]) == 8 and _s.unpack_from('<If', fa[3][1], 0) == (0, 0.0), '9135 8B idx=0 x=0.0')
-    check(len(fa[4][1]) == 20 and len(fa[5][1]) == 20
-          and _s.unpack_from('<I', fa[4][1], 0)[0] == 0, '9141/9142 20B rec0')
-    check(len(fa[10][1]) == 18 and fa[10][1][0:5] == b'Team0'
-          and _s.unpack_from('<H', fa[10][1], 16)[0] == 0, 'A 8072 Team0 v16=0')
-    check(fb[10][1][0:5] == b'Team0' and _s.unpack_from('<H', fb[10][1], 16)[0] == 0,
+    check(len(fa[4][1]) == 47 and _s.unpack_from('<II', fa[4][1], 0) == (0, 1)
+          and fa[4][1][8:13] == b'Alice', '6140 rec0 47B idx=0 slot=1 Alice (r39 47+4N)')
+    check(len(fa[8][1]) == 47 and _s.unpack_from('<II', fa[8][1], 0) == (1, 2)
+          and fa[8][1][8:11] == b'Bob', '6140 rec1 47B idx=1 slot=2 Bob')
+    check(len(fa[5][1]) == 8 and _s.unpack_from('<If', fa[5][1], 0) == (0, 0.0), '9135 8B idx=0 x=0.0')
+    check(len(fa[6][1]) == 20 and len(fa[7][1]) == 20
+          and _s.unpack_from('<I', fa[6][1], 0)[0] == 0, '9141/9142 20B rec0')
+    check(len(fa[12][1]) == 18 and fa[12][1][0:5] == b'Team0'
+          and _s.unpack_from('<H', fa[12][1], 16)[0] == 0, 'A 8072 Team0 v16=0')
+    check(fb[12][1][0:5] == b'Team0' and _s.unpack_from('<H', fb[12][1], 16)[0] == 0,
           'B 8072 Team0 v16=0 (both team0)')
     # B replies 7072 (80B = 14xu32 stats + f32 + 5xu32 hash) -> r80 P1-11 verify:
     # stats/f32 audit-only; hashes must match mirror (baseline zeros) -> silent accept
@@ -762,8 +788,8 @@ def main():
     fa = A.read_frames(0, timeout=0.4)
     check(fa == [], 'halftime: no 8304 before all loaded')
     B.send(9100)
-    fa = A.read_frames(11, timeout=2); fb = B.read_frames(11, timeout=2)
-    check(ops(fa) == [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072] and ops(fb) == [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072], 'halftime: A/B got playing bundle')
+    fa = A.read_frames(13, timeout=2); fb = B.read_frames(13, timeout=2)
+    check(ops(fa) == [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072] and ops(fb) == [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072], 'halftime: A/B got playing bundle')
     rep[12:16] = (1).to_bytes(4, 'little')      # half=1 -> side swap
     A.send(8499, bytes(rep))
     fa = A.read_frames(2, timeout=2); fb = B.read_frames(2, timeout=2)
@@ -772,7 +798,7 @@ def main():
           '7019 8B [0][1] (sub_A2DBC0)')
 
     # observer match mirror: broadcast frames while playing arrive as 9005 [u8 type][u32 time][inner 5B]
-    # (count varies with recv timing: the 11-frame playing bundle, plus 7019/8064 when they
+    # (count varies with recv timing: the 13-frame playing bundle (incl. 9171/9177 r160), plus 7019/8064 when they
     #  broadcast before matchState flips to idle — assert >= bundle size, all 9005)
     fo = O.read_frames(10, timeout=2)
     oops = [f[0] for f in fo]
@@ -785,7 +811,7 @@ def main():
     check(p9[0] == 0 and inner[0] == sum(inner[1:5 + inlen]) & 0xFF,
           '9005 type=0 + inner checksum ok')
     iop = int.from_bytes(inner[1:3], 'little')
-    check(iop in (8304, 7071, 6140, 9135, 9141, 9142), f'9005 inner op={iop} is a playing-state broadcast')
+    check(iop in (8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142), f'9005 inner op={iop} is a playing-state broadcast')
     # r84 P2-14: replay upload 9004 -> persisted to match_results on close (roomKey from 8304
     # inner matchKeys[0]; mode/scores not derivable -> 0; coexists with the 8499 path)
     def inner_pkt(op, payload):
@@ -806,7 +832,7 @@ def main():
     # minigame quiz demo (r34 item 16): 9232 -> layer65 chain broadcast
     A.send(9232)
     QUIZ = [9310, 9311, 9312, 9313, 9314, 9316, 9322, 9326, 9334, 9191, 9259]
-    fa = A.read_frames(11, timeout=2); fb = B.read_frames(11, timeout=2)
+    fa = A.read_frames(13, timeout=2); fb = B.read_frames(13, timeout=2)
     check(ops(fa) == QUIZ and ops(fb) == QUIZ, f'A/B quiz chain={ops(fa)}')
     check(len(fa[1][1]) == 305 and struct.unpack_from('<I', fa[1][1], 0)[0] == 1
           and fa[1][1][4:11] == b'Freesty', '9311 305B questionNo=1 text')
@@ -1055,7 +1081,7 @@ def main():
     A.send(6022, (0).to_bytes(4, 'little'))
     A.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
     A.send(9100); B.send(9100)
-    fa = A.read_frames(11, timeout=2); fb = B.read_frames(11, timeout=2)
+    fa = A.read_frames(13, timeout=2); fb = B.read_frames(13, timeout=2)
     check(fa[0][0] == 8304 and fb[0][0] == 8304, 'forced-end: both playing')
     B.send(6069)
     fa = A.read_frames(3, timeout=2); fb = B.read_frames(1, timeout=2)
@@ -1139,15 +1165,15 @@ def main():
     A3.send(6022)                              # r79: EMPTY payload
     A3.read_frames(1, timeout=2); B.read_frames(1, timeout=2)
     A3.send(9100); B.send(9100)
-    A3.read_frames(11, timeout=2); B.read_frames(11, timeout=2)
+    A3.read_frames(13, timeout=2); B.read_frames(13, timeout=2)
     B.sock.close()                             # abrupt TCP close mid-match -> ghost
     fa = A3.read_frames(0, timeout=0.6)
     check(fa == [], 'r81: ghost disconnect - match continues, host gets no 76/kind3')
     B2 = login('B2', 'Bob')                    # re-login -> 3001 -> restore bundle
     B2.send(3001)
-    fb2 = B2.read_frames(19, timeout=2)
-    # login() already consumed 1004+1497 -> pure restore bundle (join bundle + 8304/7071/gamesync unicast)
-    check(ops(fb2) == [4010, 6017, 6017, 6030, 6199, 6110, 8304, 7071,
+    fb2 = B2.read_frames(21, timeout=2)
+    # login() already consumed 1004+1497 -> pure restore bundle (join bundle + 8304/7071/dicts/gamesync unicast)
+    check(ops(fb2) == [4010, 6017, 6017, 6030, 6199, 6110, 8304, 7071, 9171, 9177,
                        6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072],
           f'r81: B2 restore bundle ops={ops(fb2)}')
     rep[12:16] = (2).to_bytes(4, 'little')     # half=2 (no halftime swap) -> plain 8064

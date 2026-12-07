@@ -9,6 +9,7 @@ import type { TcpSession } from '../transport/tcpSession.ts';
 import { RoomManager } from '../state/rooms.ts';
 import { armChallenge } from '../anticheat.ts';
 import { build8304 } from './room.ts';
+import { build9171, build9177 } from './minigame.ts';
 import { leaveBroadcasts, handleLeave, sendJoinBundle, sendGameSyncTo } from './roomView.ts';
 
 // ---------- r81 P2-12 重連完整流：比賽中斷線＝ghost（保留席位、比賽繼續）＋ 3001 同名 rejoin ----------
@@ -63,6 +64,9 @@ export function tryRejoinEntry(mgr: RoomManager, allSessions: Iterable<any>, s: 
     const [k1, k2, k3] = room.matchKeys;
     mgr.sendTo(s, 8304, build8304(k1, k2, k3));
     mgr.sendTo(s, 7071, new Uint8Array(0));
+    // r160: 重連新 session 亦補比賽內字典（同 6022 開賽——fresh client 需重下載）
+    mgr.sendTo(s, 9171, build9171([]));
+    mgr.sendTo(s, 9177, build9177([], []));
     armChallenge(s);
     sendGameSyncTo(mgr, s, room);                 // unicast——其餘成員狀態不變
   }

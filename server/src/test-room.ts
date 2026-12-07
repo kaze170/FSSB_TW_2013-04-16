@@ -496,21 +496,21 @@ async function main(): Promise<void> {
     A.sendRaw(9100);
     {
       const aOps2 = A.got.slice(aBefore + 1).map((f) => f.opcode);
-      assert(JSON.stringify(aOps2) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]), `A after loads ops=${JSON.stringify(aOps2)}`);
+      assert(JSON.stringify(aOps2) === JSON.stringify([8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]), `A after loads ops=${JSON.stringify(aOps2)}`);
       assert(A.got[aBefore + 2].payload.length === 0, '7071 empty challenge');
       {
         // r33 item 15：6140(35B idx0/slot1 Alice → idx1/slot2 Bob) + 9135 8B + 9141/9142 20B + 8072 18B
         const r0 = A.got[aBefore + 2].payload;
-        const six = A.got[aBefore + 3].payload;
+        const six = A.got[aBefore + 5].payload;
         const dv0 = new DataView(six.buffer, six.byteOffset, six.byteLength);
         assert(six.length === 47 && dv0.getUint32(0, true) === 0 && dv0.getUint32(4, true) === 1
           && six[8] === 65 && six[9] === 108, '6140 rec0 47B idx=0 slot=1 Alice (r39)');
-        assert(A.got[aBefore + 7].payload.length === 47
-          && new DataView(A.got[aBefore + 7].payload.buffer, A.got[aBefore + 7].payload.byteOffset, 8).getUint32(0, true) === 1,
+        assert(A.got[aBefore + 9].payload.length === 47
+          && new DataView(A.got[aBefore + 9].payload.buffer, A.got[aBefore + 9].payload.byteOffset, 8).getUint32(0, true) === 1,
           '6140 rec1 47B idx=1');
-        assert(A.got[aBefore + 4].payload.length === 8, '9135 8B');
-        assert(A.got[aBefore + 5].payload.length === 20 && A.got[aBefore + 6].payload.length === 20, '9141/9142 20B');
-        const af = A.got[aBefore + 11].payload;
+        assert(A.got[aBefore + 6].payload.length === 8, '9135 8B');
+        assert(A.got[aBefore + 7].payload.length === 20 && A.got[aBefore + 8].payload.length === 20, '9141/9142 20B');
+        const af = A.got[aBefore + 13].payload;
         assert(af.length === 18 && af[0] === 84, '8072 18B Team0');
       }
       const dv = new DataView(A.got[aBefore + 1].payload.buffer, A.got[aBefore + 1].payload.byteOffset, 12);
@@ -520,8 +520,8 @@ async function main(): Promise<void> {
     }
     assert(B.got[bBefore + 1].opcode === 8304, 'B got 8304');
     assert(B.got[bBefore + 2].opcode === 7071 && B.got[bBefore + 2].payload.length === 0, 'B got 7071');
-    assert(B.got[bBefore + 11].payload.length === 18
-      && new DataView(B.got[bBefore + 11].payload.buffer, B.got[bBefore + 11].payload.byteOffset, 18).getUint16(16, true) === 0,
+    assert(B.got[bBefore + 13].payload.length === 18
+      && new DataView(B.got[bBefore + 13].payload.buffer, B.got[bBefore + 13].payload.byteOffset, 18).getUint16(16, true) === 0,
       'B 8072 18B v16=0 (team0)');
     // 7072 統計回應（80B，r32 定案；r80 P1-11 驗證）：stats/f32 僅稽核記錄，
     // 5×hash 須符 mirror 重算（基線全 0）→ 全 0 hash 通過、無回覆；長度不符＝LEN 違規（§16）
@@ -544,9 +544,9 @@ async function main(): Promise<void> {
     dv8.setUint32(39, 14, true);         // b
     A.sendRaw(8499, rep);
     {
-      const aOps3 = A.got.slice(aBefore + 12).map((f) => f.opcode);
+      const aOps3 = A.got.slice(aBefore + 14).map((f) => f.opcode);
       assert(JSON.stringify(aOps3) === JSON.stringify([8064]), `A after 8499 ops=${JSON.stringify(aOps3)}`);
-      assert(A.got[aBefore + 12].payload.length === 0, '8064 empty');
+      assert(A.got[aBefore + 14].payload.length === 0, '8064 empty');
       assert(mgr.rooms.get(1)!.matchState === 'idle', 'match back to idle');
       // r64: onMatchEnd fired once with parsed scores + recorded playing frames (8304+…)
       assert(matchEnds.length === 1 && matchEnds[0].a === 21 && matchEnds[0].b === 14
@@ -555,7 +555,7 @@ async function main(): Promise<void> {
       assert(matchEnds[0].n >= 3, `onMatchEnd frames=${matchEnds[0].n} (8304/7071/8064…)`);
       assert(mgr.takeMatchRecord(mgr.rooms.get(1)!).length === 0, 'record drained by 8499 path');
     }
-    assert(B.got[bBefore + 12].opcode === 8064, 'B got 8064');
+    assert(B.got[bBefore + 14].opcode === 8064, 'B got 8064');
     // 6047 拒絕路徑：B 取消準備 → A 6022 → A 收 6047 kind2
     B.sendRaw(15301);                    // ready 1→0
     const aBefore2 = A.got.length;
@@ -582,9 +582,9 @@ async function main(): Promise<void> {
     A.sendRaw(9100);
     assert(A.got.length === aBefore + 1, '10.7 no 8304 before all loaded');
     B.sendRaw(9100);
-    assert(JSON.stringify(A.got.slice(aBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+    assert(JSON.stringify(A.got.slice(aBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
       '10.7 A playing bundle');
-    assert(JSON.stringify(B.got.slice(bBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+    assert(JSON.stringify(B.got.slice(bBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
       '10.7 B playing bundle');
     const rep = new Uint8Array(43);
     const dv = new DataView(rep.buffer);
@@ -593,13 +593,13 @@ async function main(): Promise<void> {
     dv.setUint32(12, 1, true);           // half=1 → 中場換邊
     rep.set(new TextEncoder().encode('Alice'), 16);
     A.sendRaw(8499, rep);
-    const aOps = A.got.slice(aBefore + 12).map((f) => f.opcode);
-    const bOps = B.got.slice(bBefore + 12).map((f) => f.opcode);
+    const aOps = A.got.slice(aBefore + 14).map((f) => f.opcode);
+    const bOps = B.got.slice(bBefore + 14).map((f) => f.opcode);
     assert(JSON.stringify(aOps) === JSON.stringify([7019, 8064]), `10.7 A ops=${JSON.stringify(aOps)}`);
     assert(JSON.stringify(bOps) === JSON.stringify([7019, 8064]), `10.7 B ops=${JSON.stringify(bOps)}`);
     {
-      const dv9 = new DataView(A.got[aBefore + 12].payload.buffer, A.got[aBefore + 12].payload.byteOffset, 8);
-      assert(A.got[aBefore + 12].payload.length === 8 && dv9.getUint32(0, true) === 0 && dv9.getUint32(4, true) === 1,
+      const dv9 = new DataView(A.got[aBefore + 14].payload.buffer, A.got[aBefore + 14].payload.byteOffset, 8);
+      assert(A.got[aBefore + 14].payload.length === 8 && dv9.getUint32(0, true) === 0 && dv9.getUint32(4, true) === 1,
         '7019 8B [0][1]');
     }
     assert(mgr.rooms.get(1)!.matchState === 'idle', '10.7 match idle after halftime end');
@@ -616,9 +616,9 @@ async function main(): Promise<void> {
     A.sendRaw(9100);
     assert(A.got.length === aBefore + 1, '10.7b no bundle before all loaded');
     B.sendRaw(9102);
-    assert(JSON.stringify(A.got.slice(aBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+    assert(JSON.stringify(A.got.slice(aBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
       '10.7b A bundle via B 9102 (last loader)');
-    assert(JSON.stringify(B.got.slice(bBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+    assert(JSON.stringify(B.got.slice(bBefore + 1).map((f) => f.opcode)) === JSON.stringify([8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
       '10.7b B bundle');
     const aMark = A.got.length;
     const bMark = B.got.length;
@@ -971,7 +971,7 @@ async function main(): Promise<void> {
     const rb = opsOf(B2, b0);
     // login 尾（1004+1497）＋ restore bundle（join bundle＋8304/7071(arm)/gamesync unicast）
     assert(JSON.stringify(rb) === JSON.stringify([1004, 1497, 4010, 6017, 6017, 6030, 6199, 6110,
-      8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
+      8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]),
       `17.3 restore bundle ops=${JSON.stringify(rb)}`);
     assert(!mgr.ghosts.has('Bob') && room.sessions.has(B2.session), '17.3 ghost cleared, B2 bound');
     assert(room.matchState === 'playing', '17.3 still playing after rejoin');
@@ -1024,6 +1024,18 @@ async function main(): Promise<void> {
     A.sendRaw(6069);
     assert(mgr.rooms.size === 0, '17.6 cleaned');
     delete process.env.RECONNECT_GRACE_MS;
+  }
+
+  // ---------- r160 GameEND 四變體 wire 演練（§9.4：線路 opcode 決定分支、皆空 payload）----------
+  // 8064（正常結束 r27/r158）與 76（強制結束 r38）生產路徑已釘死；8107/201 無 server 觸發源 RE
+  // ——此處以 session 直送證 codec/f wire 路徑（離線演練），生產接線時機留實機 §15.5 #4。
+  {
+    const GE = makeClient(router, { name: 'GE' });
+    for (const op of [8064, 8107, 76, 201]) GE.session.send(op);
+    const got = GE.got;
+    assert(got.map((f) => f.opcode).join(',') === '8064,8107,76,201',
+      `r160 GameEND variants wire traversal=${got.map((f) => f.opcode).join(',')}`);
+    assert(got.every((f) => f.payload.length === 0), 'r160 all GameEND variants = empty payload');
   }
 
 finish('ROOM');
