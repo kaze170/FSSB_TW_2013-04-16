@@ -21,7 +21,7 @@ Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
 
 Prints one line per stage (=== name OK 12.3s) and a final table; exit 1 on any
 failure (a failing stage's output tail is printed for diagnosis; the per-stage
-timeout is enforced). Total ~37 min with bun, ~25 min without（r153 audited 2206s＝36.8min 零 retries；r152 2252s retries=2 暫態）.
+timeout is enforced). Total ~37 min with bun, ~25 min without（r154 audited 2264s＝37.7min·retries=1 暫態 soak-auth:bun；r153 2206s 零 retries）.
 """
 import os
 import socket
