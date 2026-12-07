@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r149）
+## 狀態（r150）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -616,6 +616,17 @@ npm run verify                   # 一鍵總閘（r146；55 階段 ~35 分——
   （node+bun 綠）。test-store r149 斷言：legacy reopen 自癒 N=2＋friends 不重灌。
   一修：test-store await-import 非 async 範圍不可用→檔頂靜態 import DatabaseSync。
   soak **四十三場次**／verify **55 階段**。
+  r150 盤點輪 VI（r148/r149 兩輪 src 變更後回歸總檔·r136/r138/r141/r145/r147 節奏第六度）：
+  **零功能缺失輪**——①**覆蓋矩陣重掃**：91 op 全零 ∅＋單層 ∅（**r148「全 ≥2」宣稱首次
+  程式化背書成立**）；②計數四方（43 段/29 支/55 階段/埠至 52784）＋三頭 r149 ✓；
+  ③附錄 C 冪等（755/755/34/71）✓；④MD rows 1-196 零重複 ✓；⑤**v6 雙保險一致**——
+  schema.sql ↔ store.ts tournament_teams 8 欄全同（程式化比對）；⑥硬編碼殘留——demo
+  值僅 seed.ts（tournament.ts 集中化無殘留）✓；⑦fresh/in-memory 種子唯一性（2/2·
+  open gate 無重複）✓；⑧log-only 分類器樣本差異（54+31≠91——r128「掃描器會騙人」
+  再現；權威計數＝91 op 註冊＋覆蓋 ≥2，分類細分勿跨輪比較）；⑨**沙盒重置第五次**
+  （.git 歷史歸零再現——r148 程序重放：fetch＋reset --hard origin·r150 零寫入零損失；
+  env 重裝 npm+bun 1.4.5）。鏈時長免全鏈重測——增量算術：soak-tournament 11.4→
+  13.1s×2＝+3.4s → 估 1903s＝31.7min·宣稱 ~32min 不變（<0.3% 增量）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
