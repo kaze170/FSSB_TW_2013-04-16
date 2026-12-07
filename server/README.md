@@ -716,7 +716,9 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   myClubId rowid DESC＝最新會籍勝出；退最新→舊會浮出；逐一退會→各會連刪）
   ④無會籍 6452→removed=false 仍回 6457 kind0 ⑤live 冪等鏈（pre-cleanup 雙退→
   建/雙建/退×2/noop→seed 復原雙跑 id 43/44 確定性）。e2e-live **251 checks（+8）×2 ×
-  node+bun** 全綠；test-guild 深挖段 node+bun 全綠；typecheck 0。
+  node+bun** 全綠；test-guild 深挖段 node+bun 全綠；typecheck 0。verify 57 ALL GREEN
+  audited 2248s＝37.5min 零 retries（est ~38min ✓；連三輪 37.5min——live 32.5/32.7s
+  ＝+8 checks 增量 ~1s）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
