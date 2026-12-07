@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r152）
+## 狀態（r153）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -649,6 +649,14 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   **每房一幀**（非一幀——算術 40→310）③5001 textLen 必精確（謊報→text=""＝r143
   K1b 語義·VERBOSE 實錄）＋text 取樣於同一計數 pass（二次讀取=空）。伺服器零修改。
   soak **四十五場次**（30 支＋15 bun 變體）／verify **57 階段**。
+  r153 endurance 輪檢輪：**soak-endurance 10min standalone gate 實跑**（r110 建立後
+  定期輪檢·不入 verify 電池）——**E1-E7 全綠零 FAIL**：101 cycles/600s（0.17/s）·
+  **E1** match_results 50==MATCH_CAP（101 場產出·cap 逐出持續運作）·**E2** mails 4
+  bounded·**E3** sessions 3/3 closed·**E4** roomKey 單調 2..102 無重置·**E5** RSS
+  drift **+0.9MB**（base 93.6→final 94.5·預算 60——r148 v6 後零洩漏證據）·**E6** db
+  156KB（FSRE blob 隨列逐出）·**E7** 全程存活＋fresh login 健康。**r148 schema v6
+  零干擾**（tournament_teams 2 行不入耐久週期·檔案有界不變）。node-only gate（r110
+  即然——bun 變體未設計）。伺服器零修改。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

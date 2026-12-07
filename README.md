@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r152）
+## 現況（r153）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -96,7 +96,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r148 三項修復——tournament_teams 落 db v6＋seed 集中化·17 單層 op 升二層（**91 op 全 ≥2**）·8370 非 0 路徑演練／
   r149 舊庫相容——legacy db boot 崩潰實證＋自癒閘（teams 空表補種）＋K18 wire e2e／
   r150 盤點 VI——兩輪 src 變更回歸總檔（91 op ≥2 程式化背書成立·v6 雙保險一致·零缺失）／
-  r151 bench 2b tour/chat RTT（PERF GATE 6 閘）／r152 廣播風暴——3002 事件型 per-member 完整性（55/310/55 幀精確對帳·room/lobby 雙通道語義））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r151 bench 2b tour/chat RTT（PERF GATE 6 閘）／r152 廣播風暴——3002 事件型 per-member 完整性（55/310/55 幀精確對帳·room/lobby 雙通道語義）／
+  r153 endurance 輪檢——10min gate E1-E7 全綠（101 cycles·RSS +0.9MB·零洩漏零漂移））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r152：57 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；
