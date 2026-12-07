@@ -20,6 +20,10 @@ Phases:
       r143 K1b 已釘語義·首跑三修）→ 觀察者恰 10× 5002（lobby text c0-9）；
       A 恰 20×＝room r0-9＋lobby c0-9 疊加（_lobbyEntered 永不清→兩通道疊加）；
       **真分離＝room 廣播不漏 lobby-only 觀察者**（10 非 20·text 集合強斷言）
+  L2b 房內對帳（r155）：**15301 ready 風暴**——反轉發現非靜默（lobby.ts:130 廣播
+      6017 kind2 房內全員·test-room 從未斷言）→ A/C01 各恰 20× kind2、obs 零 6017
+      （房內廣播不漏大廳）；join/leave ×3 in-room 幀——C01 恰 6× 6017（3 kind3＋
+      3 kind1）＋**60× 3002（每事件 10 房×1 幀）**；A bundle＝6 core＋10× 3002
   L4  解散風暴：A 離 r1（10 幀）＋C10..C01 逐一解散（9+8+…+0）→ 每觀察者恰 **55 幀**
   L5  3407 探針＋RSS 印行＋SIGTERM exit 0
 
@@ -270,6 +274,63 @@ def main():
               f'L2. join/leave ×15＋final join（每事件 10 房×1 幀）→ 每觀察者恰 310 幀（{per}）')
         for o in obs:
             drain(o, 0.2)
+
+        # ── L2b. 房內對帳（r155）：15301 ready 風暴＋join/leave in-room 幀 ──
+        # 反轉發現：15301 非靜默——lobby.ts:130 廣播 6017 kind2（ready 狀態）房內
+        # 全員（test-room 從未斷言此面）。6017 kind=u32@0:4。
+        C01 = creators[0]
+        drain(C01, 0.3)   # C01 緩衝清底（L2 期間未計數）
+        for _ in range(20):
+            A.send(15301)
+            time.sleep(0.02)
+        time.sleep(0.5)
+        a_f = [x for x in A.read_any(1.5) if x[0] == 6017]
+        c_f = [x for x in C01.read_any(1.5) if x[0] == 6017]
+        o_f = [x for x in obs[0].read_any(0.8) if x[0] == 6017]
+        a_k2 = sum(1 for x in a_f if int.from_bytes(x[1][0:4], 'little') == 2)
+        c_k2 = sum(1 for x in c_f if int.from_bytes(x[1][0:4], 'little') == 2)
+        check(len(a_f) == 20 and a_k2 == 20 and len(c_f) == 20 and c_k2 == 20
+              and len(o_f) == 0,
+              f'L2b-1. 15301 ×20 → A/C01 各恰 20× 6017 kind2（{len(a_f)}/{a_k2}·'
+              f'{len(c_f)}/{c_k2}）·obs 零 6017（{len(o_f)}）——ready 風暴 per-member')
+        # ② join/leave ×3：kind1/kind3＋離開者房列表條目數（實證面）
+        c_acc = {6017: 0, 3002: 0}
+        a_join_ops = []
+        for cyc in range(3):
+            A.send(6069)
+            drain(A, 0.4)   # 排水自身（leave 條目另行精確計數於 cyc0）
+            got = drain(C01, 0.8)
+            for x in got:
+                if x[0] in c_acc:
+                    c_acc[x[0]] += 1
+            A.send(3007, pj_join20(r1))
+            bundle = []
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                new = [x for x in A.read_any(0.12) if x[0] != ALIVE]
+                if new:
+                    bundle += new
+                if any(x[0] == 6110 for x in bundle):
+                    break
+            if cyc == 0:
+                a_join_ops = [x[0] for x in bundle]
+            drain(A, 0.3)   # bundle 後可能尾隨的 3002 條目——排水（計數於下方彙總）
+            got = drain(C01, 0.8)
+            for x in got:
+                if x[0] in c_acc:
+                    c_acc[x[0]] += 1
+        # r155 首跑實證：每事件對每 lobby-entangled session 廣播**每房一幀**
+        # （10 房→10× 3002/事件）——C01 6 事件＝60× 3002；A bundle＝6 core＋10× 3002
+        check(c_acc == {6017: 6, 3002: 60},
+              f'L2b-2. join/leave ×3 → C01 恰 6× 6017（3× kind3＋3× kind1）＋'
+              f'60× 3002（每事件 10 房×1 幀·got {c_acc}）')
+        check(a_join_ops[:6] == [4010, 6017, 6017, 6030, 6199, 6110]
+              and a_join_ops[6:] == [3002] * 10,
+              f'L2b-3. A join bundle＝[4010,6017×2,6030,6199,6110]＋10× 3002'
+              f'（{len(a_join_ops)} ops·尾 {a_join_ops[6:8]}…）')
+        A.send(3007, pj_join20(r1))   # 回房供 L3
+        drain(A, 0.4)
+        drain(C01, 0.3)
 
         # ── L3. chat 交錯（A 房內）：雙通道計數＋text 集合強斷言 ─────────
         # W1 5001 → lobby 廣播（_lobbyEntered 全員）；A 5001 → room 廣播（r1 成員）。
