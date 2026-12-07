@@ -727,6 +727,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   §13.4「未做」三行過期訂正（item 6 全數已實作 r79/r37/r33；item 7＝76 上線＋
   builder-only 群＋9111/9132 零 builder 真殘餘；item 10＝r73 已實作＋6350 文件化不送）；
   §15.3 #1 live 主鏈 229→**251** 對帳。log-only＝r146 基線 27 op 維持。
+  verify 57 ALL GREEN audited 2249s＝37.5min 零 retries（est ~38min ✓；連四輪 37.5min）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
