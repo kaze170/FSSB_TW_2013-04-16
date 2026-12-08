@@ -776,6 +776,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   ＋inline replay:bun＝57 階段 ✓（summary 58 線＝+bootstrap）；OPERATIONS §8 retries
   列表補 bench（r122 起即 retries=1 漏列）；opreg 887＝全層註冊表（98 registered 口徑
   audit 背書）。其餘軸乾淨（markers 15 既有／新碼零魔數／ENet shim 唯一未勾項）。
+  verify 57 ALL GREEN **2379.6s＝39.7min** 零 retries。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
