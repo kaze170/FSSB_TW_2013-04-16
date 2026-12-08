@@ -75,23 +75,32 @@ async function main(): Promise<void> {
   login(A, 'Alice');
   A.sendRaw(3001);
 
-  // 6440 → 6446 + 6441
+  // 6440 → 6443（r161 對齊 r76 RE：清單/翻頁 → ClubList this+58 清單重建源）+ 6446 + 6441
   {
     const before = A.got.length;
     A.sendRaw(6440, new Uint8Array([42, 0, 0, 0, 0, 0]));
     const ops = A.got.slice(before).map((f) => f.opcode);
-    assert(JSON.stringify(ops) === JSON.stringify([6446, 6441]), `A 6440 ops=${JSON.stringify(ops)}`);
-    const info = A.got[before].payload;
+    assert(JSON.stringify(ops) === JSON.stringify([6443, 6446, 6441]), `A 6440 ops=${JSON.stringify(ops)}`);
+    const browse = A.got[before].payload;
+    assert(browse[0] >= 1, `6443 n>=1 (got ${browse[0]})`);
+    const info = A.got[before + 1].payload;
     assert(info.length === 54 + MVP_CLUB.notice.length, `6446 len (got ${info.length})`);
-    const list = A.got[before + 1].payload;
+    const list = A.got[before + 2].payload;
     assert(list[0] === 3, '6441 n=3');
   }
-  // 6444 → 6443
+  // 6444 → 6443（r161：name 過濾——seed 42 MyClub 命中；'No' 零筆；空＝全清單）
   {
     const before = A.got.length;
     A.sendRaw(6444, new Uint8Array([0, 0, 0, 0]));
     const ops = A.got.slice(before).map((f) => f.opcode);
     assert(JSON.stringify(ops) === JSON.stringify([6443]), `A 6444 ops=${JSON.stringify(ops)}`);
+    assert(A.got[before].payload[0] >= 1, '6444 empty filter n>=1');
+    A.sendRaw(6444, new Uint8Array([6, 77, 121, 67, 108, 117, 98]));  // 'MyClub'
+    const hit = A.got[A.got.length - 1].payload;
+    assert(hit[0] === 1 && new TextDecoder().decode(hit.slice(5, 11)).replace(/\0+$/, '') === 'MyClub',
+      `6444 'MyClub' filtered n=1 (got ${hit[0]})`);
+    A.sendRaw(6444, new Uint8Array([2, 78, 111]));  // 'No'
+    assert(A.got[A.got.length - 1].payload[0] === 0, `6444 'No' filtered n=0 (got ${A.got[A.got.length - 1].payload[0]})`);
   }
   // 6456 → 6446 + 6441（r76：我的公會資訊刷新，未入會 → seed 展示會）
   {
@@ -124,26 +133,28 @@ async function main(): Promise<void> {
     GUILD_ID = dv9.getUint32(35, true);
     assert(GUILD_ID > 42, `6009 clubId=${GUILD_ID} (new club > seed 42)`);
   }
-  // 6440 after create → myClub = MyGuild（id/會長/人數）
+  // 6440 after create → myClub = MyGuild（id/會長/人數；r161：6443 清單頁在前）
   {
     const before = A.got.length;
     A.sendRaw(6440, new Uint8Array([GUILD_ID, 0, 0, 0, 0, 0]));
-    const info = A.got[before].payload;
+    const info = A.got[before + 1].payload;
     const dv = new DataView(info.buffer, info.byteOffset, info.byteLength);
     assert(dv.getUint32(1, true) === GUILD_ID, '6446 clubId=new');
     assert(new TextDecoder().decode(info.slice(5, 12)).replace(/\0+$/, '') === 'MyGuild',
       '6446 name=MyGuild');
     assert(dv.getUint32(22, true) === 1, '6446 memberCount=1');
-    const list = A.got[before + 1].payload;
+    const list = A.got[before + 2].payload;
     assert(list[0] === 1, `6441 n=1 (got ${list[0]})`);
   }
-  // 6444 with search name → 6443 含兩會（seed + MyGuild）
+  // 6444 with search name → 6443 過濾命中 MyGuild（r161：n=1，非全清單 2）
   {
     const before = A.got.length;
     A.sendRaw(6444, Uint8Array.of(7, ...new TextEncoder().encode('MyGuild')));
     const ops = A.got.slice(before).map((f) => f.opcode);
     assert(JSON.stringify(ops) === JSON.stringify([6443]), `A 6444 ops=${JSON.stringify(ops)}`);
-    assert(A.got[before].payload[0] === 2, `6443 n=2 (got ${A.got[before].payload[0]})`);
+    assert(A.got[before].payload[0] === 1, `6443 'MyGuild' filtered n=1 (got ${A.got[before].payload[0]})`);
+    const rec = A.got[before].payload;
+    assert(new TextDecoder().decode(rec.slice(5, 12)).replace(/\0+$/, '') === 'MyGuild', '6443 rec name');
   }
   // 6452 退會（r76 落庫）→ 6457 kind0；唯一成員離開 → 會刪除；6440 回退 seed
   {
@@ -154,12 +165,12 @@ async function main(): Promise<void> {
     assert(A.got[before].payload[0] === 0, '6457 kind=0');
     const before2 = A.got.length;
     A.sendRaw(6440, new Uint8Array([42, 0, 0, 0, 0, 0]));
-    const dv = new DataView(A.got[before2].payload.buffer, A.got[before2].payload.byteOffset, 54);
+    const dv = new DataView(A.got[before2 + 1].payload.buffer, A.got[before2 + 1].payload.byteOffset, 54);
     assert(dv.getUint32(1, true) === 42 && dv.getUint32(22, true) === 3,
       '6440 after leave -> seed MyClub 42 n=3');
     const before3 = A.got.length;
     A.sendRaw(6444, Uint8Array.of(7, ...new TextEncoder().encode('MyGuild')));
-    assert(A.got[before3].payload[0] === 1, '6443 after leave -> n=1 (club deleted)');
+    assert(A.got[before3].payload[0] === 0, '6443 after leave -> filtered n=0 (club deleted)');
   }
 
   // ---------- r158 guild 深挖矩陣：reject 邊界＋同名雙建＋多重會籍 ----------
@@ -199,11 +210,26 @@ async function main(): Promise<void> {
     assert(A.got[A.got.length - 1].opcode === 6457, '6452 leave older -> 6457');
     const before4 = A.got.length;
     A.sendRaw(6444, Uint8Array.of(3, ...new TextEncoder().encode('G2a')));
-    assert(A.got[before4].payload[0] === 1, '6443 after both leaves -> n=1 (both deleted)');
+    assert(A.got[before4].payload[0] === 0, '6443 after both leaves -> filtered n=0 (both deleted; seed 不含 G2a)');
     // 無會籍 6452 → removed=false 仍回 6457 kind0（r76 語義釘死）
     A.sendRaw(6452);
     const last = A.got[A.got.length - 1];
     assert(last.opcode === 6457 && last.payload[0] === 0, '6452 no-membership -> still 6457 kind0');
+  }
+
+  // ---------- r161 builder-only wire 演練（6453/6457 kind1–4；r160 GameEND 慣例）----------
+  // 6452→6457 kind0 為唯一生產路徑（r158 釘死）；6453（被退/解散）與 kind1–4 推送無 server
+  // 觸發源 RE——session 直送證 codec/wire 路徑（離線演練），生產接線留實機 §15.5。
+  {
+    const before = A.got.length;
+    for (const k of [0, 1, 2, 3, 4]) A.session.send(6457, build6457(k));
+    A.session.send(6453);
+    const got = A.got.slice(before);
+    assert(got.map((f) => f.opcode).join(',') === '6457,6457,6457,6457,6457,6453',
+      `r161 guild push wire=${got.map((f) => f.opcode).join(',')}`);
+    assert(got.slice(0, 5).every((f, i) => f.payload.length === 1 && f.payload[0] === i),
+      'r161 6457 kind0..4 = [u8 k]');
+    assert(got[5].payload.length === 0, 'r161 6453 empty payload');
   }
 
 finish('GUILD');

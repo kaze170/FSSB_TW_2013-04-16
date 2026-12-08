@@ -85,21 +85,25 @@ export function guildHandlers(): Record<number, PacketHandler> {
   return {
     // 6440（r76 定案，送出端 sub_639970）＝公會清單/翻頁請求：
     //   [u32 clubId=*(this+63)][u8 kind]（0=層初始化、1=滾輪上頁、2=滾輪下頁）[asciiz name=當前搜尋字串]
-    //   → 6446 info + 6441 名單（owner 有會用真會；未入會回退 seed 展示會）
+    //   → **6443 清單頁（r161 對齊：ClubList this+58 清單唯一重建源＝6443 消費端 sub_6377A0；
+    //      name 欄過濾）**＋6446 info + 6441 名單（既有 r30 映射保留——ClubList 同層消費端
+    //      sub_637510/sub_637AC0 在）；MVP 全清單單頁退化（頁 cursor 無 server RE）
     6440: (_op, p, s) => {
       const me = s._userName ?? '';
       const clubId = p.length >= 4 ? new DataView(p.buffer, p.byteOffset, 4).getUint32(0, true) : -1;
       const kind = p.length >= 5 ? p[4] : -1;
       const name = p.length >= 6 ? cstr(p, 5) : '';
-      log(`6440 list page kind=${kind} clubId=${clubId} name="${name}" user="${me}" -> 6446 + 6441`);
+      log(`6440 list page kind=${kind} clubId=${clubId} name="${name}" user="${me}" -> 6443 + 6446 + 6441`);
+      s.send(6443, build6443(store.clubSearch(name), name));
       sendMyClub(s, me);
     },
-    // 6444（r76 定案，ClubList case3）＝公會搜尋：[u8 len][asciiz name] → 6443 搜尋結果（動態全會清單）
+    // 6444（r76 定案，ClubList case3）＝公會搜尋：[u8 len][asciiz name] → 6443 搜尋結果
+    //   （r161：name 過濾實作——store.clubSearch(filter)；空 len＝全清單）
     6444: (_op, p, s) => {
       const len = p.length >= 1 ? p[0] : 0;
       const name = len > 0 ? cstr(p, 1, len) : '';
-      log(`6444 search "${name}" -> 6443 (${store.clubSearch().length} clubs)`);
-      s.send(6443, build6443(store.clubSearch(), name));
+      log(`6444 search "${name}" -> 6443 (${store.clubSearch(name).length} clubs)`);
+      s.send(6443, build6443(store.clubSearch(name), name));
     },
     // 6450（r76 翻案）＝**建會**（原誤記「入會申請」；建會視窗送出，combo_jointype＋textinput_url/intro 為證）：
     //   [char17 name][u8 jointype（1=公開/2=審核）][u8 len][asciiz url][u8 len][asciiz intro]

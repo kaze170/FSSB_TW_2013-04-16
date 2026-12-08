@@ -5,7 +5,7 @@ import {
   build8501, build8503, build8505, build8507, build8509,
 } from './handlers/room.ts';
 import { build6901, build8306, build8309 } from './handlers/event.ts';
-import { build9171, build9177 } from './handlers/minigame.ts';
+import { build9171, build9177, build9111, build9132, build9132npc } from './handlers/minigame.ts';
 import { build6013 } from './handlers/login.ts';
 
 let failures = 0;
@@ -97,6 +97,38 @@ function unitTests(): void {
     assert(build8507(123).length === 12, '8507 12B');
     const f9 = build8509(-1);
     assert(f9.length === 2 && f9[0] === 0xff && f9[1] === 0xff, '8509 i16 -1');
+  }
+  {
+    // §9.8 r161 VS 大廳/NPC 族 builders（形狀＝契約；時機留 §15.5）
+    const f = build9111({
+      kind: 1, matchId: 7, userKey: 42, gameId: 'Alice', charType: 3,
+      appearance: [10, 20, 30, 40], avatarState: 2, teamId: -1 >>> 0,
+      items: [5001, 5002], pcbangItemType: 0, pcbangItemID: 0,
+      x: 1.5, y: 2.5, z: 3.5, dir: 4, rotate: 0.25, emote: 0,
+    });
+    assert(f.length === 91 + 8, `9111 2 items = 99B (got ${f.length})`);
+    const dv = new DataView(f.buffer, f.byteOffset, f.byteLength);
+    assert(dv.getUint32(0, true) === 1 && dv.getUint32(4, true) === 7
+      && dv.getUint32(8, true) === 42, '9111 kind/matchId/userKey');
+    assert(new TextDecoder().decode(f.slice(12, 17)).replace(/\0+$/, '') === 'Alice', '9111 gameId@12');
+    assert(dv.getUint32(55, true) === 2, '9111 items=2@55');
+    assert(dv.getUint32(59, true) === 5001 && dv.getUint32(63, true) === 5002, '9111 items@59');
+    assert(dv.getUint32(87, true) === 4 && dv.getFloat32(91, true) === 0.25, '9111 dir/rotate');
+    assert(dv.getUint32(51, true) === -1 >>> 0, '9111 teamId==-1@51');
+  }
+  {
+    const f = build9132(1, [1, 2, 3, 4, 5, 6, 7], 9, 8, 7);
+    assert(f.length === 38, `9132 state 38B (got ${f.length})`);
+    const dv = new DataView(f.buffer, f.byteOffset, f.byteLength);
+    assert(f[0] === 1 && dv.getUint32(1, true) === 1 && dv.getUint32(25, true) === 7
+      && f[29] === 9 && dv.getUint32(30, true) === 8 && dv.getUint32(34, true) === 7,
+      '9132 [u8 kind][u32×7][u8][u32][u32] layout');
+    const n = build9132npc(11, 0, 0, 0, 3, 1.5, 0, 1, 2, 0);
+    assert(n.length === 37, `9132 NPCMove 37B (got ${n.length})`);
+    const dvn = new DataView(n.buffer);
+    assert(dvn.getUint32(0, true) === 11 && dvn.getUint32(16, true) === 3
+      && dvn.getFloat32(20, true) === 1.5 && dvn.getUint8(28) === 1
+      && dvn.getUint32(29, true) === 2, '9132 NPCMove actor/iDir/rotate/flag/mode');
   }
   console.log(failures ? `${failures} FAILURES` : 'ALL EVENT TESTS PASSED');
   if (failures) process.exit(1);

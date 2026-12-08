@@ -73,8 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 257 checks；連跑冪等（再跑一次應 0 FAIL）
-PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（257 冪等×2 實證）
+python3 e2e-live.py              # 259 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（259 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r160）
+## 狀態（r161）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -746,6 +746,17 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   修復（首跑 0/50 真因）→ verify 重跑 **57 ALL GREEN 2330.5s＝38.8min 零 retries**
   （soak-match 120.5s／concurrency 28.3s 正常檔位）。教訓：框架插入後期望式掃描
   須覆蓋「常數＋組合式＋訊息字串」三形態，grep 單 pattern 不足。
+  r161 第十度盤點＋guild 深挖輪：**①未實作軸**——src 34 builder 逐一 cross-ref send
+  站（regex 兩類噪音修正：bundle 陣列派發/註解命中）→ **18 builder-only op** 全分類
+  → **9111/9132 builder NEW**（§9.8 逐欄：9111=91+4N CharacterInfo／9132 38B＋37B
+  NPCMove）＋**builder-only 18 op wire 演練**（test-room r161 block＋test-guild
+  6453/6457 kind0–4——r160 GameEND 慣例；生產時機全留 §15.5 零發明）；
+  **②guild 功能修復**——**6444 搜尋過濾 NEW**（store.clubSearch(filter) LIKE 參數化，
+  舊全清單回傳＝缺口）＋**6440 加 6443**（r76 RE：清單/翻頁 → ClubList this+58 清單
+  唯一重建源；保留 6446+6441）；**③疑慮軸** markers 15 處全既有文件化（零新增）；
+  **④硬編碼軸** r161 新碼零魔數；**⑤doc 訂正**——§15.2 #1 商城「空窗」翻案（清單＝
+  client 本地 ItemShop.txt/XML；server 無商城清單 S→C RE）＋§15.2 #2 開窗訂正。
+  typecheck 0／smoke 15 套／e2e-live **259 checks（+2）**／test-event/test-guild/test-room 全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

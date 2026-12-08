@@ -588,16 +588,21 @@ def main():
           and fa[1][1][4:12] == b'LiveClub', '6009 result=1 name=LiveClub')
     GID = struct.unpack_from('<I', fa[1][1], 35)[0]
     check(GID > 42, f'6009 clubId={GID} (dynamic, > seed 42)')
-    # 6440 -> myClub = LiveClub (new membership wins over seed row)
+    # 6440 -> 6443 browse list (r161: ClubList this+58 list rebuild source) + 6446 LiveClub + 6441
     A.send(6440, GID.to_bytes(4, 'little') + bytes([0]) + b'\x00')
-    fa = A.read_frames(2, timeout=2)
-    check(struct.unpack_from('<I', fa[0][1], 1)[0] == GID and fa[0][1][5:13] == b'LiveClub'
-          and struct.unpack_from('<I', fa[0][1], 22)[0] == 1 and fa[1][1][0] == 1,
+    fa = A.read_frames(3, timeout=2)
+    check(ops(fa) == [6443, 6446, 6441], f'6440 ops={ops(fa)} (r161 +6443)')
+    check(struct.unpack_from('<I', fa[1][1], 1)[0] == GID and fa[1][1][5:13] == b'LiveClub'
+          and struct.unpack_from('<I', fa[1][1], 22)[0] == 1 and fa[2][1][0] == 1,
           '6440 -> 6446 LiveClub n=1 + 6441 n=1')
-    # 6444 search -> both clubs present
+    # 6444 search (r161 filter): 'LiveClub' -> n=1; empty -> both clubs
     A.send(6444, bytes([8]) + b'LiveClub')
     fa = A.read_frames(1, timeout=2)
-    check(ops(fa) == [6443] and fa[0][1][0] == 2, f'6444 search -> 6443 n=2 (got {fa[0][1][0]})')
+    check(ops(fa) == [6443] and fa[0][1][0] == 1 and fa[0][1][5:13] == b'LiveClub',
+          f'6444 search LiveClub filtered -> n=1 (got {fa[0][1][0]})')
+    A.send(6444, bytes([0]))
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6443] and fa[0][1][0] == 2, f'6444 empty search -> 6443 n=2 (got {fa[0][1][0]})')
     # r158 guild deep-dive: reject edges + same-name double create + multi-membership matrix
     A.send(6450, b'\x00' * 18)
     fa = A.read_frames(0, timeout=0.4)
@@ -615,16 +620,18 @@ def main():
     GID2 = struct.unpack_from('<I', fa[1][1], 35)[0]
     check(GID2 == GID + 1, f'6009 same-name clubId={GID2} = GID+1 (MAX+1, no UNIQUE)')
     A.send(6440, GID2.to_bytes(4, 'little') + bytes([0]) + b'\x00')
-    fa = A.read_frames(2, timeout=2)
-    check(struct.unpack_from('<I', fa[0][1], 1)[0] == GID2,
+    fa = A.read_frames(3, timeout=2)
+    check(ops(fa) == [6443, 6446, 6441]
+          and struct.unpack_from('<I', fa[1][1], 1)[0] == GID2,
           '6440 after 2nd create -> latest membership wins (rowid DESC)')
     # leave latest -> older membership surfaces
     A.send(6452)
     fa = A.read_frames(1, timeout=2)
     check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 leave latest -> 6457 kind=0')
     A.send(6440, GID.to_bytes(4, 'little') + bytes([0]) + b'\x00')
-    fa = A.read_frames(2, timeout=2)
-    check(struct.unpack_from('<I', fa[0][1], 1)[0] == GID and fa[0][1][5:13] == b'LiveClub',
+    fa = A.read_frames(3, timeout=2)
+    check(ops(fa) == [6443, 6446, 6441]
+          and struct.unpack_from('<I', fa[1][1], 1)[0] == GID and fa[1][1][5:13] == b'LiveClub',
           '6440 after leave -> older LiveClub membership surfaces')
     # leave older (sole member) -> club deleted; the tail 6452 below is now a no-op
     A.send(6452)
@@ -636,7 +643,7 @@ def main():
     check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 no-membership -> still 6457 kind=0')
     A.send(6444, bytes([8]) + b'LiveClub')
     fa = A.read_frames(1, timeout=2)
-    check(fa[0][1][0] == 1, f'6443 after leave -> n=1, LiveClub deleted (got {fa[0][1][0]})')
+    check(fa[0][1][0] == 0, f'6443 after leave -> filtered n=0, LiveClub deleted (got {fa[0][1][0]})')
     A.send(6456)
     fa = A.read_frames(2, timeout=2)
     check(struct.unpack_from('<I', fa[0][1], 1)[0] == 42 and struct.unpack_from('<I', fa[0][1], 22)[0] == 3,

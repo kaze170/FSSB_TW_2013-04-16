@@ -7,12 +7,17 @@ import { roomHandlers } from './handlers/lobby.ts';
 import {
   build6017Kind1, build6017Kind2, build6017Kind3, build6017Kind4,
   build6030, build4010, build3002, build5002, build6110Lobby, build6110Room,
-  build6199, build4006,
+  build6199, build4006, build8498, build8501, build8503, build8505, build8507, build8509,
 } from './handlers/room.ts';
 import { build6077, build5555, build6135 } from './handlers/roomView.ts';
 import { handleDisconnect } from './handlers/rejoin.ts';
 import { packFlags, expectedHashes } from './anticheat.ts';
 import { store } from './state/store.ts';
+import { build9111, build9132, build9132npc, build9317, build9318, build15016 } from './handlers/minigame.ts';
+import { build6901, build8306, build8309 } from './handlers/event.ts';
+import { build6350 } from './handlers/friend.ts';
+import { build6013 } from './handlers/login.ts';
+import { build8401 } from './handlers/tournament.ts';
 import {
   makeClient, login, assert, finish, type TestClient,
 } from './test-support.ts';
@@ -1036,6 +1041,46 @@ async function main(): Promise<void> {
     assert(got.map((f) => f.opcode).join(',') === '8064,8107,76,201',
       `r160 GameEND variants wire traversal=${got.map((f) => f.opcode).join(',')}`);
     assert(got.every((f) => f.payload.length === 0), 'r160 all GameEND variants = empty payload');
+  }
+
+  // ---------- r161 builder-only 族 wire 演練（§9.8/§9.14/§9.10；r160 GameEND 慣例延伸）----------
+  // r161 盤點：全 src builder 掃描得 18 個「builder 已備零 send 站」op——6901/8306/8309（事件彈窗，
+  // 觸發源無 RE）、6350（文件化決策不送）、6013（創角結果，MVP 跳過創角）、8498/8501/8503/8505/
+  // 8507/8509（配置/網咖族 §9.8.1）、15016（公告單筆）、9317/9318（對數/階段公告）、8401（階段收尾）、
+  // 9111/9132/9132npc（VS 大廳/NPC，r161 NEW builder）。session 直送逐一走 codec/wire（離線演練），
+  // 斷言 opcode 序＋payload 尺寸；生產發送時機全部留實機 §15.5（零發明底線不變）。
+  {
+    const BV = makeClient(router, { name: 'BV' });
+    BV.session.send(6901, build6901(1));
+    BV.session.send(8306, build8306(1, 2, 3));
+    BV.session.send(8309, build8309([1, 2, 3, 4, 5, 6, 7, 8]));
+    BV.session.send(6350, build6350('Bob'));
+    BV.session.send(6013, build6013(1));
+    BV.session.send(8498, build8498(104, [1, 2, 3, 4, 5]));
+    BV.session.send(8501, build8501(2, 'Bob'));
+    BV.session.send(8503, build8503(1, 2, 3, 50, [9, 8]));
+    BV.session.send(8505, build8505());
+    BV.session.send(8507, build8507(123));
+    BV.session.send(8509, build8509(-1));
+    BV.session.send(15016, build15016(9, 5));
+    BV.session.send(9317, build9317(3, 2));
+    BV.session.send(9318, build9318(1, 2, 3, 4));
+    BV.session.send(8401, build8401(1));
+    BV.session.send(9111, build9111({
+      kind: 1, matchId: 0, userKey: 1, gameId: 'BV', charType: 2,
+      appearance: [0, 0, 0, 0], avatarState: 0, teamId: 0, items: [],
+      pcbangItemType: 0, pcbangItemID: 0, x: 0, y: 0, z: 0, dir: 0, rotate: 0, emote: 0,
+    }));
+    BV.session.send(9132, build9132(1, [1, 2, 3, 4, 5, 6, 7], 0, 0, 0));
+    BV.session.send(9132, build9132npc(1, 0, 0, 0, 1, 0, 0, 0, 2, 0));
+    const ops = BV.got.map((f) => f.opcode);
+    assert(ops.join(',') ===
+      '6901,8306,8309,6350,6013,8498,8501,8503,8505,8507,8509,15016,9317,9318,8401,9111,9132,9132',
+      `r161 builder-only wire traversal=${ops.join(',')}`);
+    const sizes = BV.got.map((f) => f.payload.length);
+    assert(JSON.stringify(sizes) === JSON.stringify(
+      [4, 12, 32, 15, 4, 24, 19, 28, 0, 12, 2, 6, 8, 16, 4, 91, 38, 37]),
+      `r161 payload sizes=${JSON.stringify(sizes)}`);
   }
 
 finish('ROOM');

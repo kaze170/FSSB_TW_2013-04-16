@@ -1,5 +1,5 @@
 // Minigame/quiz builders (spec §9.8.1/§9.9.1 layer65; §13.4 item 16) + lobby announcement lists.
-import { u16le, u32le } from '../codec/wire.ts';
+import { u8, u16le, u32le, strField } from '../codec/wire.ts';
 
 function concat(chunks: Uint8Array[]): Uint8Array {
   const total = chunks.reduce((s, c) => s + c.length, 0);
@@ -106,4 +106,59 @@ export function build9177(
     chunks.push(u32le(e.id >>> 0), u32le(e.a >>> 0), u32le(e.b >>> 0));
   }
   return concat(chunks);
+}
+
+// ---------- r161 9111/9132 VS 大廳/NPC 族 builders（§9.8 rows 1291/1296；形狀＝契約） ----------
+// 無 server 發送時機 RE（客端消費端 sub_A6A040/sub_A6C9E0 逐行＝形狀依據）——生產接線留 §15.5。
+
+/** 9111 CharacterInfo（VS 大廳角色進場/更新；sub_A6A040 逐行）：
+ *  `[u32 kind][u32 matchId?][u32 userKey][char szGameID[15]][u32 iCharacterType]
+ *  [u32 ×4 外觀參數][u32 iMiniGameAvatarState][u32 iTeamIDNumber][u32 itemCount]
+ *  [itemCount × u32 itemID][u32 pcbangItemType][u32 pcbangItemID]
+ *  [f32 x][f32 y][f32 z][u32 dir][f32 rotate][u32 emote]` ＝ 91+4N bytes（items 空＝91）。
+ *  kind==2 → NPCInfo 子路徑（sub_A70990）；iTeamIDNumber != −1 走隊伍分布 sub_A74BF0。 */
+export interface CharInfo9111 {
+  kind: number; matchId: number; userKey: number; gameId: string;
+  charType: number; appearance: [number, number, number, number];
+  avatarState: number; teamId: number; items: number[];
+  pcbangItemType: number; pcbangItemID: number;
+  x: number; y: number; z: number; dir: number; rotate: number; emote: number;
+}
+export function build9111(r: CharInfo9111): Uint8Array {
+  const chunks: Uint8Array[] = [
+    u32le(r.kind >>> 0), u32le(r.matchId >>> 0), u32le(r.userKey >>> 0),
+    strField(r.gameId, 15), u32le(r.charType >>> 0),
+    u32le(r.appearance[0] >>> 0), u32le(r.appearance[1] >>> 0),
+    u32le(r.appearance[2] >>> 0), u32le(r.appearance[3] >>> 0),
+    u32le(r.avatarState >>> 0), u32le(r.teamId >>> 0),
+    u32le(r.items.length >>> 0),
+  ];
+  for (const it of r.items) chunks.push(u32le(it >>> 0));
+  chunks.push(u32le(r.pcbangItemType >>> 0), u32le(r.pcbangItemID >>> 0));
+  const dv = new DataView(new ArrayBuffer(24));
+  dv.setFloat32(0, r.x, true); dv.setFloat32(4, r.y, true); dv.setFloat32(8, r.z, true);
+  dv.setUint32(12, r.dir >>> 0, true); dv.setFloat32(16, r.rotate, true);
+  dv.setUint32(20, r.emote >>> 0, true);
+  chunks.push(new Uint8Array(dv.buffer));
+  return concat(chunks);
+}
+
+/** 9132 NPC 狀態（kind!=2；sub_A6C9E0 逐行）：`[u8 kind][u32×7][u8][u32][u32]` = 38B。 */
+export function build9132(kind: number, d: number[], flag: number, e: number, f: number): Uint8Array {
+  if (d.length !== 7) throw new RangeError(`9132 needs 7 dwords (got ${d.length})`);
+  return concat([u8(kind), ...d.map((v) => u32le(v >>> 0)), u8(flag), u32le(e >>> 0), u32le(f >>> 0)]);
+}
+
+/** 9132 kind==2 NPCMove（37B 整包；sub_A71630 @0xA6CA28 call）：
+ *  `[u32 actorId][u32][u32][u32][u32 iDir][f32 rotate][u32][u8][u32 mode][u32]`
+ *  （log "ProcessTCPPacket_NPCMove iDir:%d Rotate:%f"；mode 1/2 特殊路徑）。 */
+export function build9132npc(actorId: number, d2: number, d3: number, d4: number,
+  iDir: number, rotate: number, d7: number, flag: number, mode: number, d10: number): Uint8Array {
+  const dv = new DataView(new ArrayBuffer(37));
+  dv.setUint32(0, actorId >>> 0, true); dv.setUint32(4, d2 >>> 0, true);
+  dv.setUint32(8, d3 >>> 0, true); dv.setUint32(12, d4 >>> 0, true);
+  dv.setUint32(16, iDir >>> 0, true); dv.setFloat32(20, rotate, true);
+  dv.setUint32(24, d7 >>> 0, true); dv.setUint8(28, flag & 0xff);
+  dv.setUint32(29, mode >>> 0, true); dv.setUint32(33, d10 >>> 0, true);
+  return new Uint8Array(dv.buffer);
 }

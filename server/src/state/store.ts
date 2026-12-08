@@ -295,7 +295,16 @@ export class Store {
     return { removed: true, clubDeleted: false };
   }
 
-  clubSearch(): ClubSearch[] {
+  /** 公會清單/搜尋（6440 翻頁/6444 搜尋共用；r161：name 過濾——6444＝搜尋 by 名稱、
+   *  6440 kind1/2 名稱欄＝this+301 當前搜尋字串（r76 RE）；filter 空字串＝全清單。 */
+  clubSearch(filter?: string): ClubSearch[] {
+    if (filter && filter.length > 0) {
+      return this.db.prepare(
+        'SELECT c.id, c.name, COUNT(m.char_id) AS n FROM clubs c ' +
+        'LEFT JOIN club_members m ON m.club_id = c.id ' +
+        'WHERE c.name LIKE \'%\' || ? || \'%\' GROUP BY c.id ORDER BY c.id',
+      ).all(filter).map((r: any) => ({ id: Number(r.id), name: String(r.name), count: Number(r.n) }));
+    }
     return this.db.prepare(
       'SELECT c.id, c.name, COUNT(m.char_id) AS n FROM clubs c ' +
       'LEFT JOIN club_members m ON m.club_id = c.id GROUP BY c.id ORDER BY c.id',

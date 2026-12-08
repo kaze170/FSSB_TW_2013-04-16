@@ -14,7 +14,7 @@ Self-managed stages (own server / no prep):
   soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun) / soak-tournament(node+bun) / soak-promote(node+bun) / soak-lobbycast(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
-  live x2     e2e-live.py twice (257 checks, idempotent)   [node server]
+  live x2     e2e-live.py twice (259 checks, idempotent)   [node server]
   soak-alive, soak-p2p, soak-alive-kick (~130s real-clock kick)
   live:bun x2 same e2e-live battery against a bun 1.4.5 server (r102 runtime
               parity; bun missing -> SKIP, not FAIL)
