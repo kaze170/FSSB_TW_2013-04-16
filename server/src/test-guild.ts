@@ -243,6 +243,23 @@ async function main(): Promise<void> {
     assert(A.got[A.got.length - 1].payload[0] === 0, '6444 after cleanup n=0');
   }
 
+  // ---------- r163 u8 計數欄上限（6443 clubs 無界——id=MAX+1 非 u8 池；[u8 N] 硬上限 255）----------
+  {
+    function mk18(name: string): Uint8Array {
+      const p = new Uint8Array(18);
+      p.set(new TextEncoder().encode(name), 0);
+      p[17] = 1;
+      return p;
+    }
+    for (let i = 0; i < 260; i++) A.sendRaw(6450, mk18('OV' + i));   // 260 unique clubs
+    A.sendRaw(6444, new Uint8Array([0, 0, 0, 0]));
+    const last = A.got[A.got.length - 1];
+    assert(last.opcode === 6443 && last.payload[0] === 255,
+      `6443 260 clubs -> u8 cap n=255 (got ${last.payload[0]})`);
+    assert(last.payload.length === 1 + 255 * 26 + 1,
+      `6443 payload 1+255×26+1=${1 + 255 * 26 + 1} (got ${last.payload.length})`);
+  }
+
   // ---------- r161 builder-only wire 演練（6453/6457 kind1–4；r160 GameEND 慣例）----------
   // 6452→6457 kind0 為唯一生產路徑（r158 釘死）；6453（被退/解散）與 kind1–4 推送無 server
   // 觸發源 RE——session 直送證 codec/wire 路徑（離線演練），生產接線留實機 §15.5。

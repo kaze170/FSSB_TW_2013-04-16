@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r162）
+## 狀態（r163）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -768,6 +768,14 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   重跑 6 閘全過（r160/r161 後複驗）；ROADMAP 守則行訂正（r70 期 14 套/195 殘留）；
   P3 #17 ENet shim＝唯一未勾項（沙盒外維持）；覆蓋矩陣重掃零單層 op。
   verify 57 ALL GREEN **2270.4s＝37.8min** 零 retries。
+  r163 第十一度盤點＋u8 上限防護輪：**變長清單 builder 計數欄寬度 vs 資料源無界性系統
+  掃描**（新軸）——6300/6773/8322/8367＝u32 安全；**6443＝u8 真溢出面**（clubs 無界：
+  6450 每用戶建會、id=MAX+1 非 u8 池）→ **6443/6441/6301/6302 slice(0,255) 防護**
+  （mails 結構性 ≤255＝u8 id 池 r104·6443 為真修）；test-mailbox 260 假信斷言＋
+  test-guild 260 會實測（n=255·payload 1+255×26+1）。**計數三重核清**：AST 56 列表
+  ＋inline replay:bun＝57 階段 ✓（summary 58 線＝+bootstrap）；OPERATIONS §8 retries
+  列表補 bench（r122 起即 retries=1 漏列）；opreg 887＝全層註冊表（98 registered 口徑
+  audit 背書）。其餘軸乾淨（markers 15 既有／新碼零魔數／ENet shim 唯一未勾項）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

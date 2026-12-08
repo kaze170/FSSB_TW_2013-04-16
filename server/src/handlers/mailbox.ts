@@ -38,18 +38,23 @@ export function build6773(type: 1 | 2, mails: Mail[]): Uint8Array {
 }
 
 /** 6301 訊息庫（state+1376）重建（r39/r40 定案）：[u8 N]+N×42B {u8 kind; u8 unread; char15 sender; char21 title; u32 id}
- *  （sub_A73C50/sub_64FDB0 清空後逐筆插入；排序 [rec[7]&0xF][rec+4][rec[0]] 降冪；unread==1 → 已讀） */
+ *  （sub_A73C50/sub_64FDB0 清空後逐筆插入；排序 [rec[7]&0xF][rec+4][rec[0]] 降冪；unread==1 → 已讀）
+ *  r163：**u8 計數欄上限防護**——mailsFor 結構性 ≤255（mail id＝u8 池 1..255，r104 滿盒
+ *  實證）；slice 255＝防禦性守衛（wire [u8 N] 硬上限對齊）。 */
 export function build6301Mails(mails: Mail[], kind = 1): Uint8Array {
-  const chunks: Uint8Array[] = [u8(mails.length)];
-  for (const m of mails) chunks.push(u8(kind), u8(0), strField(m.from, 15), strField(m.title, 21), u32le(m.id));
+  const m = mails.slice(0, 255);
+  const chunks: Uint8Array[] = [u8(m.length)];
+  for (const mail of m) chunks.push(u8(kind), u8(0), strField(mail.from, 15), strField(mail.title, 21), u32le(mail.id));
   return concat(chunks);   // 1 + 42N
 }
 
 /** 6302 禮物庫（state+1380）批次（r39/r40 定案）：[u32 flag][flag==1 → u8 N]+N×42B（記錄同 6301）
- *  （flag=0 → client 清空禮物庫；flag=1 → sub_604340 逐筆插入＋排序同上） */
+ *  （flag=0 → client 清空禮物庫；flag=1 → sub_604340 逐筆插入＋排序同上）
+ *  r163：同 6301 u8 上限防護（mails 結構性 ≤255＝u8 id 池；slice 為防禦性）。 */
 export function build6302Gifts(mails: Mail[], kind = 1): Uint8Array {
-  const chunks: Uint8Array[] = [u32le(1), u8(mails.length)];
-  for (const m of mails) chunks.push(u8(kind), u8(0), strField(m.from, 15), strField(m.title, 21), u32le(m.id));
+  const m = mails.slice(0, 255);
+  const chunks: Uint8Array[] = [u32le(1), u8(m.length)];
+  for (const mail of m) chunks.push(u8(kind), u8(0), strField(mail.from, 15), strField(mail.title, 21), u32le(mail.id));
   return concat(chunks);   // 5 + 42N
 }
 

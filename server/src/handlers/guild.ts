@@ -18,8 +18,9 @@ function lenStr(v: string): Uint8Array {
 /** 6441 成員名單：[u8 n] + n×45B {[u32 id][char17 name][u32 grade][u8 len][char15][u8×4]}
  *  ＋尾 [u8 len][str] 公告（→this+301） */
 export function build6441(members: ClubMember[], notice: string): Uint8Array {
-  const chunks: Uint8Array[] = [u8(members.length)];
-  for (const m of members) {
+  const mem = members.slice(0, 255);   // r163 u8 計數欄上限防護（成員列結構性小，防禦性 slice）
+  const chunks: Uint8Array[] = [u8(mem.length)];
+  for (const m of mem) {
     chunks.push(u32le(m.id), strField(m.name, 17), u32le(m.grade),
       u8(0), strField('', 15), u8(m.level & 0xff), u8(0), u8(0), u8(0));
   }
@@ -29,8 +30,9 @@ export function build6441(members: ClubMember[], notice: string): Uint8Array {
 
 /** 6443 第二名單（搜尋結果）：[u8 n] + n×{[u32 id][char17 name][u32 count][u8 len][str]}＋尾 [u8 len][str] */
 export function build6443(records: ClubSearch[], notice: string): Uint8Array {
-  const chunks: Uint8Array[] = [u8(records.length)];
-  for (const r of records) {
+  const rec = records.slice(0, 255);   // r163 u8 計數欄上限防護——clubs 無界（6450 每用戶建會、
+  const chunks: Uint8Array[] = [u8(rec.length)];   // id=MAX+1 非 u8 池）；分頁 cursor 無 RE＝MVP 降級（§15.5）
+  for (const r of rec) {
     chunks.push(u32le(r.id), strField(r.name, 17), u32le(r.count), u8(0));
   }
   chunks.push(lenStr(notice));

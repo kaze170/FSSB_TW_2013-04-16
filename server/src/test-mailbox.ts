@@ -5,8 +5,9 @@ import { RoomManager } from './state/rooms.ts';
 import { roomHandlers } from './handlers/lobby.ts';
 import {
   build6773, build6306, build6308, build6315, build6317, build5202, mailById,
+  build6301Mails, build6302Gifts,
 } from './handlers/mailbox.ts';
-import { MVP_MAILS } from './state/seed.ts';
+import { MVP_MAILS, type Mail } from './state/seed.ts';
 import { makeClient, login, assert, finish, type TestClient } from './test-support.ts';
 
 
@@ -16,6 +17,19 @@ function unitTests(): void {
   assert(build6773(1, MVP_MAILS.filter((m) => !m.gift && !m.clubId)).length === 8 + 96,
     '6773 type1 2 mails = 104B (12×u32 each)');
   assert(build6773(2, [gift]).length === 8 + 20, '6773 type2 1 mail = 28B (5×u32)');
+  {
+    // r163: 6301/6302 u8 計數欄上限 255（mails 結構性 ≤255＝u8 id 池；slice 防禦性）
+    const many: Mail[] = [];
+    for (let i = 0; i < 260; i++) {
+      many.push({ id: (i % 255) + 1, from: 'F' + i, title: 'T' + i, text: '' });
+    }
+    const f1 = build6301Mails(many);
+    assert(f1[0] === 255 && f1.length === 1 + 255 * 42,
+      `6301 u8 cap 260→255 len=${f1.length} (got ${f1.length})`);
+    const f2 = build6302Gifts(many);
+    assert(f2[4] === 255 && f2.length === 5 + 255 * 42,
+      `6302 u8 cap 260→255 len=${f2.length} (got ${f2.length})`);
+  }
   {
     const f = build6773(1, [text]);
     const dv = new DataView(f.buffer);
