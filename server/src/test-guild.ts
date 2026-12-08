@@ -217,6 +217,32 @@ async function main(): Promise<void> {
     assert(last.opcode === 6457 && last.payload[0] === 0, '6452 no-membership -> still 6457 kind0');
   }
 
+  // ---------- r162 搜尋 LIKE 萬用字元逸出（原廠 C 端＝字面子串比對）----------
+  {
+    // 建兩會：'A_C'（含 _）與 'AXB'——未逸出時搜 'A_C' 會命中 AXB（_ ≡ 任意一字元）
+    function mk18(name: string): Uint8Array {
+      const p = new Uint8Array(18);
+      p.set(new TextEncoder().encode(name), 0);
+      p[17] = 1;
+      return p;
+    }
+    A.sendRaw(6450, mk18('A_C'));
+    A.sendRaw(6450, mk18('AXB'));
+    A.sendRaw(6444, Uint8Array.of(3, ...new TextEncoder().encode('A_C')));
+    assert(A.got[A.got.length - 1].payload[0] === 1,
+      `6444 'A_C' literal n=1（未逸出會命中 AXB → n=2）(got ${A.got[A.got.length - 1].payload[0]})`);
+    A.sendRaw(6444, Uint8Array.of(3, ...new TextEncoder().encode('AXB')));
+    assert(A.got[A.got.length - 1].payload[0] === 1, `6444 'AXB' n=1 (got ${A.got[A.got.length - 1].payload[0]})`);
+    A.sendRaw(6444, Uint8Array.of(1, 95));  // '_'
+    assert(A.got[A.got.length - 1].payload[0] === 1,
+      `6444 '_' literal n=1（未逸出會命中 A_C+AXB 全部）(got ${A.got[A.got.length - 1].payload[0]})`);
+    // 清場：退兩會（唯一成員連會刪除）
+    A.sendRaw(6452);
+    A.sendRaw(6452);
+    A.sendRaw(6444, Uint8Array.of(3, ...new TextEncoder().encode('A_C')));
+    assert(A.got[A.got.length - 1].payload[0] === 0, '6444 after cleanup n=0');
+  }
+
   // ---------- r161 builder-only wire 演練（6453/6457 kind1–4；r160 GameEND 慣例）----------
   // 6452→6457 kind0 為唯一生產路徑（r158 釘死）；6453（被退/解散）與 kind1–4 推送無 server
   // 觸發源 RE——session 直送證 codec/wire 路徑（離線演練），生產接線留實機 §15.5。

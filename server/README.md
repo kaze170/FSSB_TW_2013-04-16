@@ -73,8 +73,8 @@ npm run test-replay     # r85/r88 回放器：FSRE decode→9005 序（timed/fix
 
 ```bash
 npm start &                      # 先起 server
-python3 e2e-live.py              # 259 checks；連跑冪等（再跑一次應 0 FAIL）
-PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（259 冪等×2 實證）
+python3 e2e-live.py              # 264 checks；連跑冪等（再跑一次應 0 FAIL）
+PORT=52203 bun src/index.ts &    # r102: bun 運行時同電池——PORT=52203 python3 e2e-live.py（264 冪等×2 實證）
 python3 e2e-replay.py            # replay 全鏈 E2E（自管 server；連跑冪等；SERVER_RUNTIME=bun 同電池 r103）
 python3 soak-alive.py            # ALIVE 真時鐘 soak（~45s；週期 20000 間隔 12s±1.5s＋存活確認）
 python3 soak-p2p.py              # P2P UDP 真時鐘 soak（~35s；r83 rate limit/sweep——flood 239≤240/s＋window 重置＋30s sweep＋TCP 健康）
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r161）
+## 狀態（r162）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -761,6 +761,12 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   偵測 git 歷史歸零 push rejected；r148/r155/r157 程序重放：r161 diff 提取 600 行 patch→
   fetch→reset --hard 3b50d47→apply→npm install＋bun 1.4.5（npm registry）重裝→三套重驗
   →重 commit 5ab70ea 零損失）。
+  r162 LIKE 逸出修正＋營運對帳輪：**真 bug 修**——r161 `store.clubSearch(filter)` LIKE
+  過濾未逸出 SQL 萬用字元（club 名含 %/_ 搜尋語意錯）→ `ESCAPE '\'`＋filter 逸出
+  （原廠 C 端＝字面子串比對 RE 對齊）；test-guild +4 斷言＋e2e +5 probes（'L_b%'
+  club／'_' literal／no wildcard match）→ **264 checks（+5）**。**營運對帳**：bench
+  重跑 6 閘全過（r160/r161 後複驗）；ROADMAP 守則行訂正（r70 期 14 套/195 殘留）；
+  P3 #17 ENet shim＝唯一未勾項（沙盒外維持）；覆蓋矩陣重掃零單層 op。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

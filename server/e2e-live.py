@@ -649,6 +649,26 @@ def main():
     check(struct.unpack_from('<I', fa[0][1], 1)[0] == 42 and struct.unpack_from('<I', fa[0][1], 22)[0] == 3,
           '6456 after leave -> seed MyClub 42 n=3 (seed untouched)')
 
+    # r162: LIKE wildcard escape — original C matcher = literal substring semantics
+    pm = bytearray(18)
+    pm[0:4] = b'L_b%'                    # char17 name with SQL metachars
+    pm[17] = 1                           # jointype=1
+    A.send(6450, bytes(pm))
+    fa = A.read_frames(2, timeout=2)
+    check(ops(fa) == [6451, 6009], f'A 6450 metachar club create ops={ops(fa)}')
+    A.send(6444, bytes([1]) + b'_')
+    fa = A.read_frames(1, timeout=2)
+    check(fa[0][1][0] == 1, f"6444 '_' literal n=1 (got {fa[0][1][0]})")
+    A.send(6444, bytes([4]) + b'L_b%')
+    fa = A.read_frames(1, timeout=2)
+    check(fa[0][1][0] == 1, f"6444 'L_b%' literal n=1 (got {fa[0][1][0]})")
+    A.send(6444, bytes([3]) + b'LXb')
+    fa = A.read_frames(1, timeout=2)
+    check(fa[0][1][0] == 0, f"6444 'LXb' no wildcard match n=0 (got {fa[0][1][0]})")
+    A.send(6452)
+    fa = A.read_frames(1, timeout=2)
+    check(ops(fa) == [6457] and fa[0][1][0] == 0, 'A 6452 metachar cleanup -> 6457 kind=0')
+
     # tournament family (r52, MD A.5): 23-op C→S family + S→C demo chain
     A.send(8412)
     fa = A.read_frames(2, timeout=2)

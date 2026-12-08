@@ -42,5 +42,5 @@
 
 ## 守則
 
-- 每完成一項：`npm run smoke`（14 套）＋`e2e-live.py` 195 checks 冪等×2（VERBOSE=1 可開逐包 debug log）；動到 wire 形狀即止步回報。
+- 每完成一項：`npm run smoke`（15 套）＋`e2e-live.py` 264 checks 冪等×2（VERBOSE=1 可開逐包 debug log）；動到 wire 形狀即止步回報。（r162 計數同步）
 - wire/文檔以 `FREESTYLE_PACKET_PROTOCOL.md` 為唯一權威；本清單不重複 wire 定案，只連結。

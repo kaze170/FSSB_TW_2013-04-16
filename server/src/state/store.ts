@@ -296,14 +296,17 @@ export class Store {
   }
 
   /** 公會清單/搜尋（6440 翻頁/6444 搜尋共用；r161：name 過濾——6444＝搜尋 by 名稱、
-   *  6440 kind1/2 名稱欄＝this+301 當前搜尋字串（r76 RE）；filter 空字串＝全清單。 */
+   *  6440 kind1/2 名稱欄＝this+301 當前搜尋字串（r76 RE）；filter 空字串＝全清單。
+   *  r162：LIKE 萬用字元逸出——原廠 C 端＝字面子串比對（client 搜尋 '%','_' 須按
+   *  字面解讀，非 SQL 萬用字元）；ESCAPE '\' 對齊語意。 */
   clubSearch(filter?: string): ClubSearch[] {
     if (filter && filter.length > 0) {
+      const esc = filter.replace(/[\\%_]/g, (ch) => '\\' + ch);
       return this.db.prepare(
         'SELECT c.id, c.name, COUNT(m.char_id) AS n FROM clubs c ' +
         'LEFT JOIN club_members m ON m.club_id = c.id ' +
-        'WHERE c.name LIKE \'%\' || ? || \'%\' GROUP BY c.id ORDER BY c.id',
-      ).all(filter).map((r: any) => ({ id: Number(r.id), name: String(r.name), count: Number(r.n) }));
+        'WHERE c.name LIKE \'%\' || ? || \'%\' ESCAPE \'\\\' GROUP BY c.id ORDER BY c.id',
+      ).all(esc).map((r: any) => ({ id: Number(r.id), name: String(r.name), count: Number(r.n) }));
     }
     return this.db.prepare(
       'SELECT c.id, c.name, COUNT(m.char_id) AS n FROM clubs c ' +
