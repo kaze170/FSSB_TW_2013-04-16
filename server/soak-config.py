@@ -327,8 +327,8 @@ def main():
         M.read_frames(0, timeout=0.8)
         H.send(9100)
         M.send(9100)
-        H.read_frames(11, timeout=3)
-        M.read_frames(11, timeout=3)
+        H.read_frames(13, timeout=3)
+        M.read_frames(13, timeout=3)
         # member hard-drops mid-match -> ghost; grace 500ms -> swept ~<1.5s
         t0 = time.time()
         M.close()
@@ -382,8 +382,8 @@ def main():
         M.read_frames(0, timeout=0.8)
         H.send(9100)
         M.send(9100)
-        H.read_frames(11, timeout=3)
-        M.read_frames(11, timeout=3)
+        H.read_frames(13, timeout=3)
+        M.read_frames(13, timeout=3)
         t0 = time.time()
         M.close()
         got76 = False

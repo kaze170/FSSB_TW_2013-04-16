@@ -262,11 +262,11 @@ def main():
               f'H. 6022 -> 6301 roster N=2（狀態無損；got A={ops(ra)} B={ops(rb)}）')
         A.send(9100)
         B.send(9100)
-        ba = A.read_frames(11, timeout=4)
-        bb = B.read_frames(11, timeout=4)
-        exp = [8304, 7071] + [6140, 9135, 9141, 9142] * 2 + [8072]
+        ba = A.read_frames(13, timeout=4)
+        bb = B.read_frames(13, timeout=4)
+        exp = [8304, 7071, 9171, 9177] + [6140, 9135, 9141, 9142] * 2 + [8072]
         check(ops(ba) == exp and ops(bb) == exp,
-              f'H. playing bundle 11 帧 ×2（got A={ops(ba)[:6]}…）')
+              f'H. playing bundle 13 帧 ×2（got A={ops(ba)[:6]}…）')
         rep = bytearray(43)
         rep[0:4] = (1).to_bytes(4, 'little')
         rep[8:12] = (3).to_bytes(4, 'little')

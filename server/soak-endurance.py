@@ -250,7 +250,7 @@ def main():
             B.send(9100)
             ba = A.read_frames(0, timeout=0.8)
             bb = B.read_frames(0, timeout=0.8)
-            exp = [8304, 7071] + [6140, 9135, 9141, 9142] * 2 + [8072]
+            exp = [8304, 7071, 9171, 9177] + [6140, 9135, 9141, 9142] * 2 + [8072]
             ga = [x for x in ba if x[0] in set(exp)]
             gb = [x for x in bb if x[0] in set(exp)]
             if ops(ga) != exp or ops(gb) != exp:

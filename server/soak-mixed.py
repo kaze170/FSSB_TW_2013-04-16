@@ -213,11 +213,11 @@ def t_match(rec, shared):
         B.read_frames(0, timeout=1.0)
         A.send(9100)
         B.send(9100)
-        ba = A.read_frames(11, timeout=4)
-        bb = B.read_frames(11, timeout=4)
-        rec.append((ops(ba) == [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135,
-                                9141, 9142, 8072] and ops(bb) == ops(ba),
-                    f'match {cyc}: playing bundle 11 帧 x2（key={key}）'))
+        ba = A.read_frames(13, timeout=4)
+        bb = B.read_frames(13, timeout=4)
+        rec.append((ops(ba) == [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142,
+                                6140, 9135, 9141, 9142, 8072] and ops(bb) == ops(ba),
+                    f'match {cyc}: playing bundle 13 帧 x2（key={key}）'))
         rep = bytearray(43)
         rep[0:4] = (1).to_bytes(4, 'little')
         rep[8:12] = (3).to_bytes(4, 'little')

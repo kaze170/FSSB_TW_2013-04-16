@@ -16,7 +16,7 @@ Phases:
   S2  50 create → roomKeys 1..50 嚴格遞增唯一
   S3  50 join（各自 key；收 4010 bundle）
   S4  50 × (member 15301 → host 6022) → 各收恰一枚 6301（跨房無滲漏）
-  S5  100 × 9100 → 各收 PLAYING_BUNDLE 11 帧（50 份 matchState=playing 並行）
+  S5  100 × 9100 → 各收 PLAYING_BUNDLE 13 帧（50 份 matchState=playing 並行；r160 +9171/9177）
   S6  50 host 連續 8499（**無讀間隔＝並發 INSERT**）→ 100 client 各收 [8064]
   S7  DB：match_results rows==50（cap 恰滿）、room_ids==set(keys)、無半寫
   S8  fresh lobby 3003 → 50 房可見（比賽後房存活）
@@ -48,7 +48,7 @@ PORT = 52700 if RUNTIME == 'node' else 52704   # server 另自綁 P2P +1／obser
 DB = '/tmp/r136.db' if RUNTIME == 'node' else '/tmp/r137.db'
 LOG = '/tmp/r136-match.log' if RUNTIME == 'node' else '/tmp/r137-match-bun.log'
 ALIVE = 20000
-PLAYING_BUNDLE = [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
+PLAYING_BUNDLE = [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
 NROOM = 50
 failures = 0
 
@@ -336,7 +336,8 @@ def main():
         # ── S5: 100 × 9100 → playing ×50 ────────────────────────────────────
         def has_playing(fr):
             o = ops(fr)
-            return any(o[i:i + 11] == PLAYING_BUNDLE for i in range(len(o) - 10))
+            L = len(PLAYING_BUNDLE)
+            return any(o[i:i + L] == PLAYING_BUNDLE for i in range(len(o) - L + 1))
         t1 = time.time()
         for h in hosts:
             h.send(9100)

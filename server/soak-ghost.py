@@ -18,7 +18,7 @@ from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa:
 
 PORT = int(os.environ.get('PORT', '52420'))
 GRACE_MS = int(os.environ.get('GHOST_GRACE_MS', '3000'))
-PLAYING_BUNDLE = [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
+PLAYING_BUNDLE = [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]   # r160 +dicts
 RESTORE_BUNDLE = [4010, 6017, 6017, 6030, 6199, 6110] + PLAYING_BUNDLE
 failures = 0
 
@@ -163,8 +163,8 @@ def main():
             A.send(9100)
             check(A.read_frames(0, timeout=0.4) == [], 'no 8304 before all loaded')
             ready_client.send(9100)
-            fa = A.read_frames(11, timeout=2)
-            fb = ready_client.read_frames(11, timeout=2)
+            fa = A.read_frames(13, timeout=2)
+            fb = ready_client.read_frames(13, timeout=2)
             check(ops(fa) == PLAYING_BUNDLE and ops(fb) == PLAYING_BUNDLE,
                   'playing bundle x2')
 

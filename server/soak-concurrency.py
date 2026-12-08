@@ -179,10 +179,10 @@ def room_match(g, names, clients, keys, results, lock):
                     f'D. room{g}: 6022 -> 6301 roster N=4 (169B, [0]=N) to all 4'))
         for c in mem:
             c.send(9100)
-        bundles = [c.read_frames(19, timeout=5) for c in mem]
-        exp = [8304, 7071] + [6140, 9135, 9141, 9142] * 4 + [8072]
+        bundles = [c.read_frames(21, timeout=5) for c in mem]
+        exp = [8304, 7071, 9171, 9177] + [6140, 9135, 9141, 9142] * 4 + [8072]
         res.append((all(ops(b) == exp for b in bundles),
-                    'D. room%g: playing bundle 19 frames x4 (8304,7071+4x[6140,9135,9141,9142],8072)' % g))
+                    'D. room%g: playing bundle 21 frames x4 (8304,7071,9171,9177+4x[6140,9135,9141,9142],8072)' % g))
         res.append((all(struct.unpack_from('<III', b[0][1], 0)[0] == key
                         and struct.unpack_from('<III', b[0][1], 0)[2] == 4 for b in bundles),
                     f'D. room{g}: 8304 keys roomKey={key} count=4'))

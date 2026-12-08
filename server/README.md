@@ -739,6 +739,13 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   wire 實證）；8306/8309 仍 builder-only（觸發源無 RE＝零發明底線）。附帶：e2e 同
   進程雙 run＝P2P UDP peer 表殘留暫態（fresh server ×2 全綠——r152 同族）。typecheck 0
   ／smoke 15 套 ×2／e2e-live **257 checks（+6）** fresh node+bun 全綠／test-room ×2。
+  **+2 幀漣漪全板同步（verify 追補）**：第一次 verify 捉 soak 群殘留 11/19 幀期望
+  （掃描漏網——期望式三形態：PLAYING_BUNDLE 常數/串接式 [8304,7071]+…*2/*4/直接
+  字面）→ **10 soak 檔同步 13 幀**（auth/bun/concurrency 21 幀/config/fuzz/endurance/
+  ghost/ghostchurn/hsweep/match/mixed/restart 12 處）＋soak-match S5 比對窗 11→L=len
+  修復（首跑 0/50 真因）→ verify 重跑 **57 ALL GREEN 2330.5s＝38.8min 零 retries**
+  （soak-match 120.5s／concurrency 28.3s 正常檔位）。教訓：框架插入後期望式掃描
+  須覆蓋「常數＋組合式＋訊息字串」三形態，grep 單 pattern 不足。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

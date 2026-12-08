@@ -48,7 +48,7 @@ DB = '/tmp/r134.db' if RUNTIME == 'node' else '/tmp/r135.db'
 LOG = '/tmp/r134-ghostchurn.log' if RUNTIME == 'node' else '/tmp/r135-ghostchurn-bun.log'
 GRACE_MS = 3000
 ALIVE = 20000
-PLAYING_BUNDLE = [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
+PLAYING_BUNDLE = [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
 RESTORE_BUNDLE = [4010, 6017, 6017, 6030, 6199, 6110] + PLAYING_BUNDLE
 failures = 0
 

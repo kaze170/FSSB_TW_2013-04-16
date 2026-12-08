@@ -43,7 +43,7 @@ PORT = 52750 if RUNTIME == 'node' else 52754   # server 另自綁 P2P +1／obser
 DB = '/tmp/r146.db' if RUNTIME == 'node' else '/tmp/r147.db'
 LOG = '/tmp/r146-hsweep.log' if RUNTIME == 'node' else '/tmp/r147-hsweep-bun.log'
 ALIVE = 20000
-PLAYING_BUNDLE = [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
+PLAYING_BUNDLE = [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
 failures = 0
 
 sys.path.insert(0, os.path.join(HERE, '..', 'reference'))

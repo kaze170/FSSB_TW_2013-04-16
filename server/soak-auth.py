@@ -48,7 +48,7 @@ DB = '/tmp/r138.db' if RUNTIME == 'node' else '/tmp/r139.db'
 LOG = '/tmp/r138-auth.log' if RUNTIME == 'node' else '/tmp/r139-auth-bun.log'
 GRACE_MS = 3000
 ALIVE = 20000
-PLAYING_BUNDLE = [8304, 7071, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
+PLAYING_BUNDLE = [8304, 7071, 9171, 9177, 6140, 9135, 9141, 9142, 6140, 9135, 9141, 9142, 8072]
 failures = 0
 conns = []   # 終清場
 
