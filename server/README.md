@@ -767,6 +767,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   club／'_' literal／no wildcard match）→ **264 checks（+5）**。**營運對帳**：bench
   重跑 6 閘全過（r160/r161 後複驗）；ROADMAP 守則行訂正（r70 期 14 套/195 殘留）；
   P3 #17 ENet shim＝唯一未勾項（沙盒外維持）；覆蓋矩陣重掃零單層 op。
+  verify 57 ALL GREEN **2270.4s＝37.8min** 零 retries。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
