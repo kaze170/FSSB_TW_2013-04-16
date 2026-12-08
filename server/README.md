@@ -757,6 +757,10 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   **④硬編碼軸** r161 新碼零魔數；**⑤doc 訂正**——§15.2 #1 商城「空窗」翻案（清單＝
   client 本地 ItemShop.txt/XML；server 無商城清單 S→C RE）＋§15.2 #2 開窗訂正。
   typecheck 0／smoke 15 套／e2e-live **259 checks（+2）**／test-event/test-guild/test-room 全綠。
+  verify 57 ALL GREEN **2275.1s＝37.9min** 零 retries（**第 8 次沙盒重置**——r161 commit 期
+  偵測 git 歷史歸零 push rejected；r148/r155/r157 程序重放：r161 diff 提取 600 行 patch→
+  fetch→reset --hard 3b50d47→apply→npm install＋bun 1.4.5（npm registry）重裝→三套重驗
+  →重 commit 5ab70ea 零損失）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

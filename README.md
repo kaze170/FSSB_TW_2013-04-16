@@ -105,7 +105,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r158 公會族深挖——6450 reject 邊界（空名/短<17B 零回幀）＋同名雙建 id 相鄰（無 UNIQUE）＋多重會籍矩陣（latest-wins/舊會浮出/逐一退會連會刪）＋無會籍 6452 仍回 6457——零修復＝邊界釘死輪／
   r159 三維盤點——硬編碼歸一（MVP_ACCOUNT/WALLET seed 集中——auth/roomView 內联點數雙處）＋疑慮 14 處全文件化背書＋§13.4 未做三行過期訂正（6022/4003/5503/6336 族已實作；builder-only 群釐清）＋§15.3 229→251 對帳／
   r160 三軌接線——9171/9177 比賽內字典接線（三開賽路徑＋rejoin；空示範 N=0/A=0/B=0）→playing bundle 13 幀＋5001 server 0x400 clamp（r77 RE 上限 mirror）＋kind12 隊伍 pin＋GameEND 四變體 codec 直送演練（8107/201 無觸發源 RE 零發明）＋+2 幀漣漪全板同步（soak 群 10 檔三形態期望式——verify 57 ALL GREEN 2330.5s=38.8min 零 retries）／
-  r161 第十度盤點＋guild 深挖——18 builder-only op 全分類＋9111/9132 builder NEW（91+4N CharacterInfo／38B＋37B NPCMove）＋18 op wire 演練（test-room/test-guild）＋6444 搜尋過濾 NEW＋6440 加 6443（r76 RE 清單頁對齊）＋§15.2 #1 商城空窗翻案（清單＝client 本地 ItemShop.txt）＋e2e 259 checks）＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r161 第十度盤點＋guild 深挖——18 builder-only op 全分類＋9111/9132 builder NEW（91+4N CharacterInfo／38B＋37B NPCMove）＋18 op wire 演練（test-room/test-guild）＋6444 搜尋過濾 NEW＋6440 加 6443（r76 RE 清單頁對齊）＋§15.2 #1 商城空窗翻案（清單＝client 本地 ItemShop.txt）＋e2e 259 checks＋verify 57 ALL GREEN 2275.1s=37.9min 零 retries（第 8 次沙盒重置零損失恢復））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r152：57 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；
