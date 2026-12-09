@@ -2,6 +2,7 @@
 // over in-memory pipes (two clients, one shared Router).
 // Run: node --experimental-strip-types server/src/test-room.ts
 import { Router } from './handlers/router.ts';
+import { TcpSession } from './transport/tcpSession.ts';
 import { RoomManager } from './state/rooms.ts';
 import { roomHandlers } from './handlers/lobby.ts';
 import {
@@ -1081,6 +1082,26 @@ async function main(): Promise<void> {
     assert(JSON.stringify(sizes) === JSON.stringify(
       [4, 12, 32, 15, 4, 24, 19, 28, 0, 12, 2, 6, 8, 16, 4, 91, 38, 37]),
       `r161 payload sizes=${JSON.stringify(sizes)}`);
+  }
+
+  // ---------- r165 P2-16 slowCheck 單元（index.ts/observer 接線的離線單元）----------
+  {
+    const out: Uint8Array[] = [];
+    let destroyed = 0;
+    let writes = 0;
+    const s = new TcpSession(
+      (d) => { writes++; if (destroyed === 0) out.push(d); },   // 模擬真 sock：destroy 後 write no-op
+      () => destroyed++,
+      () => {}, () => {}, () => 0x11223344,
+      () => writes >= 3,   // r165 slowCheck：3 幀後視為緩衝超限
+    );
+    for (let i = 0; i < 5; i++) s.send(10, new Uint8Array([i]));
+    assert(destroyed === 1, `r165 slow consumer destroyed once (got ${destroyed})`);
+    assert(out.length === 3, `r165 writes stop at cap (got ${out.length})`);
+    // 無 slowCheck（makeClient 路徑）＝零行為差
+    const plain = new TcpSession(() => {}, () => {});
+    plain.send(10);
+    assert(destroyed === 1, 'r165 no slowCheck -> no extra destroy');
   }
 
 finish('ROOM');

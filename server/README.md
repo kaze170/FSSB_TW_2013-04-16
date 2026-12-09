@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r164）
+## 狀態（r165）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -785,6 +785,14 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   FIXME 5 命中全為文字 ID/命名/dbg 文案零真 marker；fuzz＝every op 覆蓋 6444 LIKE。
   **第 9 次沙盒重置**零損失恢復（新版程序：工作樹內容標記驗證→fetch→reset --hard
   1f96201→npm/bun 1.4.5 重裝→tc 0＋smoke 15）。
+  r165 第十三度盤點＋出站資源上限輪：**新軸＝出站面**（入站遏制 r164 已綠）兩缺口實證
+  ＋修復——**①TCP slow-consumer**（write callback 無 writableLength 檢查＝廣播風暴＋
+  不讀 client 無界緩衝 OOM）→ `config.tcpWriteBufferCap` 1MB＋TcpSession 第 6 參
+  slowCheck（out() 統一出口＋**dead 旗標 send 早退**——首版缺 dead 被自寫測試捉出）
+  ＋index/observer 接線；**②P2P peers Map 無界窗**（join 在 rate 閘前＝spoofed
+  unique-source flood 30s 窗無界）→ `config.p2pPeerCap` 512＋join 超限丟新 peer。
+  test-room slowCheck 單元＋test-p2p 段 9（cap 3：註冊 3/丟 1/既有可通訊）；
+  OPERATIONS §3 常數表 +2。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

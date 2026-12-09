@@ -47,4 +47,12 @@ export const config = {
   replayFrameIntervalMs: 50,
   /** r88: replay 時間表驅動模式之單帧間隔上限（ms）——§11 client 自適應節流窗上限 2000 */
   replayMaxGapMs: 2000,
+  /** r165 P2-16: P2P peers Map 上限——join 在 rate 閘之前（r83 首包即註冊），spoofed
+   *  unique-source flood 可在 30s sweep 窗內無界成長；超限丟棄新 peer（既有 peer
+   *  不受影響、sweep 自然回收）。512＝正常同房對戰（<10 peers）之數量級之上。 */
+  p2pPeerCap: 512,
+  /** r165 P2-16: TCP 慢速消費者寫緩衝上限（bytes）——sock.write 後無界緩衝
+   *  （kernel+userland；slow-loris 出站變體：連線後不讀＋廣播風暴）超限即拆線。
+   *  1MB＝極寬鬆（正常互動單幀 <2KB）。 */
+  tcpWriteBufferCap: 1 << 20,
 };

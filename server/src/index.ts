@@ -57,7 +57,16 @@ router.onAliveTouch = (s2: TcpSession) => { if (s2._sessionId) store.touchSessio
 
 const server = createServer((sock: Socket) => {
   const session = new TcpSession(
-    (data) => sock.write(Buffer.from(data)),
+    (data) => {
+      sock.write(Buffer.from(data));
+      // r165 P2-16: 慢速消費者防禦——sock.write 後無界緩衝（kernel+userland），
+      // 廣播風暴＋不讀 client 超限即拆線（log 警示）。
+      if (sock.writableLength > config.tcpWriteBufferCap) {
+        console.warn(`[server] slow consumer ${sock.remoteAddress}:${sock.remotePort} `
+          + `buffered=${sock.writableLength}B > ${config.tcpWriteBufferCap} -> destroy`);
+        sock.destroy();
+      }
+    },
     () => sock.destroy(),
     router.dispatch,
     (m) => dbg(`[session ${sock.remoteAddress}:${sock.remotePort}] ${m}`),

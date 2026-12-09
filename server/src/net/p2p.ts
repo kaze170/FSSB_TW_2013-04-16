@@ -59,8 +59,12 @@ export class P2pHost {
   };
   lastLog = '';
 
-  constructor(port: number) {
+  /** r165 P2-16: peers 上限（config.p2pPeerCap；測試可注入小值） */
+  private peerCap: number;
+
+  constructor(port: number, opts: { peerCap?: number } = {}) {
     this.port = port;
+    this.peerCap = opts.peerCap ?? config.p2pPeerCap;
     this.socket = createSocket('udp4');
     this.socket.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
     // r104/r105: socket error（如 EMSGSIZE）不得成為 uncaughtException（TCP 側
@@ -144,6 +148,13 @@ export class P2pHost {
     if (!dec) { this.log(`bad checksum from ${this.key(rinfo.address, rinfo.port)}`); return; }
     const k = this.key(rinfo.address, rinfo.port);
     if (!this.peers.has(k)) {
+      // r165 P2-16: peer join 在 rate 閘之前（r83 語義——首包即註冊）＝spoofed
+      // unique-source flood 可在 30s sweep 窗內無界成長 → cap 防禦：超限丟棄新
+      // peer（既有 peer 不受影響；sweep 週期自然回收Slot）。
+      if (this.peers.size >= this.peerCap) {
+        this.log(`peer cap ${this.peerCap} reached — drop new peer ${k}`);
+        return;
+      }
       this.peers.set(k, { addr: rinfo.address, port: rinfo.port, lastSeen: Date.now() });
       this.log(`peer join ${k} (total ${this.peers.size})`);
     }

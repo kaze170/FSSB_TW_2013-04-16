@@ -36,6 +36,9 @@ node --experimental-strip-types src/index.ts --help # env 一覽（與 config.ts
 （r114 入 config；r117 起 TCP/P2P 共用窗寬）·**`tcpRateLimitPerSec` 2000（r117；0=off——TCP 每-conn opcode
 閘 @Router.dispatch，僅丟溢不踢，UDP 對稱語義）**·`replayFrameIntervalMs` 50·`replayMaxGapMs` 2000；`alive.ts`：ALIVE 推送 12s／無 client
 ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、舊列連 FSRE blob 逐出，r110 實證）。
+**r165 出站資源上限**：`p2pPeerCap` 512（peers Map 上限——join 在 rate 閘前，spoofed unique-source flood
+防禦；超限丟新 peer、既有不受影響）＋`tcpWriteBufferCap` 1MB（慢速消費者寫緩衝上限——sock.write 無界
+緩衝、超限拆線；TcpSession.slowCheck @index/observer 接線，dead 旗標早退）。
 調整 = 改碼重啟（凍結設計——RE 定案值不入 env，避免漂移）。
 
 ## 4. 埠分配（權威表）

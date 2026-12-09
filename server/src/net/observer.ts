@@ -88,7 +88,15 @@ export class ObserverHost {
   private onConnection(sock: Socket): void {
     const router = this.makeRouter();
     const session = new TcpSession(
-      (data) => sock.write(Buffer.from(data)),
+      (data) => {
+        sock.write(Buffer.from(data));
+        // r165 P2-16: 慢速消費者防禦（index.ts 同族——觀戰端出站幀小但同防）。
+        if (sock.writableLength > config.tcpWriteBufferCap) {
+          this.log(`slow consumer ${sock.remoteAddress}:${sock.remotePort} `
+            + `buffered=${sock.writableLength}B -> destroy`);
+          sock.destroy();
+        }
+      },
       () => sock.destroy(),
       (op, p, s) => router(op, p, s),
       (m) => this.log(`session ${sock.remoteAddress}:${sock.remotePort}: ${m}`),

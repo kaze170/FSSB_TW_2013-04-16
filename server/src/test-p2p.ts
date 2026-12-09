@@ -233,6 +233,38 @@ async function main(): Promise<void> {
   }
 
   A.close(); B.close(); h.stop();
+
+  // ── 9. r165 P2-16: peers cap（join 在 rate 閘之前＝spoofed unique-source flood 面；
+  //    cap 超限丟棄新 peer、既有 peer 不受影響；sweep 自然回收） ──────────────────
+  {
+    const probe = createSocket('udp4');
+    const capPort: number = await new Promise((res) => {
+      probe.bind(0, '127.0.0.1', () => {
+        const p = (probe.address() as { port: number }).port;
+        probe.close(() => res(p));
+      });
+    });
+    const hc = new P2pHost(capPort, { peerCap: 3 });
+    hc.start();
+    await tick(50);
+    const c1 = new P2pClient(); const c2 = new P2pClient();
+    const c3 = new P2pClient(); const c4 = new P2pClient();
+    await c1.bind(); await c2.bind(); await c3.bind(); await c4.bind();
+    for (const c of [c1, c2, c3, c4]) c.sendTo(capPort, 20005, new Uint8Array([1, 2, 3, 4]));
+    await tick(80);
+    assert(hc.peerCount() === 3, `9.1 peers capped at 3 (got ${hc.peerCount()})`);
+    assert(c1.got.some((x) => x.op === 20005) && c2.got.some((x) => x.op === 20005)
+      && c3.got.some((x) => x.op === 20005), '9.1 first 3 peers registered + replied');
+    assert(!c4.got.some((x) => x.op === 20005), '9.1 4th peer dropped (no reply)');
+    // 既有 peer 仍可通訊（cap 不影響已註冊者）
+    c1.got.length = 0;
+    c1.sendTo(capPort, 20005, new Uint8Array([5, 6, 7, 8]));
+    await tick(80);
+    assert(c1.got.some((x) => x.op === 20005), '9.2 existing peer unaffected by cap');
+    for (const c of [c1, c2, c3, c4]) c.close();
+    hc.stop();
+  }
+
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }
   console.log('ALL P2P TESTS PASSED');
 }

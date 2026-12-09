@@ -29,6 +29,10 @@ export class TcpSession {
   private destroy: () => void;
   onPacket: PacketHandler;
   private log: (msg: string) => void;
+  /** r165 P2-16: 慢速消費者檢查（每次出站 write 後呼叫；true → 拆線）。
+   *  index.ts/observer 傳 `sock.writableLength > config.tcpWriteBufferCap`；
+   *  離線測試不傳＝無行為差。 */
+  private slowCheck: (() => boolean) | null;
 
   constructor(
     write: (data: Uint8Array) => void,   // raw socket write
@@ -36,12 +40,14 @@ export class TcpSession {
     onPacket: PacketHandler = () => {},
     log: (msg: string) => void = () => {},
     rand: () => number = () => (Math.random() * 0x100000000) >>> 0,
+    slowCheck: (() => boolean) | null = null,
   ) {
     this.write = write;
     this.destroy = destroy;
     this.onPacket = onPacket;
     this.log = log;
     this.rand = rand;
+    this.slowCheck = slowCheck;
     this.framer = new TcpFramer(
       (head8) => this.endpoint ? this.endpoint.peekLen(head8) : (head8[6] | (head8[7] << 8)),
       (wire) => this.onWire(wire),
@@ -60,8 +66,22 @@ export class TcpSession {
   }
 
   send(opcode: number, payload: Uint8Array = new Uint8Array(0)): void {
-    if (this.state === 'PLAIN') { this.write(plainWire(opcode, payload)); return; }
-    this.write(this.endpoint!.encode(opcode, payload));
+    if (this.state === 'PLAIN') { this.out(plainWire(opcode, payload)); return; }
+    this.out(this.endpoint!.encode(opcode, payload));
+  }
+
+  /** r165 P2-16: 慢速消費者拆線後旗標（send 早退——不寫死 socket、不重複 destroy）。 */
+  private dead = false;
+  /** r165 P2-16: 出站統一出口——write 後檢查慢速消費者（緩衝超限 → 拆線；
+   *  不實作 drain 升淹控制＝MVP 防禦語義，deferred write 維持）。 */
+  private out(data: Uint8Array): void {
+    if (this.dead) return;
+    this.write(data);
+    if (this.slowCheck?.()) {
+      this.log(`slow consumer write buffer over cap -> destroy`);
+      this.dead = true;
+      this.destroy();
+    }
   }
 
   private onWire(wire: Uint8Array): void {
