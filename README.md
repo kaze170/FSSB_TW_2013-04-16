@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r165）
+## 現況（r166）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP server 發送的 35 個 S→C opcode 全數有
@@ -109,7 +109,8 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r162 LIKE 逸出修正＋營運對帳——clubSearch filter ESCAPE（原廠字面子串比對 RE 對齊）＋e2e 264 checks＋bench 6 閘全過＋ROADMAP 守則訂正＋覆蓋重掃零單層＋verify 57 ALL GREEN 2270.4s=37.8min 零 retries／
   r163 第十一度盤點＋u8 上限防護——變長清單 builder 計數欄掃描（6300/6773/8322/8367 u32 安全）→6443 真溢出面（clubs 無界）＋6441/6301/6302 防禦 slice(0,255)＋260 會/260 信實測 n=255＋計數三重核清（57 階段✓·OPERATIONS 補 bench·opreg 887 口徑對帳）＋verify 57 ALL GREEN 2379.6s=39.7min 零 retries／
   r164 第十二度盤點＋遏制面稽核——三入站面（TCP r104/P2P r105/Observer case 守衛＋innerDecompose total）例外遏制全綠＋5001 kind12 clamp 覆蓋核清＋增量掃描零魔數＋第 9 次沙盒重置零損失恢復（內容標記驗證法）／
-  r165 第十三度盤點＋出站資源上限——TCP slow-consumer（tcpWriteBufferCap 1MB＋TcpSession slowCheck＋dead 早退）＋P2P peers cap 512（join 前置 rate 閘外）＋test-room/test-p2p 單元＋verify 57 ALL GREEN 2331.7s=38.9min 零 retries）＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r165 第十三度盤點＋出站資源上限——TCP slow-consumer（tcpWriteBufferCap 1MB＋TcpSession slowCheck＋dead 早退）＋P2P peers cap 512（join 前置 rate 閘外）＋test-room/test-p2p 單元＋verify 57 ALL GREEN 2331.7s=38.9min 零 retries／
+  r166 第十四度盤點＋DB 無界成長面——sessions 唯一真無界（每 login 一列）→SESSIONS_CAP 500＋pruneSessions（online 永不淘汰）＋accounts accepted growth 文檔化＋test-store r166 段＋第 10 次沙盒重置零損失（MD 回捲 checkout＋四處編輯重放））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r152：57 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；

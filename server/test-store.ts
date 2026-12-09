@@ -89,6 +89,29 @@ function main(): void {
     `newest kept roomId=${capped[capped.length - 1].roomId}, oldest evicted (first now 110)`);
   assert(id1 < capped[0].id, 'early rows evicted by cap');
 
+  // --- r166 P2-17: sessions cap（唯一無界成長表——每 login 一列；淘汰僅非 online 列） ---
+  {
+    const sdb = Store.openInMemory();
+    for (let i = 0; i < 520; i++) {
+      sdb.insertSession(`sx${i}`, 0, 1, '127.0.0.1');
+      sdb.closeSession(`sx${i}`);
+    }
+    sdb.insertSession('sx-live', 0, 1, '127.0.0.1');   // online 列不淘汰
+    const n = (sdb as any).db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as any;
+    assert(Number(n.n) === Store.SESSIONS_CAP + 1,
+      `sessions capped ${Store.SESSIONS_CAP}+1 online (got ${n.n})`);
+    const live = (sdb as any).db.prepare(
+      'SELECT state FROM sessions WHERE session_id = ?').get('sx-live') as any;
+    assert(!!live && live.state === 'online', 'r166 online row never evicted');
+    const newest = (sdb as any).db.prepare(
+      "SELECT session_id AS id FROM sessions WHERE state != 'online' ORDER BY rowid DESC LIMIT 1").get() as any;
+    assert(newest.id === 'sx519', `r166 newest closed retained (got ${newest.id})`);
+    const oldest = (sdb as any).db.prepare(
+      "SELECT session_id AS id FROM sessions WHERE state != 'online' ORDER BY rowid ASC LIMIT 1").get() as any;
+    assert(oldest.id === 'sx20', `r166 oldest closed evicted (rowid keeps 500; got ${oldest.id})`);
+    sdb.close();
+  }
+
   // --- r71 P0-1/P0-2: file-db mode + account/character/session persistence ---
   const dir = mkdtempSync(join(tmpdir(), 'fsstore-'));
   const fdb = Store.open(join(dir, 'freestyle.db'));

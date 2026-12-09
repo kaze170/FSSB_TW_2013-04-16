@@ -84,7 +84,8 @@ CREATE TABLE match_results(
   id INTEGER PRIMARY KEY, room_id INTEGER, played_at INTEGER, mode INTEGER,
   score_a INTEGER, score_b INTEGER, replay_blob BLOB      -- 9004/9005 串流可存此
 );
-CREATE TABLE sessions(           -- 也可純記憶體；此表供斷線回溯（alive.ts lastAliveAt 持久化點）
+CREATE TABLE sessions(           -- 也可純記憶體；此表供斷線回溯（alive.ts lastAliveAt 持久化點）。
+                                 -- r166：SESSIONS_CAP 500——insertSession 後淘汰最舊非 online 列（唯一無界成長表防護）
   session_id TEXT PRIMARY KEY, account_id INTEGER, char_id INTEGER,
   ip TEXT, port INTEGER, last_alive_at INTEGER, state TEXT
 );

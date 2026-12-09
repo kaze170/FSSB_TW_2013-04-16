@@ -368,11 +368,24 @@ export class Store {
     return Number(r.id);
   }
 
-  /** 登入建 session 列（診斷/回溯用；state='online'）。 */
+  /** 登入建 session 列（診斷/回溯用；state='online'）。
+   *  r166 P2-17: **插入後淘汰舊 closed 列**——sessions 是唯一無界成長表（每 login
+   *  一列、closeSession 只 UPDATE state），長時運行無界；淘汰僅針對非 online 列
+   *  （alive-kick 依賴 online 列 last_alive_at）保最新 SESSIONS_CAP。 */
   insertSession(sessionId: string, accountId: number, charId: number, ip: string): void {
     this.db.prepare(
       'INSERT OR REPLACE INTO sessions(session_id, account_id, char_id, ip, last_alive_at, state) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(sessionId, accountId, charId, ip, Date.now(), 'online');
+    this.pruneSessions();
+  }
+
+  /** r166 P2-17: sessions 保留上限（rowid 序保最新；online 列永不淘汰）。 */
+  static readonly SESSIONS_CAP = 500;
+  private pruneSessions(): void {
+    this.db.prepare(
+      `DELETE FROM sessions WHERE state != 'online' AND session_id NOT IN ` +
+      `(SELECT session_id FROM sessions WHERE state != 'online' ORDER BY rowid DESC LIMIT ${Store.SESSIONS_CAP})`,
+    ).run();
   }
 
   /** ALIVE echo 時更新 last_alive_at（router onAliveTouch hook 呼叫）。 */

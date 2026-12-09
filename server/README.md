@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r165）
+## 狀態（r166）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -794,6 +794,14 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   test-room slowCheck 單元＋test-p2p 段 9（cap 3：註冊 3/丟 1/既有可通訊）；
   OPERATIONS §3 常數表 +2。
   verify 57 ALL GREEN **2331.7s＝38.9min** 零 retries。
+  r166 第十四度盤點＋DB 無界成長面輪：**新軸＝DB 表生命週期**（r164 入站/r165 出站後
+  第三資源面）——err/anticheat ring 100 ✓／match_results 50 ✓／mails u8 池 ✓／
+  rooms 等零運行時 INSERT ✓／accounts＝upsert keyed by name（accepted growth 文檔化）／
+  **sessions＝唯一真無界**（每 login 一列、close 只 UPDATE）→ **`Store.SESSIONS_CAP`
+  500**＋insertSession 後 pruneSessions（保最新 500 by rowid；online 列永不淘汰＝
+  alive-kick 依賴）；test-store r166 段（520 closed＋1 online→恰 501＋sx-live 存活
+  ＋rowid ASC 最早保留 sx20）。**第 10 次沙盒重置**（差異化形態：server 檔＋WIP 倖存、
+  MD 回捲、node_modules 殘缺）——reset --hard＋checkout MD＋四處編輯重放零損失。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
