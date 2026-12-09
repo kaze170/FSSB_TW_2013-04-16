@@ -793,6 +793,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   unique-source flood 30s 窗無界）→ `config.p2pPeerCap` 512＋join 超限丟新 peer。
   test-room slowCheck 單元＋test-p2p 段 9（cap 3：註冊 3/丟 1/既有可通訊）；
   OPERATIONS §3 常數表 +2。
+  verify 57 ALL GREEN **2331.7s＝38.9min** 零 retries。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
