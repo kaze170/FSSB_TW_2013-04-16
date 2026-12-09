@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r163）
+## 狀態（r164）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -777,6 +777,14 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   列表補 bench（r122 起即 retries=1 漏列）；opreg 887＝全層註冊表（98 registered 口徑
   audit 背書）。其餘軸乾淨（markers 15 既有／新碼零魔數／ENet shim 唯一未勾項）。
   verify 57 ALL GREEN **2379.6s＝39.7min** 零 retries。
+  r164 第十二度盤點＋遏制面稽核輪：**新軸＝handler 異常遏制面**——三入站面逐一實證：
+  主 TCP router r104 try/catch＋r117 速率閘／P2P onDatagram r105 try/catch／Observer
+  dispatch 各 case 長度守衛＋innerDecompose total（TcpSession.onWire 無 catch＝observer
+  自有 dispatch 唯一裸路面——逐 case 全守衛無缺口）。5001 kind12 走共用 textLen 路徑
+  ＝0x400 clamp 一處覆蓋三 kind（r160 無漏）。增量掃描（r160b→r163b）零魔數；TODO/
+  FIXME 5 命中全為文字 ID/命名/dbg 文案零真 marker；fuzz＝every op 覆蓋 6444 LIKE。
+  **第 9 次沙盒重置**零損失恢復（新版程序：工作樹內容標記驗證→fetch→reset --hard
+  1f96201→npm/bun 1.4.5 重裝→tc 0＋smoke 15）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
