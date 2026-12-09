@@ -802,6 +802,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   alive-kick 依賴）；test-store r166 段（520 closed＋1 online→恰 501＋sx-live 存活
   ＋rowid ASC 最早保留 sx20）。**第 10 次沙盒重置**（差異化形態：server 檔＋WIP 倖存、
   MD 回捲、node_modules 殘缺）——reset --hard＋checkout MD＋四處編輯重放零損失。
+  verify 57 ALL GREEN **2347.1s＝39.1min** 零 retries。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
