@@ -817,6 +817,9 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   §3.1 codec struct 84 列 vs coder.ts 逐列核銷——功能列 22 全數對照實作（tag/keys/seqs/
   增量 8·len=0 仍 advance）；常數列 62＝+4/+8 `enabled`＋+24 SetServerKey 副產品未用＋
   59 client 內部零角色（§3.1 尾註落筆）＝沙盒內 codec 面零未實作。
+  **終審電池**：verify 57 階段 ALL GREEN **2291.7s＝38.2min** 零 retries＋e2e 264 checks
+  fresh node ×2（首次運行 soak-frag 環境暫態 FAIL→standalone 全綠→重跑 ALL GREEN；
+  第 12 次沙盒重置＝r168 文檔 patch 收割重放零損失）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
