@@ -98,7 +98,7 @@ npm run soak                     # 四十五場次 soak 串跑（frag/aux/longli
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun/promote/promote:bun/lobbycast/lobbycast:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 8 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋codec-selftest（Python 參照編解碼器自檢，r169 入電池）＋自管 soak x42（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun/promote/promote:bun/lobbycast/lobbycast:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r168）
+## 狀態（r169）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -820,6 +820,13 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   **終審電池**：verify 57 階段 ALL GREEN **2291.7s＝38.2min** 零 retries＋e2e 264 checks
   fresh node ×2（首次運行 soak-frag 環境暫態 FAIL→standalone 全綠→重跑 ALL GREEN；
   第 12 次沙盒重置＝r168 文檔 patch 收割重放零損失）。
+  r169 第十七度盤點＋電池覆蓋完整性輪：**真間隙封閉**——`reference/codec_selftest.py`
+  （Python 參照編解碼器自檢＝TS selftest 源頭對照：handshake＋round-trip 6000 包＋tag
+  負測試）**不在電池**→接入 verify＝`codec-selftest`（1.0s）→**58 階段**；豁免對帳
+  （soak-endurance standalone 文檔化 ✓／curated.py 經 audit 接線 ✓／工具類 ✓）＝
+  **零未接線測試資產**；**audit 2b 語義 bug 修復**（git diff→regen 冪等快照比對——
+  mid-round 未 commit 編輯不再誤傷，「回填前 1 FAIL 預期」workaround 除名）；
+  verify docstring 補全＋audit 檢查數訂正 8。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

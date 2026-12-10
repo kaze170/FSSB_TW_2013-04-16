@@ -11,6 +11,8 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
+  fsdissect   ../reference/test_fsdissect.py (pcap 解剖器 53 斷言)
+  codec-selftest  ../reference/codec_selftest.py (Python 參照編解碼器自檢——r169 入電池)
   soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun) / soak-tournament(node+bun) / soak-promote(node+bun) / soak-lobbycast(node+bun)
 
 Externally-served stages (verify.py starts+stops the server itself, PORT 52200):
@@ -43,6 +45,7 @@ STAGES_SELF = [
     #   r126 續2: retries=1——電池負載下自管 server 一次性 EADDRINUSE 暫態實錄（同 fuzz/restart/config 慣例）
     ('replay', 'python3 e2e-replay.py', 120),
     ('fsdissect', 'python3 ../reference/test_fsdissect.py', 120),
+    ('codec-selftest', 'python3 ../reference/codec_selftest.py', 60),   # r169: Python 參照編解碼器自檢入電池（TS selftest 的源頭對照——handshake＋round-trip 6000 包＋tag 負測試；1s）
     ('soak-observer', 'python3 soak-observer.py', 120),
     ('soak-ghost', 'python3 soak-ghost.py', 120),
     ('soak-concurrency', 'python3 soak-concurrency.py', 180),

@@ -62,16 +62,20 @@ def main():
     check(not bad and len(anchors) == 15,
           f'1. TOC {len(anchors)} 錨點全數命中 GitHub slug（15/15）{"" if not bad else " bad=" + str(bad)}')
 
-    # ── 2. Appendix C idempotency (regen -> git diff clean) ─────────────────
+    # ── 2. Appendix C idempotency (regen -> byte-identical) ─────────────────
     gen = os.path.join(HERE, 'generate_appendix_c.py')
+    before = open(MD, 'rb').read()
     r = subprocess.run([sys.executable, gen], capture_output=True, text=True, cwd=REPO)
+    after = open(MD, 'rb').read()
     stats = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()
     ok_run = r.returncode == 0 and 'OK: appendix C regenerated' in r.stdout
     check(ok_run, f'2a. 附錄 C 產生器重生成成功（{stats}）')
-    d = subprocess.run(['git', 'diff', '--quiet', '--', 'FREESTYLE_PACKET_PROTOCOL.md'],
-                       cwd=REPO)
-    check(d.returncode == 0,
-          '2b. 重生成後 MD 零 diff（C.3 統計與 src 同步——r93 漏重生成型漂移會在此炸）')
+    # r169 修復：舊實作用 `git diff --quiet` 檢「重生成零 diff」——語義錯誤：
+    # worktree vs index 的 diff 會把 mid-round 未 commit 的 MD 編輯誤判為漂移
+    # （歷史 workaround＝「audit 回填前 1 FAIL 預期」）。正確語義＝regen 冪等：
+    # 前後位元組一致（與 git 狀態無關，mid-round 亦有效）。
+    check(before == after,
+          '2b. 重生成冪等（regen 前後 MD 位元組一致——r169 修復：舊 git diff 語義誤傷未 commit 編輯）')
 
     # ── 3. C.2 rows == C.3 claim ────────────────────────────────────────────
     c2 = md[md.index('### C.2'):md.index('### C.3')]
