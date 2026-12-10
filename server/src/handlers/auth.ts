@@ -77,6 +77,3 @@ export const authHandlers: Record<number, PacketHandler> = {
     if (r) { recordErrReport(r.op, r.sent, r.wsaErr); store.recordErrReport(r.op, r.sent, r.wsaErr); dbg(`[errReport] op=${r.op} sent=${r.sent} wsaErr=${r.wsaErr} (collected ${errReportLog.length})`); }
   },
 };
-
-// exported for tests
-export const _internals = { buildLogin1004, buildLoginError, LOGIN_ERR, buildFriends3408, parseLoginCert, md5hexLower };

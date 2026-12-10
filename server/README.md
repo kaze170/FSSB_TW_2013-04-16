@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r166）
+## 狀態（r167）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -803,6 +803,13 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   ＋rowid ASC 最早保留 sx20）。**第 10 次沙盒重置**（差異化形態：server 檔＋WIP 倖存、
   MD 回捲、node_modules 殘缺）——reset --hard＋checkout MD＋四處編輯重放零損失。
   verify 57 ALL GREEN **2347.1s＝39.1min** 零 retries。
+  r167 第十五度盤點＋未知面＋整理輪：**未知軸 NEW**——MD「未知/未解/未定/未錄」marker
+  全掃（21 處）全數歷史 row／§15.1 #5／§15.5 清單內＝零孤兒未知；runtime unknown-op
+  面＝no-handler dbg 路徑（r147 行為）＋附錄 B client 發送清單完備＝真 client 零未知
+  C→S。**整理軸**：全 src export 掃描（同檔噪音剔除）→ **`auth._internals` 死代碼移除**
+  （login builders 住 login.ts、tests 直接 import——re-export 無人消費）；餘 single-file
+  exports＝builder drill 慣例保留、LOGIN_RECONNECT_ALT＝文檔化保留（r61）。**終審**：
+  MD rows 1..213 完整零重複、coverage 零單層、markers 15 既有、r167 新碼零魔數。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
