@@ -111,7 +111,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r164 第十二度盤點＋遏制面稽核——三入站面（TCP r104/P2P r105/Observer case 守衛＋innerDecompose total）例外遏制全綠＋5001 kind12 clamp 覆蓋核清＋增量掃描零魔數＋第 9 次沙盒重置零損失恢復（內容標記驗證法）／
   r165 第十三度盤點＋出站資源上限——TCP slow-consumer（tcpWriteBufferCap 1MB＋TcpSession slowCheck＋dead 早退）＋P2P peers cap 512（join 前置 rate 閘外）＋test-room/test-p2p 單元＋verify 57 ALL GREEN 2331.7s=38.9min 零 retries／
   r166 第十四度盤點＋DB 無界成長面——sessions 唯一真無界（每 login 一列）→SESSIONS_CAP 500＋pruneSessions（online 永不淘汰）＋accounts accepted growth 文檔化＋test-store r166 段＋第 10 次沙盒重置零損失（MD 回捲 checkout＋四處編輯重放）＋verify 57 ALL GREEN 2347.1s=39.1min 零 retries／
-  r167 第十五度盤點＋未知面＋整理——MD 未知 marker 21 處全數帳內（零孤兒）＋auth._internals 死代碼移除＋MD rows 1..213 完整＋coverage 零單層＋第 11 次沙盒重置零損失（僅一行 WIP 重做））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r167 第十五度盤點＋未知面＋整理——MD 未知 marker 21 處全數帳內（零孤兒）＋auth._internals 死代碼移除＋MD rows 1..213 完整＋coverage 零單層＋第 11 次沙盒重置零損失（僅一行 WIP 重做）＋verify 57 ALL GREEN 2273.9s=37.9min 零 retries（終審電池））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r152：57 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；

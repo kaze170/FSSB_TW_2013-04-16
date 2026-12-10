@@ -810,6 +810,8 @@ npm run verify                   # 一鍵總閘（r152；57 階段 ~36 分——
   （login builders 住 login.ts、tests 直接 import——re-export 無人消費）；餘 single-file
   exports＝builder drill 慣例保留、LOGIN_RECONNECT_ALT＝文檔化保留（r61）。**終審**：
   MD rows 1..213 完整零重複、coverage 零單層、markers 15 既有、r167 新碼零魔數。
+  **終審電池**：verify 57 階段 ALL GREEN **2273.9s＝37.9min** 零 retries（live ×2 node＋
+  live:bun ×2 bun server）；e2e 264 checks fresh node ×2 事前再驗全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
