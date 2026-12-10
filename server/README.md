@@ -826,7 +826,9 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   （soak-endurance standalone 文檔化 ✓／curated.py 經 audit 接線 ✓／工具類 ✓）＝
   **零未接線測試資產**；**audit 2b 語義 bug 修復**（git diff→regen 冪等快照比對——
   mid-round 未 commit 編輯不再誤傷，「回填前 1 FAIL 預期」workaround 除名）；
-  verify docstring 補全＋audit 檢查數訂正 8。
+  verify docstring 補全＋audit 檢查數訂正 8。**終審電池**：verify **58 階段** ALL GREEN
+  **2271.6s＝37.9min** 零 retries（codec-selftest 0.9s 首跑入電池）＋e2e 264 checks
+  fresh node ×2 全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。
