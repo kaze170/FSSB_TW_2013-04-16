@@ -2189,6 +2189,8 @@ P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 pac
 > 9000/9002/9004/9009 全接線、9005 廣播＝ENCRYPTED sessions、9001 無 server 端發送點（client
 > 收 9001 後轉主通道 8061＝RE 定案）、recordCap shift 永久失 roomKey＝r137 釘為行為、
 > replay Map 隨 close 清理（無殘留）。測試：test-observer §7（cap 三連線／10B 邊界＋roomKey=null）。
+> **終審電池**：verify **58 階段** ALL GREEN **2273.1s＝37.9min** 零 retries＋e2e 264 checks
+> fresh node ×2 全綠。
 
 ---
 

@@ -842,6 +842,8 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   超限握手前 destroy）＋**9004 邊界精確化**（>=9→>=10 最小合法 inner；行為不變）＋
   test-observer §7 四斷言；對帳全綠（9000/9002/9004/9009 接線、9001 無 server 發送點、
   recordCap shift＝r137 行為、replay Map 零殘留）。
+  **終審電池**：verify **58 階段** ALL GREEN **2273.1s＝37.9min** 零 retries＋e2e 264
+  checks fresh node ×2 全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

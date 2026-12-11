@@ -115,7 +115,7 @@ python3 e2e-live.py          # live E2E 195 checks（需 server 已啟動；冪�
   r168 第十六度盤點——§15.1 #8 封案（§3.1 codec 84 列逐列核銷：功能列 22 全數 coder.ts 實作、59 常數列 client 內部零角色）＋src 全量魔數再掃零未歸檔（row 185 再認證）＋零 src 變更＋verify 57 ALL GREEN 2291.7s=38.2min 零 retries＋第 12 次沙盒重置零損失（r168 文檔 patch 收割重放）／
   r169 第十七度盤點——電池覆蓋完整性：codec_selftest.py（Python 參照自檢）不入電池＝真間隙→接入 verify codec-selftest 階段（58 階段）＋audit 2b 語義 bug 修復（mid-round audit 有效）＋豁免對帳零未接線資產＋verify 58 ALL GREEN 2271.6s=37.9min 零 retries／
   r170 第十八度盤點——UDP/P2P 專軸：72 op 對帳唯一漏網 1300 補列 relay＋1245 接線 shotTimer=0＋sweep 清理 peerRooms＋test-p2p §10 四探針＋oversized 容量閘由構造封閉＋host lifetime/room-binding deviation 文檔化＋第 13 次沙盒重置零損失＋verify 58 ALL GREEN 2345.2s=39.1min 零 retries／
-  r171 第十九度盤點——觀戰/回放通道專軸：observerConnCap=512（無 ALIVE 驅逐＝唯一生命週期閘）＋9004 邊界精確化（>=10）＋test-observer §7＋對帳全綠（9001 無 server 發送點））＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
+  r171 第十九度盤點——觀戰/回放通道專軸：observerConnCap=512（無 ALIVE 驅逐＝唯一生命週期閘）＋9004 邊界精確化（>=10）＋test-observer §7＋對帳全綠（9001 無 server 發送點）＋verify 58 ALL GREEN 2273.1s=37.9min 零 retries）＋效能基準 bench（r97 `bench.py`＋r151 2b tour/chat RTT 段——PERF GATE 6 閘，`npm run bench`）＋文檔稽核（r100/r116
   `server/opnames/audit_docs.py` 8 檢查：TOC/附錄 C 冪等/鏈↔磁碟/狀態三頭/OPERATIONS env 同步）
   ＋**一鍵總閘 `npm run verify`**（r101 起；r152 起；r169 增 codec-selftest：58 階段全電池——bootstrap 環境自癒＋typecheck＋smoke
   node/bun＋audit＋bench＋replay node/bun＋fsdissect 53 斷言＋自管 soak x42＋live node/bun ×2＋alive/p2p/kick；
