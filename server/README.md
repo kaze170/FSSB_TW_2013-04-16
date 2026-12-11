@@ -835,6 +835,8 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   綁定污染面）＋test-p2p §10 四探針（1300／1245／oversized raw 17000B 容量閘／綁定清理）；
   oversized＝decompose 容量閘前置守衛＝EMSGIZE 面由構造封閉；football host lifetime
   deviation（每場 vs 常駐）＋room-binding 生產未接線＝文檔化（§10.2 r170 註記）。
+  **終審電池**：verify **58 階段** ALL GREEN **2345.2s＝39.1min** 零 retries＋e2e 264
+  checks fresh node ×2 全綠。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

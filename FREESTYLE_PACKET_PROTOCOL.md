@@ -2119,7 +2119,8 @@ P2P 上的應用資料使用 **§6 內層 5-byte 格式**，opcode 空間即 pac
 > 無 RE 證據的重置 op＝不發明（6704 後恆 confirmed）；started/shotTimer 為 host client 內部
 > 時鐘/事件（無封包載體）＝生產恆 0/false（6703 恆 blocked＝保守）。**⑥room-binding 生產
 > 未接線**（peer↔TCP session 映射無 RE 證據；r83 機制＋測試完備、接線留實機錄製）＝
-> 未繫結＝全域 relay（現行為）。
+> 未繫結＝全域 relay（現行為）。**終審電池**：verify **58 階段** ALL GREEN **2345.2s＝
+> 39.1min** 零 retries＋e2e 264 checks fresh node ×2 全綠。
 
 > 殘餘：上表 `u32/f32/str` 欄位之**遊戲語義命名**（哪個是 x/y/z、哪個是 playerKey）仍需實機錄包比對（u32v 型別已於 r56 定案＝普通 u32），
 > 但 wire 形狀（欄數/型別/順序）已全數定案。**MVP host 已照本表實作（r50 忠實化）**：
