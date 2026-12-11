@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r169）
+## 狀態（r170）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -829,6 +829,12 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   verify docstring 補全＋audit 檢查數訂正 8。**終審電池**：verify **58 階段** ALL GREEN
   **2271.6s＝37.9min** 零 retries（codec-selftest 0.9s 首跑入電池）＋e2e 264 checks
   fresh node ×2 全綠。
+  r170 第十八度盤點＋UDP/P2P 專軸輪：**72 op 對帳唯一漏網 1300（球體陣列）補列 relay**
+  （r49 表無 →NOP 標記＝轉發模板；ball sync 不轉發＝真實缺陷）＋**1245 接線 shotTimer=0**
+  （RE 直證 this+192=0；sub_A59150 body 未錄＝零發明）＋**sweep 清理 peerRooms**（逾時殘留
+  綁定污染面）＋test-p2p §10 四探針（1300／1245／oversized raw 17000B 容量閘／綁定清理）；
+  oversized＝decompose 容量閘前置守衛＝EMSGIZE 面由構造封閉；football host lifetime
+  deviation（每場 vs 常駐）＋room-binding 生產未接線＝文檔化（§10.2 r170 註記）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

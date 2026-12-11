@@ -56,9 +56,10 @@ async function main(): Promise<void> {
     assert(dv.getUint32(0, true) === 12345 && dv.getUint32(4, true) === 0xdeadbeef,
       '20005 reply [counter][peerVal]');
     assert(P2P_RELAY_OPS.has(1022) && P2P_RELAY_OPS.has(1242) && P2P_RELAY_OPS.has(6622)
-      && P2P_RELAY_OPS.has(6633) && !P2P_RELAY_OPS.has(5014) && !P2P_RELAY_OPS.has(6612)
+      && P2P_RELAY_OPS.has(6633) && P2P_RELAY_OPS.has(1300)
+      && !P2P_RELAY_OPS.has(5014) && !P2P_RELAY_OPS.has(6612)
       && !P2P_RELAY_OPS.has(6660) && !P2P_RELAY_OPS.has(6702) && !P2P_RELAY_OPS.has(20005),
-      'faithful relay op set (r49: forward templates only)');
+      'faithful relay op set (r49: forward templates only; 1300 r170 補列)');
     assert(P2P_TRANSLATE_OPS[1230] === 1231 && P2P_TRANSLATE_OPS[1240] === 1241
       && P2P_TRANSLATE_OPS[1304] === 1305, 'translate map');
   }
@@ -263,6 +264,67 @@ async function main(): Promise<void> {
     assert(c1.got.some((x) => x.op === 20005), '9.2 existing peer unaffected by cap');
     for (const c of [c1, c2, c3, c4]) c.close();
     hc.stop();
+  }
+
+  // ── 10. r170 UDP 對帳：1300 relay 補列／1245 shotTimer 接線／oversized 守衛／sweep 綁定清理 ──
+  {
+    const probe = createSocket('udp4');
+    const rPort: number = await new Promise((res) => {
+      probe.bind(0, '127.0.0.1', () => {
+        const p = (probe.address() as { port: number }).port;
+        probe.close(() => res(p));
+      });
+    });
+    const hr = new P2pHost(rPort);
+    hr.start();
+    await tick(50);
+    const a = new P2pClient(); const b = new P2pClient();
+    await a.bind(); await b.bind();
+    a.sendTo(rPort, 20005, new Uint8Array([1, 1, 1, 1]));
+    b.sendTo(rPort, 20005, new Uint8Array([2, 2, 2, 2]));
+    await tick(50);
+    assert(hr.peerCount() === 2, `10.0 peers registered (${hr.peerCount()})`);
+    // 10.1 1300 球體陣列 relay（r170 補列——r49 表備註無 →NOP 標記＝轉發模板；72 op 對帳唯一漏網）
+    a.sendTo(rPort, 1300, new Uint8Array([9, 9, 9, 9, 1, 2, 3, 4]));
+    await tick(50);
+    const f1300 = b.got.find((x) => x.op === 1300);
+    assert(!!f1300 && f1300.payload.length === 8, '10.1 1300 ball array relayed to other peer');
+    // 10.2 1245 回合收尾：shotTimer=0（RE 直證 this+192=0）＋→NOP 不轉發
+    hr.football.shotTimer = 30;
+    const bBefore1245 = b.got.length;
+    a.sendTo(rPort, 1245, new Uint8Array(0));
+    await tick(50);
+    assert(hr.football.shotTimer === 0, `10.2 1245 resets shotTimer (got ${hr.football.shotTimer})`);
+    assert(b.got.length === bBefore1245, '10.2 1245 not relayed (→NOP)');
+    // 10.3 oversized datagram：innerDecompose 容量閘（len > 0x4000-5 → null＝decompose 前置守衛）——
+    //      不 relay、不 crash；raw datagram 繞過測試端 composer 容量（server relay 路徑 payload
+    //      恒 ≤16379 → seal 永不 throw、datagram 恒 ≤16385B < 65507＝EMSGIZE 面由構造封閉）
+    const big = Buffer.alloc(5 + 17000);
+    big[1] = 1022 & 0xff; big[2] = (1022 >>> 8) & 0xff;
+    big[3] = 17000 & 0xff; big[4] = (17000 >>> 8) & 0xff;
+    let csum = 0;
+    for (let i = 1; i < big.length; i++) csum = (csum + big[i]) & 0xff;
+    big[0] = csum;
+    const beforeBig = b.got.length;
+    a.sendRaw(Buffer.concat([Buffer.from([0xd1]), big]), rPort);
+    await tick(80);
+    assert(b.got.length === beforeBig, '10.3 oversized inner dropped (decompose capacity gate)');
+    assert(hr.lastLog.includes('bad checksum'), '10.3 bad-checksum log path pinned');
+    assert(hr.peerCount() === 2, '10.3 peers intact');
+    const b1022 = () => b.got.filter((x) => x.op === 1022).length;
+    const nb = b1022();
+    a.sendTo(rPort, 1022, new Uint8Array(28));
+    await tick(50);
+    assert(b1022() === nb + 1, '10.3 host alive after oversized (next relay delivered)');
+    // 10.4 sweep 清理房間綁定（r170：逾時 peer 殘留綁定＝relay 過濾污染面——一併清理）
+    hr.bindRoom('127.0.0.1', a.port, 7);
+    hr.bindRoom('127.0.0.1', b.port, 7);
+    assert((hr as any).peerRooms.size === 2, '10.4 bindings present before sweep');
+    hr.sweep(Date.now() + config.p2pPeerTimeoutMs + 1000);
+    assert(hr.peerCount() === 0, '10.4 peers swept');
+    assert((hr as any).peerRooms.size === 0,
+      `10.4 sweep clears room bindings (got ${(hr as any).peerRooms.size})`);
+    a.close(); b.close(); hr.stop();
   }
 
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }

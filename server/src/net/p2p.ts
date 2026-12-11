@@ -1,9 +1,15 @@
-// P2P UDP host (spec §10; §13.4 item 17). Wire: [0xD1][inner 5-byte packet] datagrams. RE 定案 (r53):
+// Wire: [0xD1][inner 5-byte packet] datagrams. RE 定案 (r53):
 // client/server send paths both prepend 0xD1 (=−47 signed; §1.4's "0xD3" was a sign-conversion error)
 // on ENet channel 0 (enet_host_connect channelCount=2); ping/disconnect are ENet-internal events —
 // no app tags 0xD3/0xD4 exist. MVP host reads raw UDP — ENet 握手/可靠重傳未模擬，真 client 連入需 shim，
-// 留待實機錄製）。應用層：20005 ALIVE 互換、1000–1304/5014/5015/6612–6660/6660 轉發模板、
+// 留待實機錄製）。應用層：20005 ALIVE 互換、1000–1304/5014/5015/6612–6660 轉發模板、
 // 足球 host 權威 6702（開球權）→6703（射門請求 gate）→6704（進球投票門檻）→6705（未開賽守門）。
+// r170 對帳：72 op 全覆蓋——1300（球體陣列）補列 relay（r49 表無 →NOP 標記＝轉發模板，唯一漏網）、
+// 1245 接線 shotTimer=0（RE 直證 this+192=0；sub_A59150 body 未錄＝零發明不接）、
+// sweep 一併清理 peerRooms（逾時 peer 殘留綁定＝relay 過濾污染面）。
+// Host lifetime 註記：真 client host＝每場一個 host 物件；MVP 常駐單體——goalVotes/goalConfirmed
+// 無 RE 證據的重置 op → 不發明（6704 後恆為 confirmed＝文檔化 deviation）；started/shotTimer
+// 為 host client 內部時鐘/事件（無封包載體）→ 生產恆 0/false（6703 恆 blocked＝保守）。
 import { createSocket, type RemoteInfo } from 'node:dgram';
 import { InnerComposer, innerDecompose } from '../codec/inner.ts';
 import { dbg } from './log.ts';
@@ -14,6 +20,7 @@ import { config } from '../config.ts';
 // forward-template handlers (leading reads then per-field write-back) relay.
 // ->NOP handlers (consume locally, no rebroadcast): 1101/1102/1103/1200/1243/
 //   1245/1301/5014/5015/6613/6619/6625/6627/6628/6660 — logged, not relayed.
+//   (1245 r170: 仍為本地消費，但接線 this+192=0——見 dispatch 專屬 case)
 // Translate-rebroadcast (re-encode same payload under new opcode):
 //   1230→1231, 1240→1241, 1304→1305. 1244 → rebroadcast EMPTY; 6612 → rebroadcast EMPTY.
 export const P2P_RELAY_OPS = new Set([
@@ -23,11 +30,12 @@ export const P2P_RELAY_OPS = new Set([
   1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1060,
   1242,
   6620, 6621, 6622, 6632, 6633,
+  1300,   // r170 補列：球體陣列（r49 表備註欄無 →NOP 標記＝轉發模板；72 op 對帳唯一漏網）
 ]);
 export const P2P_TRANSLATE_OPS: Record<number, number> = { 1230: 1231, 1240: 1241, 1304: 1305 };
-/** host 本地消費（不轉發）——r48 →NOP 群＋狀態機輸入 */
+/** host 本地消費（不轉發）——r48 →NOP 群＋狀態機輸入（1245 移至專屬 case：r170 接線 shotTimer=0） */
 export const P2P_LOCAL_OPS = new Set([
-  1101, 1102, 1103, 1200, 1243, 1245, 1301, 5014, 5015, 6613, 6619, 6625, 6627, 6628, 6660,
+  1101, 1102, 1103, 1200, 1243, 1301, 5014, 5015, 6613, 6619, 6625, 6627, 6628, 6660,
 ]);
 
 export interface P2PPeer { addr: string; port: number; lastSeen: number; }
@@ -101,6 +109,7 @@ export class P2pHost {
       if (now - p.lastSeen > config.p2pPeerTimeoutMs) {
         this.peers.delete(k);
         this.rateWin.delete(k);
+        this.peerRooms.delete(k);   // r170: 殘留房間綁定＝逾時後 relay 過濾污染面——一併清理
         this.log(`peer timeout ${k} (total ${this.peers.size})`);
       }
     }
@@ -215,6 +224,12 @@ export class P2pHost {
     if (op === 6612) {                           // 失球重置（11B6083=0/+94=0.0）→ 重送空 6612（r48）
       this.football.possessionSeq = 0;
       this.relay(6612, new Uint8Array(0), from);
+      return;
+    }
+    if (op === 1245) {                           // 回合收尾（r170 接線）：this+192=0（RE 直證）；
+                                                 // this+264==1 → sub_A59150（body 未錄＝零發明不接）
+      this.football.shotTimer = 0;
+      this.log(`1245 round-end -> shotTimer=0`);
       return;
     }
     if (P2P_LOCAL_OPS.has(op)) {                 // →NOP：host 本地消費，不轉發（r48 逐行）
