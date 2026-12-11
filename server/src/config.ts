@@ -55,4 +55,8 @@ export const config = {
    *  （kernel+userland；slow-loris 出站變體：連線後不讀＋廣播風暴）超限即拆線。
    *  1MB＝極寬鬆（正常互動單幀 <2KB）。 */
   tcpWriteBufferCap: 1 << 20,
+  /** r171: 觀戰通道連接上限——observer sessions 無 ALIVE 驅逐（alive 僅管主通道）、
+   *  亦無 peer sweep；開放連接洪泛＝唯一無界成長面（r165 p2pPeerCap 同族）。
+   *  超限即 sock.destroy()（握手前拆線）。512＝正常觀戰（<10）之數量級之上。 */
+  observerConnCap: 512,
 };

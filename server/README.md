@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r170）
+## 狀態（r171）
 
 - §13.4 items 1–17 全數完成（r36）；r39–r48 四大分派器 payload 級全量＋欄位語義深挖；
   r49 §15 缺口總表；r50 P2P host 忠實化；r51 觀戰通道；r52 錦標賽族（handler 計 89）；
@@ -837,6 +837,11 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   deviation（每場 vs 常駐）＋room-binding 生產未接線＝文檔化（§10.2 r170 註記）。
   **終審電池**：verify **58 階段** ALL GREEN **2345.2s＝39.1min** 零 retries＋e2e 264
   checks fresh node ×2 全綠。
+  r171 第十九度盤點＋觀戰/回放通道專軸輪（三運輸面收尾——r164 TCP／r170 UDP→本輪觀戰）：
+  **observerConnCap=512**（observer 無 ALIVE 驅逐＝開放連接洪泛唯一無界面；r165 同族；
+  超限握手前 destroy）＋**9004 邊界精確化**（>=9→>=10 最小合法 inner；行為不變）＋
+  test-observer §7 四斷言；對帳全綠（9000/9002/9004/9009 接線、9001 無 server 發送點、
+  recordCap shift＝r137 行為、replay Map 零殘留）。
 - **剩餘（超出沙盒範圍，見 §15/§15.5）**：真 client 的 ENet/RakNet shim、真 db 資料落地
   （只需換 store.seedAll() 來源）、P2P 欄位遊戲語義命名與殘餘低信心欄位值
   （8006 多欄／6740/8072 組隊記錄／6135／9265——均需實機錄包，§15.5）。

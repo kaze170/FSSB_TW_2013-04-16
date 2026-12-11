@@ -157,6 +157,64 @@ async function main(): Promise<void> {
     host.onReplay = null;
   }
 
+  // ── 7. r171 觀戰通道遏制面：連接 cap（observer 無 ALIVE 驅逐＝唯一生命週期閘，
+  //      r165 p2pPeerCap 同族）＋9004 邊界精確化（>=9→>=10，最小合法 inner＝5B header）──
+  {
+    // 7.1 connCap=2 → 第三連線握手前即拆線（不佔槽、既有 observer 不受影響）
+    const p2: number = await new Promise((res) => {
+      const s = createServer(); s.listen(0, '127.0.0.1', () => {
+        const p = (s.address() as any).port; s.close(() => res(p));
+      });
+    });
+    const h2 = new ObserverHost(p2, () => {}, { connCap: 2 });
+    h2.start();
+    await tick(50);
+    const f1 = new ObsClient(p2); await f1.login();
+    const f2 = new ObsClient(p2); await f2.login();
+    assert(h2.observerCount === 2, `7.1 two observers registered (got ${h2.observerCount})`);
+    const f3 = new ObsClient(p2);
+    await f3.connected;
+    await tick(100);
+    assert(h2.observerCount === 2, '7.1 cap: 3rd connection not registered');
+    assert(f3.got.length === 0, '7.1 3rd connection destroyed before handshake (no 1497)');
+    f1.close(); f2.close(); f3.close();
+    const dl7 = Date.now() + 2000;
+    while (h2.observerCount !== 0 && Date.now() < dl7) await tick(10);
+    assert(h2.observerCount === 0, '7.1 all observers cleaned up');
+    h2.stop();
+    // 7.2 9004 邊界：9B payload → malformed（不入 buffer）；10B 最小合法 inner（len=0）→
+    //     入 buffer；close → hook 恰 1 chunk（op=8304·roomKey=null——payload<4B 無 roomKey）
+    const p3: number = await new Promise((res) => {
+      const s = createServer(); s.listen(0, '127.0.0.1', () => {
+        const p = (s.address() as any).port; s.close(() => res(p));
+      });
+    });
+    const h3 = new ObserverHost(p3, () => {});
+    const flushes: { roomKey: number | null; n: number }[] = [];
+    h3.onReplay = ({ roomKey, chunks }) => flushes.push({ roomKey, n: chunks.length });
+    h3.start();
+    await tick(50);
+    const g = new ObsClient(p3);
+    await g.login();
+    g.send(9000);
+    await tick(30);
+    g.send(9004, new Uint8Array(9));                       // < 10 → malformed（r171 精確化）
+    const mini = new Uint8Array(5 + 5);                    // [u8 type][u32 time][inner 5B len=0]
+    mini[0] = 0;
+    new DataView(mini.buffer).setUint32(1, 123, true);
+    mini.set(new InnerComposer(8304).seal(), 5);
+    g.send(9004, mini);
+    await tick(40);
+    g.close();
+    const dl72 = Date.now() + 2000;
+    while (h3.observerCount !== 0 && Date.now() < dl72) await tick(10);
+    assert(flushes.length === 1 && flushes[0].n === 1,
+      `7.2 9004 boundary: only valid 10B chunk buffered (got ${JSON.stringify(flushes)})`);
+    assert(flushes.length === 1 && flushes[0].roomKey === null,
+      '7.2 minimal chunk has no roomKey (payload < 4B)');
+    h3.stop();
+  }
+
   C.close();
   // r136: 30ms 單發在負載尖峰下假陰（close 事件處理 >30ms 實錄＝verify smoke 暫態 FAIL）
   // → 輪詢至多 2s 等 observerCount 歸零（斷言語義不變——清理仍必須發生）

@@ -28,13 +28,18 @@ export class ObserverHost {
   private replay = new Map<TcpSession, ReplayChunk[]>();
   private log: (m: string) => void;
   private randQueue: number[] = [];
+  /** r171: 連接上限（config.observerConnCap；測試可注入小值）——observer 無 ALIVE
+   *  驅逐＝本 cap 為唯一生命週期閘（主通道有 ALIVE kick 收斂、P2P 有 peerCap+sweep）。 */
+  private connCap: number;
   /** r84 P2-14: 觀戰上傳落庫 hook——session close 且 replay buffer 非空時呼叫
    *  （index.ts 接 store.recordMatchResult；roomKey 由 buffer 內首個 8304 內層 [u32 a] 抽出
    *  ——r66 語義＝matchKeys[0]；無 8304 → null）。上傳資料不可信：flush 例外不外溢。 */
   onReplay: ((info: { roomKey: number | null; chunks: ReplayChunk[] }) => void) | null = null;
 
-  constructor(port: number, log: (m: string) => void = () => {}) {
+  constructor(port: number, log: (m: string) => void = () => {},
+              opts: { connCap?: number } = {}) {
     this.port = port;
+    this.connCap = opts.connCap ?? config.observerConnCap;
     this.log = (m: string) => log(`[observer] ${m}`);
     this.server.on('connection', (sock: Socket) => this.onConnection(sock));
   }
@@ -86,6 +91,14 @@ export class ObserverHost {
   }
 
   private onConnection(sock: Socket): void {
+    // r171: 連接 cap——observer 無 ALIVE 驅逐（唯一生命週期閘）；超限即拆線（握手前，
+    // 不佔 session 槽）。既有 observer 不受影響。
+    if (this.sessions.size >= this.connCap) {
+      this.log(`conn cap ${this.connCap} reached — drop new connection `
+        + `${sock.remoteAddress}:${sock.remotePort}`);
+      sock.destroy();
+      return;
+    }
     const router = this.makeRouter();
     const session = new TcpSession(
       (data) => {
@@ -140,7 +153,8 @@ export class ObserverHost {
           this.log(`9002 data block (${payload.length}B)`);
           return;
         case 9004: { // stream/replay upload: [u8 type][u32 time][inner 5B packet]
-          if (payload.length >= 9) {
+                     // r171: 最小合法長度＝1+4+5=10B（9B 本就 decompose 失敗——>=9→>=10 精確化，行為不變）
+          if (payload.length >= 10) {
             const type = payload[0];
             const time = new DataView(payload.buffer, payload.byteOffset).getUint32(1, true);
             const d = innerDecompose(payload.subarray(5));
