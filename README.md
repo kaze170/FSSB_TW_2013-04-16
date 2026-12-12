@@ -49,7 +49,8 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
 - **史略**：r1–r36 wire 逆向＋MVP 骨架；r37–r70 分派器全量＋語義深挖；r71–r100 Server 2.0
   （持久化/寫操作/防作弊/回放器）；r101–r130 驗證電池與運維體系；r131–r166 深度強化＋
   遏制面（含真 bug #9 ring 溢位修復）；r167–r173 未知面/codec 帳面/電池覆蓋/三運輸面收斂
-  ——逐輪全錄見 `FREESTYLE_PACKET_PROTOCOL.md` §14 rows 1..220。
+  ——逐輪全錄見 `FREESTYLE_PACKET_PROTOCOL.md` §14 rows 1..220。verify 58 ALL GREEN
+  2272.0s＝37.9min 零 retries（r173 終審電池）＋e2e 264 checks fresh node ×2 全綠。
 - **Server 2.0 進度**：P0 全數收案（r71 骨架＋r74 log 分級）；P1-6～11 全數收案
   （r73 好友/r75 信箱/r76 公會/r77 密語/r79 房間狀態機/r80 防作弊）；P2-12～15 全數收案
   （r81/r83/r84/r85）；P3 工具鏈 #16 收案（r86–r90 fsdissect 閉環）——**#17 ENet shim 為
