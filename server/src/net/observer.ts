@@ -45,8 +45,17 @@ export class ObserverHost {
   }
 
   start(): void {
-    this.server.listen(this.port, '0.0.0.0', () =>
-      this.log(`listening on 0.0.0.0:${this.port}`));
+    // r172: bind 碰撞 fail fast（r112 P2P 同語義）——OBSERVER_PORT 被佔/與主埠同＝
+    // 組態錯誤 → exit(1)，不得 uncaughtException 崩潰（X4 契約）。
+    const bail = (e: Error): void => {
+      console.error(`[observer] listen failed on ${this.port}: ${e.message} -> exit(1)`);
+      process.exit(1);
+    };
+    this.server.once('error', bail);
+    this.server.listen(this.port, '0.0.0.0', () => {
+      this.server.removeListener('error', bail);
+      this.log(`listening on 0.0.0.0:${this.port}`);
+    });
   }
 
   stop(): void {

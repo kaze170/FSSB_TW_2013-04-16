@@ -84,6 +84,13 @@ const server = createServer((sock: Socket) => {
   dbg(`[server] connection from ${sock.remoteAddress}:${sock.remotePort}`);
 }).listen(PORT, '0.0.0.0', () => info(`[server] MVP listening on 0.0.0.0:${PORT}`));
 
+// r172: 主 listener fail-fast（r112 P2P 同語義）——EADDRINUSE/無效埠＝組態錯誤，
+// 不得以 uncaughtException 形式崩潰（訊息不可觀測；X3/X4 契約＝快速 exit!=0 非靜默）。
+server.on('error', (e: Error) => {
+  console.error(`[server] listen failed on ${PORT}: ${e.message} -> exit(1)`);
+  process.exit(1);
+});
+
 // P2P UDP host（§10；item 17）：wire=[0xD1][inner]，20005 ALIVE＋轉發模板＋足球權威（ENet shim 待實機錄製）
 const p2p = new P2pHost(P2P_PORT);
 p2p.start();
@@ -124,6 +131,7 @@ function shutdown(): void {
   try { server.close(); } catch { /* not listening */ }
   try { observer.stop(); } catch { /* noop */ }
   try { p2p.stop(); } catch { /* noop */ }
+  try { replayer.stop(); } catch { /* not playing */ }   // r172: 回放 timer 收尾（unref 已不阻 exit——整齊起見）
   // r111: socket 'close' hooks never fire on process.exit——持連 session 的 DB row
   // 若不在此收尾將永遠 state='online'（重啟後 stale 行）。逐 session 落庫後再關 db。
   for (const s of sessions) {

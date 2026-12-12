@@ -17,7 +17,8 @@ Cases:
   C9 REPLAY_ROW on empty db  no crash (row missing -> no-op), server healthy
   X1 PORT="abc"      NaN port -> fail fast (non-zero exit), no half-open state
   X2 PORT=99999      out of range -> fail fast
-  X3 P2P_PORT=PORT   collision -> fail fast (EADDRINUSE), exit != 0
+  X3 同 TCP PORT 二進程碰撞 -> fail fast (EADDRINUSE, exit != 0)
+  X4 OBSERVER_PORT=PORT collision -> fail fast (r172: observer listener bail)
 
 Pass = all cases behave as asserted; every spawned server is stopped.
 Run: python3 soak-config.py
@@ -458,6 +459,12 @@ def main():
     down = expect_down(p, 6)
     check(down and p.returncode != 0,
           f'X3b. 同 TCP PORT 二進程快速失敗（rc={p.returncode}，EADDRINUSE 非靜默）')
+    # ── X4 OBSERVER_PORT=PORT collision -> fail fast（r172：observer listener
+    #    fail-fast 接線——r112/X3 同族；三 listener 行為對齊） ────────────────
+    p = spawn({'PORT': str(BASE + 81), 'OBSERVER_PORT': str(BASE + 81), 'DB_PATH': ':memory:'}, 'x4')
+    down = expect_down(p, 6)
+    check(down and p.returncode != 0,
+          f'X4. OBSERVER_PORT=PORT 碰撞快速失敗（rc={p.returncode}，非靜默）')
     stop(p1)
 
     for f in ('/tmp/r112-c1.db', '/tmp/r112-c3.db'):
