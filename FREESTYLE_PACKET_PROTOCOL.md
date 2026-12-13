@@ -2,13 +2,14 @@
 
 > 來源：`FreeStyleU_DEVM.exe`（14.7 MB，VC++ 32-bit）之 IDA Hex-Rays 9.5 反編譯輸出 `FreeStyleU_DEVM.exe.c`（1,898,268 行）。
 > 所有關鍵結論均以 **Capstone 直接反組譯原始 PE** 交叉驗證（Hex-Rays 偽碼在位元組重排處曾出現失真，已全部以組譯碼校正）。
-> 本文件之最終目的：作為以 **TypeScript 7.1 + Bun 1.4.5 + SQLite** 重寫完整 Server 的協定規格書。
+> 本文件之最終目的：作為以 **TypeScript（Node 22 `--experimental-strip-types`／Bun 1.4.5 雙 runtime）＋ SQLite** 重寫完整 Server 的協定規格書。
 
 > **閱讀路線**（不必讀全文）：
 > - 只想知道**怎麼連**：§1（框）→ §3–§4（加密/握手）→ §6（inner）→ §9.1（登入流程）。
 > - 要**實作 server**：§13（藍圖/schema/現況）→ §9（各族流程細節）→ §7/附錄（分派對照）。
-> - 要看**還缺什麼**：§15（registry）＋ §15.5（實機錄包作業清單）。
-> **慣例**：`rNN`＝工作輪次標記（§14 交叉驗證紀錄＝輪次日誌 rows 30–111）；~~刪線~~＝已收案；
+> - 要看**還缺什麼**：§15（registry）＋ §15.5（實機錄包作業清單）＋ §15.6（逐項執行劇本）。
+> - 要看**做過什麼**：§14 交叉驗證紀錄 rows 1..220（開頭附**時代索引**——六段導航）。
+> **慣例**：`rNN`＝工作輪次標記（§14 交叉驗證紀錄＝輪次日誌 rows 1..220）；~~刪線~~＝已收案；
 > `A.1–A.5`＝分派器 opcode→handler 對照表；「低信心」＝形狀已定、欄位語義待實機錄包（§15.1）。
 
 ---
@@ -2277,7 +2278,7 @@ server/
 
 > **Server 2.0 路線圖**＝`server/ROADMAP.md`（r70：P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更，wire 權威仍為本文）。
 
-> **實作狀態（r173）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
+> **實作狀態（r174）**：**items 1–17 全數完成＋觀戰通道（r51）＋錦標賽族（r52）＋P2P 框定案（r53）＋ALIVE 契約定案（r54）＋GroupBattle 語義（r55）＋P2P live 全深度/u32v 定案（r56）＋假資料集中/ALIVE kick 可測化（r57）＋終稿總校對/schema v2（r58）＋live 邊界輪（r59）＋ALIVE soak/§15.5 錄包清單（r60）＋重連族定案/實作（r61）＋ALIVE 真踢除 soak（r62）＋db 整合演練（r63）＋比賽落庫/文檔可讀性（r64）＋低信心欄位深挖（r65）＋5503 反證/8304 翻案（r66）＋9500/5314 定案（r67）＋7019 機制/kind 驗證（r68）＋收尾/稽核（r69–r70）＋Server 2.0 P0 骨架（r71）＋Bun/TS7.1 落地（r72）＋好友寫操作 P1-6（r73）＋Server 整理/P0-5 log 分級（r74）＋信箱寫操作 P1-7（r75）＋公會持久化 P1-8（r76）＋密語路由 P1-9（r77）＋Opcode 全命名總表（r78 附錄 C：749 op＋34 子 opcode 枚舉族）＋房間狀態機邊界 P1-10（r79）＋防作弊落地 P1-11（r80：7071/7072 驗證鏈＋7043 踢除）＋重連完整流 P2-12（r81：比賽中斷線 ghost＋3001 同名 rejoin）＋Server 整理 II（r82：config 集中＋handlers 分層）＋P2P host 強化 P2-13（r83：peer 逾時清理＋rate limit＋房間繫結 relay 校驗）＋觀戰上傳落庫 P2-14（r84：9004 buffer → match_results）**。MVP 對 client 送出的 35 個 opcode 全數有 client 分派器
 > 綁定（零發明）；C→S 處理＝router 具名 97 key＋ALIVE echo（r77 程式計數：room 35/misc 14/tournament 24/auth 6/guild 5/**mailbox 8**〔6305/6309/6310/6727 寫操作/開信 r75 新增〕/friend 5）。
 > 語義深挖累計：r39–r42（6140/8304/6301 族/6773/8058/8499/6316/layer36…）、r43（5001/8043/6428/6445
 > ＋覆蓋稽核）、r44（A.1.1 87 組 100%）、r45（A.2 全量路由＋4002 翻案＝[u8]==0 全重置）、
@@ -2484,6 +2485,17 @@ server/
 ---
 
 ## 14. 交叉驗證紀錄
+
+> **時代索引**（rows ↔ 工作輪次 `rNN` 對照；row 數與輪次數後期錯位 ~47——以行內 rNN 標記為準）：
+>
+> | rows | 時代 | 對應輪次 |
+> |---|---|---|
+> | 1–29 | RE 定案期：codec／握手／框格式基石（§2–§6 驗證） | — |
+> | 30–82 | MVP 骨架＋§13.4 items 1–17 | r1–r36（r36＝row 82） |
+> | 83–145 | 分派器全量語義深挖＋Server 2.0 前半（寫操作/防作弊/回放器） | r37–r100（r100＝row 145） |
+> | 146–175 | 驗證電池＋運維體系（verify/OPERATIONS/soak 群） | r101–r130（r130＝row 175） |
+> | 176–213 | 深度強化：房間/比賽/社交通道＋遏制面＋真 bug #9 | r131–r166（r166＝row 213） |
+> | 214–220 | 終盤收斂：未知面／codec 帳面／電池覆蓋／三運輸面／文檔重組 | r167–r173（r173＝row 220） |
 
 | # | 項目 | 方法 | 結果 |
 |---|---|---|---|
@@ -2713,6 +2725,7 @@ interleaved 6000 packets: OK
 | 218 | **第十九度盤點——觀戰/回放通道專軸輪（r171）** | 三運輸面收尾軸（r164 TCP 進站／r170 UDP·P2P→本輪觀戰）：**逐行全讀 observer.ts 169 行＋replay.ts＋§11 全節**，四維：①**缺失軸（實作）**：observer sessions **無 ALIVE 驅逐**（alive 僅管主通道）＋無 sweep＝開放連接洪泛為唯一無界成長面→**`config.observerConnCap=512`**（r165 p2pPeerCap 同族；超限握手前 destroy；opts 注入）＋**9004 邊界精確化**（>=9→>=10＝最小合法 inner 5B header；行為不變）＋test-observer §7 四斷言（cap 三連線不佔槽／拆線無 1497／10B 邊界入 buffer／roomKey=null）。②**未知軸（對帳全綠）**：9000/9002/9004/9009 全接線、9005 廣播面＝ENCRYPTED sessions、**9001 無 server 端發送點**（client 收 9001 → 轉主通道 8061＝RE 定案）、recordCap shift 永久失 roomKey＝r137 釘為行為、replay Map 隨 close 清理零殘留。③**疑慮軸**：replay hook flush 例外隔離（r84）＋tap try/catch（r51）＋slow consumer 寫緩衝閘（r165）＝既有三防禦再認證；pre-9000 註冊前廣播＝MVP 行為（§11 無 gating 證據＝不發明）。④**硬編碼軸**：observerConnCap 512／recordCap 1000／replayMaxGapMs 2000＝config 命名集中 | config.ts＋observer.ts＋test-observer §7＋MD §11 r171 註記＋row 218＋狀態 r171＋README ×2 | 觀戰面生命週期閘封閉＝三運輸面遏制對齊 |
 | 219 | **第二十度盤點——啟動/關閉生命週期面輪（r172）** | 三運輸面收尾後的收斂軸（r112 給了 P2P bind fail-fast——主/觀戰 listener 是否同級？）：**逐行全讀 index.ts 137 行＋soak-config X 區**，四維：①**缺失軸（實作）**：**主 listener 無 error handler**（EADDRINUSE＝uncaughtException crash 訊息不可觀測）→ fail-fast 接線（r112 同語義 exit(1)）；**ObserverHost.start 無 bail**→ 同族接線（once error＋成功 listen 後 removeListener——X4 契約）；shutdown 補 `replayer.stop()`（timer unref 已不阻 exit——整齊起見）＝**三 listener（main/observer/P2P）行為對齊**。②**測試補釘**：soak-config **X4**（OBSERVER_PORT=PORT 碰撞快速失敗 rc≠0 非靜默）＋docstring X3 行訂正（「P2P_PORT=PORT」→「同 TCP PORT 二進程碰撞」——r112 後代碼演進漂移）。③**疑慮軸（對帳）**：X1/X2/X3 既有釘測與 fail-fast 語義相容（rc≠0 非靜默契約不變）；store 無 pragma=WAL 未設＝單進程低價值不動（穩定面）；replay timer unref 既有；SIGTERM/SIGINT 重入守衛（r114）＋r111 session 落庫再關 db＝再認證。④**硬編碼軸**：零新增（exit(1)＝X-case 既有契約值） | index.ts＋observer.ts＋soak-config X4＋MD row 219＋狀態 r172＋README ×2 | 三 listener fail-fast 對齊＋X4 釘死＋第 14 次沙盒重置零損失（WIP 三檔備份重放）。**終審電池**：verify **58 階段** ALL GREEN **2327.0s＝38.8min** 零 retries＋e2e 264 checks fresh node ×2 全綠（soak-config 含新 X4 入鏈） |
 | 220 | **第二十一輪——文檔重組＋可讀性專軸（r173）** | 用戶點名「仔細整理各 MD＋更乾淨易讀的 server」：①**server/README.md 855→194 行**——狀態塊 ~743 行單一 monster bullet（r36→r172 直式堆疊）→**時代六段重組**（現況總覽 5 條＋壹 奠基 r1–r36／貳 語義深挖 r37–r70／參 Server 2.0 r71–r100／肆 驗證體系 r101–r130／伍 深度強化 r131–r166／陸 終盤收斂 r167–r173＋剩餘 bullet）——逐輪全錄 pointer＝MD §14 rows（權威史冊不動，README 變可掃描摘要）；audit 6 Live E2E 區塊原樣保留。②**root README.md 138→62 行**——現況同構重組＋**陳舊三處修正**（「Node 22（tsx）」→--experimental-strip-types／「195 checks」→264／「剩 P1-8～11」→P0/P1/P2/P3 全收案現況·#17 ENet shim 唯一未收案）。③**陳舊第四處**：server/README 佈局「229 checks」→264。④**src 可讀性決策**：31 檔檔頭全數已有角色註解（逐檔掃描確認）＝**零 churn**（20 輪 audit 後重寫＝風險無增益；可讀性主戰場在文檔）。⑤OPERATIONS/ROADMAP 對帳零陳舊（r162/r169 已同步） | server/README＋README＋MD row 220＋狀態 r173 | 兩 README 76%/55% 瘦身＋陳舊歸零＋史冊指針清晰。**終審電池**：verify **58 階段** ALL GREEN **2272.0s＝37.9min** 零 retries＋e2e 264 checks fresh node ×2 全綠 |
+| 221 | **第二十二輪——MD 導航強化＋開頭陳舊修＋清潔再認證輪（r174）** | r173 重組的深化：①**§14 時代索引**——4536 行史冊 rows 1..220 無導航→表頭插入六段時代索引（rows ↔ rNN 對照：1–29 RE 定案期／30–82 MVP 骨架〔r36=row 82〕／83–145 語義深挖＋Server 2.0〔r100=145〕／146–175 電池運維〔r130=175〕／176–213 深度強化〔r166=213〕／214–220 終盤收斂〔r173=220〕；後期 row≈rNN+47 錯位註記）。②**開頭陳舊二處**：「rows 30–111」舊範圍→rows 1..220；runtime 表述「TypeScript 7.1+Bun」→「Node 22 strip-types／Bun 雙 runtime」；閱讀路線補 §15.6＋時代索引指針。③**清潔再認證**：src `as any` app-side＝**0**（唯一命中＝r115 註解文字）＋TODO 5 命中＝既有非 marker＋P2P_LOCAL_OPS 內部使用中＋OPERATIONS/ROADMAP 對帳零陳舊＋server/README 測試段逐行核對屬實 | MD 開頭＋§14 時代索引＋row 221＋狀態 r174＋README ×2 | 史冊可導航＋開頭真值＋清潔基線保持 |
 | 116 | **7019 機制＋6343/6345 kind 驗證（r68）** | A.2 7019 row 重寫、§9.5 6345 來源分流注＋kind 消費端雙端驗證注、§15.1 #5 更新、lobby.ts 註解、row 116、status r68 | **7019 [a][b]＝座位/隊伍槽位對**（客端依自我記錄+32 選目的地→`sub_5D75F0` 移動 avatar＋音效 25/26；觀戰 gate &0x10）——MVP 中場 [0][1]＝team 0/1 槽位**假設成立**。**6343/6345 的 S→C kind 顯示雙端驗證**（kind2 "(Club:%s) %s"／kind3 T_INFO_DATA_025+T_MSG_MATCH_036）；C→S 15B 來源分流：room 側=6331 確認對象名、大廳側=輸入事件文字——6345 傾向「密語開啟」載體（文字路由留實機） |
 | 106 | **終稿總校對＋schema v2（r58）** | §13.3 重寫（內嵌 r22 SQL 草案移除→指標 db/schema.sql＋seed↔schema 對照表 9 列）、db/schema.sql v2（characters.flags_json、friends.icon/range_id＋friend_ranges 新表、mails.gifts_json/gift_fields_json、club_members.grade/level、channels.val、header 對齊 seed）、§7.2 P2P 措辭升級（「骨幹已解」→「payload 級全量（r48）」）、TOC 錨點 15/15 程式驗證（GitHub slug 演算法）、README live 計數 161 | **總校對結果**：MD 全檔「待實機/未定案/矛盾」掃描 9 處——僅 1 處措辭過時（§7.2），其餘為歷史輪次紀錄或真殘留（低信心欄位群/ENet shim）；**schema 與 seed 落差補完**（seed 九群 ↔ 表欄位逐一對上，雙源漂移消除）；TOC 程式驗證全對。13 offline＋live E2E×2（161 checks）全綠 |
 | 102 | **GroupBattle 語義定案＋live 補流（r55）** | §9.13 GroupBattle 語義註、§15.2 #6 註記更新、§15.3 #1 涵蓋更新、misc.ts +5 op 具名 log＋test-misc 段、e2e-live 好友/信箱/配對細欄 4 check | **8014/8017/8431/8432/8433 語義鏈定案**：8014=[u32 a][u32 b]→`sub_5BCB70(state,1,a,b)`（+6912/6916/6920 進場參數緩存，Room `sub_806050`→`sub_8429B0`／VSLobby `sub_A82520`→`sub_AB42A0` 消費）、8017=空→state+7304=1（開 GroupBattle 介面，`sub_842C80`）、8431=賽程表重算＋layer2 cmd 10032、8432=[u32][u32] 查表→GROUPBATTLE_029 彈窗、8433=[u32 kind]→表+120=(kind==2‖kind==4)。live 補流：6340 七欄逐欄、6316 變長 sel（n=3→[6306,6306,6308]；n=0→無回應）、8005 subcmd=1＋17B 偏好欄接受。13 offline＋live E2E×2（154 checks）全綠 |
