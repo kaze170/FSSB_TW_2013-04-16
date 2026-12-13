@@ -187,8 +187,10 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   r170 UDP 72 op 對帳（唯一漏網 1300 補列 relay／1245 接線 shotTimer=0／sweep 清理
   peerRooms／oversized 容量閘由構造封閉）；r171 觀戰 observerConnCap 512＋9004 邊界
   精確化；r172 三 listener fail-fast 對齊＋soak-config X4；r173 文檔重組＋可讀性專軸
-  （本輪——本檔 855→194 行＋root README 138→62 行＋陳舊四處修正；**終審電池**：verify
-  **58 階段** ALL GREEN **2272.0s＝37.9min** 零 retries＋e2e 264 checks fresh node ×2 全綠）。
+  （本檔 855→194 行＋root README 138→62 行＋陳舊四處修正；**終審電池**：verify
+  **58 階段** ALL GREEN **2272.0s＝37.9min** 零 retries＋e2e 264 checks fresh node ×2 全綠）；
+  r174 MD 導航強化（§14 時代索引 rows↔rNN 六段）＋開頭陳舊修＋src 清潔基線保持
+  （as any app-side＝0）＋verify 58 ALL GREEN **2346.1s＝39.1min** 零 retries＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義
