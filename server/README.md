@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r174）
+## 狀態（r175）
 
 ### 現況總覽
 
@@ -118,7 +118,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   的完整 wire 流。
 - **wire**：四大分派器 payload 級全量（A.1.1 遊戲 87 組／A.2 房間 ~60／A.3 大廳 62／
   A.4 P2P 72 op）＋登入層 7；MVP 發送 35 個 S→C op 全數有 client 分派器綁定（零發明）；
-  C→S 註冊 98 op；命名權威＝附錄 C 755 rows（`opnames/curated.py`）。
+  C→S 註冊 98 op；命名權威＝附錄 C 758 rows（`opnames/curated.py`——r175 補全 8497/8498/1039 命名）。
 - **server**：db schema v3+（`state/store.ts` node:sqlite 薄 repository）；比賽落庫
   （8499＋觀戰 9004 兩路；FSRE v2 容器 cap 50）；重連族（ghost 席位保留＋同帶二登 kick −18）；
   ALIVE echo/12s 推送/120s 踢除；防作弊鏈（7071 arm→7072 驗證→7043 踢除）；密語路由；
