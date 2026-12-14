@@ -1,5 +1,8 @@
--- FreeStyle DEVM MVP schema (spec §13.3; updated r63 v3 — consumed by src/state/store.ts;
+-- FreeStyle DEVM MVP schema (spec §13.3 — consumed by src/state/store.ts;
 -- seed.ts 降級為種子載入器（store.openInMemory 建 schema→INSERT 種子→handlers 讀真表；r63 演練已走通）.
+-- 版序：r63 v3 基礎 15 表 → r73/r74 v4 增 friend_edges/err_reports → r80 v5 增 anticheat_reports
+-- → r148 v6 增 tournament_teams ＝ **19 表**（store.ts 內 4 張 IF NOT EXISTS DDL 為舊庫升級鏡像——
+--   audit check 9 守衛兩側同步；r176 註記）.
 -- 對照：seed 常數 → 表 → wire op 見各表註解；欄位語義出處＝MD §9 各節。
 CREATE TABLE accounts(            -- 登入憑證對應（cert 區塊原樣保存）
   id INTEGER PRIMARY KEY,

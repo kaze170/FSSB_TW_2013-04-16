@@ -15,6 +15,9 @@ Checks (exit 1 on any FAIL):
      references an existing file / script.
   7. Status header triple: MD 實作狀態（rNN） == server/README 狀態（rNN） ==
      README 現況（rNN）.
+  8. OPERATIONS.md env table == config.ts env() calls (r116; single source).
+  9. db/schema.sql table set == contract (15 seed + 4 upgrade) AND store.ts
+     IF-NOT-EXISTS DDL mirrors the upgrade set (r176; v3->v6 chronology).
 """
 import json
 import os
@@ -143,6 +146,22 @@ def main():
     check(envs_cfg == envs_doc and len(envs_cfg) == 9,
           f'8. OPERATIONS.md env 表 {len(envs_doc)} 項 == config.ts env {len(envs_cfg)} 項'
           f'（{", ".join(envs_cfg)}）')
+
+    # ── 9. schema.sql 表集合 == store.ts 升級 DDL 鏡像（r176；v3→v6 版序契約） ──
+    schema = open(os.path.join(REPO, 'server', 'db', 'schema.sql'), encoding='utf-8').read()
+    sch_all = re.findall(r'CREATE TABLE (?:IF NOT EXISTS )?(\w+)', schema)
+    sch_up = set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', schema))
+    store_ts = open(os.path.join(REPO, 'server', 'src', 'state', 'store.ts'),
+                    encoding='utf-8').read()
+    st_up = set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', store_ts))
+    expected_seed = {'accounts', 'servers', 'characters', 'items', 'rooms', 'room_members',
+                     'friends', 'friend_ranges', 'clubs', 'club_members', 'mails',
+                     'channels', 'quest_progress', 'match_results', 'sessions'}
+    expected_up = {'friend_edges', 'err_reports', 'anticheat_reports', 'tournament_teams'}
+    check(set(sch_all) == expected_seed | expected_up and len(sch_all) == len(set(sch_all)) == 19
+          and sch_up == expected_up and st_up == expected_up,
+          f'9. schema.sql {len(set(sch_all))} 表（seed {len(expected_seed)}＋升級 {len(expected_up)}）'
+          f'== 契約集合且 store.ts 升級 DDL 鏡像一致（v6 版序；r176）')
 
     print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)

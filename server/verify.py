@@ -8,7 +8,7 @@ Self-managed stages (own server / no prep):
   typecheck   tsc --noEmit
   smoke       npm run smoke            (15 offline suites, node)
   smoke:bun   npm run smoke:bun        (15 offline suites, bun 1.4.5)
-  audit       opnames/audit_docs.py    (7 doc/disk/src consistency checks)
+  audit       opnames/audit_docs.py    (9 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
   fsdissect   ../reference/test_fsdissect.py (pcap 解剖器 53 斷言)
