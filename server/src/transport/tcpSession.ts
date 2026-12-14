@@ -2,7 +2,7 @@
 // PLAIN → SENT_HELLO(1497) → GOT_KEY(12 ACK) → ENCRYPTED
 // recv_seq mismatch (ok=false) -> destroy (§13.5, client behavior).
 
-import { Endpoint, makeHandshakePayload, plainWire } from '../codec/coder.ts';
+import { Endpoint, makeHandshakePayload, plainWire, SKEY_XOR, CKEY_XOR } from '../codec/coder.ts';
 import { TcpFramer } from '../codec/frame.ts';
 
 export const HANDSHAKE_HELLO = 10;    // C->S plain, empty
@@ -94,8 +94,8 @@ export class TcpSession {
       // §4: server sends 1497 with R1/R2, then derives keys; waits for plain 12
       const R1 = this.rand(); const R2 = this.rand();
       this.write(plainWire(HANDSHAKE_S2C, makeHandshakePayload(R1, R2)));
-      const skey = (R1 ^ 0x45364919) >>> 0;
-      const ckey = (R2 ^ 0x178177b2) >>> 0;
+      const skey = (R1 ^ SKEY_XOR) >>> 0;   // r177: named constants 單一來源（coder.ts）
+      const ckey = (R2 ^ CKEY_XOR) >>> 0;
       this.endpoint = new Endpoint(skey, ckey, true); // server = mirrored state
       this.state = 'SENT_HELLO';
       this.log(`handshake: sent 1497 (R1=${R1.toString(16)} R2=${R2.toString(16)})`);

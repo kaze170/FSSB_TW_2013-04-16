@@ -1,6 +1,10 @@
 // TS port of reference/codec_selftest.py — cross-verification of the codec port.
+// r177: also asserts the shared golden vectors (reference/codec_golden.json) byte-exact —
+// the Python selftest asserts the same file, pinning both implementations to identical
+// wire bytes (cross-language divergence = battery failure).
 // Run: node --experimental-strip-types server/src/selftest.ts
 import { randomBytes, randomInt } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Endpoint, makeHandshakePayload, keysFromHandshake, SKEY_XOR, CKEY_XOR } from './src/codec/coder.ts';
 
 let failures = 0;
@@ -11,6 +15,11 @@ function eq(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 function rnd(n: number): Uint8Array { return randomBytes(n); }
+function hexToBytes(h: string): Uint8Array {
+  const out = new Uint8Array(h.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
 
 function main(): void {
   const R1 = randomInt(0, 0x100000000); const R2 = randomInt(0, 0x100000000);
@@ -68,6 +77,28 @@ function main(): void {
     assert(ok && op !== 1, 'opcode byte corruption must NOT fail the tag check');
   }
   console.log('tag corruption detection: OK (tag bytes P1/P3/P5/P7; opcode/len bytes orthogonal)');
+
+  // r177 golden vectors: byte-exact cross-language pin (same JSON the Python selftest uses).
+  {
+    interface GV { op: number; len: number; payload_hex: string; wire_hex: string; }
+    const gold = JSON.parse(readFileSync(new URL('../reference/codec_golden.json', import.meta.url), 'utf8')) as
+      { meta: { r1: number; r2: number }; handshake_1497_hex: string; c2s: GV[]; s2c: GV[] };
+    const R1 = gold.meta.r1, R2 = gold.meta.r2;
+    const sk = (R1 ^ SKEY_XOR) >>> 0, ck = (R2 ^ CKEY_XOR) >>> 0;
+    const [, ks] = keysFromHandshake(hexToBytes(gold.handshake_1497_hex).slice(8));
+    assert(ks === ck, 'golden handshake 1497 -> keys');
+    const gc = new Endpoint(sk, ck, false); gc.enabled = true;
+    gold.c2s.forEach((v, i) => {
+      const w = gc.encode(v.op, hexToBytes(v.payload_hex));
+      assert(eq(w, hexToBytes(v.wire_hex)), `golden c2s #${i} op=${v.op} len=${v.len} (TS bytes == recorded bytes)`);
+    });
+    const gs = new Endpoint(sk, ck, true); gs.enabled = true;
+    gold.s2c.forEach((v, i) => {
+      const w = gs.encode(v.op, hexToBytes(v.payload_hex));
+      assert(eq(w, hexToBytes(v.wire_hex)), `golden s2c #${i} op=${v.op} len=${v.len} (TS bytes == recorded bytes)`);
+    });
+    console.log('golden vectors (18 wires, byte-exact vs Python recording): OK');
+  }
 
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }
   console.log('ALL SELF-TESTS PASSED');

@@ -3,7 +3,7 @@
 Run: python3 reference/codec_selftest.py   (pure stdlib)"""
 import sys, os, random
 sys.path.insert(0, os.path.dirname(__file__))
-from fscodec_reference import Endpoint, make_handshake_payload, keys_from_handshake, SKEY_XOR, CKEY_XOR
+from fscodec_reference import Endpoint, make_handshake_payload, keys_from_handshake, SKEY_XOR, CKEY_XOR, M32
 
 def main():
     R1=random.getrandbits(32); R2=random.getrandbits(32)
@@ -35,6 +35,37 @@ def main():
     w=flip(srv.encode(1,b'xyz'), 0)
     op,pl,ok=cli.decode(w); assert ok and op!=1, 'opcode byte corruption must NOT fail the tag check'
     print('tag corruption detection: OK (tag bytes P1/P3/P5/P7; opcode/len bytes orthogonal)')
+    # r177 golden vectors (codec_golden.json): byte-exact cross-language pin — TS selftest.ts
+    # asserts the SAME fixed vectors; any divergence between the two implementations (or vs
+    # these recorded bytes) fails the battery. Sequences are ORDER-SENSITIVE (DirState
+    # advances per encode). Also re-derives the §3.2 key schedule from the doc formulas
+    # independently of the Endpoint constructor.
+    import json as _json
+    gold=_json.load(open(os.path.join(os.path.dirname(__file__),'codec_golden.json')))
+    R1=gold['meta']['r1']; R2=gold['meta']['r2']
+    sk=(R1^SKEY_XOR)&M32; ck=(R2^CKEY_XOR)&M32
+    assert keys_from_handshake(bytes.fromhex(gold['handshake_1497_hex'])[8:])==(sk,ck)
+    K=(sk^ck)&M32; ka=(K^0xAAAAAAAA)&M32; kb=(K^0x55555555)&M32
+    doc_enc={'b1':(ka>>5)&0xFF,'w':(ka>>9)&0xFFFF,'b2':(ka>>17)&0xFF,'d':((ck>>21)|((ka<<11)&M32))&M32}
+    doc_dec={'b1':(kb>>3)&0xFF,'w':(kb>>7)&0xFFFF,'b2':(kb>>2)&0xFF,'d':((sk>>5)|((kb<<27)&M32))&M32}
+    probe=Endpoint(sk,ck,is_server=False)
+    for name,st,doc in (('enc',probe.send,doc_enc),('dec',probe.recv,doc_dec)):
+        for k in ('b1','w','b2','d'):
+            assert getattr(st,k)==doc[k], f'§3.2 doc formula {name}.{k}'
+    assert probe.send.seq==((K&0xFFF)^0xCCC) and probe.recv.seq==(K&0xFFF), '§3.2 seq inits'
+    c=Endpoint(sk,ck,is_server=False); c.enabled=True
+    for v in gold['c2s']:
+        w=c.encode(v['op'], bytes.fromhex(v['payload_hex']))
+        assert w.hex()==v['wire_hex'], f'golden c2s op={v["op"]} len={v["len"]}'
+    s=Endpoint(sk,ck,is_server=True); s.enabled=True
+    for v in gold['s2c']:
+        w=s.encode(v['op'], bytes.fromhex(v['payload_hex']))
+        assert w.hex()==v['wire_hex'], f'golden s2c op={v["op"]} len={v["len"]}'
+    d1=Endpoint(sk,ck,is_server=True); d1.enabled=True
+    for v in gold['c2s']:
+        op,pl,ok=d1.decode(bytes.fromhex(v['wire_hex']))
+        assert ok and op==v['op'] and pl.hex()==v['payload_hex'], f'golden c2s decode op={v["op"]}'
+    print('golden vectors (18 wires byte-exact) + §3.2 doc-formula key schedule: OK')
     print('ALL SELF-TESTS PASSED')
 if __name__=='__main__':
     main()
