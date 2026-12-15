@@ -79,6 +79,25 @@ def main():
         pn=inner[1]|(inner[2]<<8); ln=inner[3]|(inner[4]<<8)
         assert pn==f['packet_num'] and ln==len(pl), f'p2p golden #{f["name"]} header parse'
     print('p2p/inner golden (9 fixtures, §6 formula + 0xD1 tag): OK')
+    # r180 seeded fuzz: identical LCG stream in both languages — sha256 over the
+    # concatenated inner bytes pins formula equivalence beyond the 9 fixed fixtures.
+    import hashlib
+    LENS=pg['meta']['fuzz_lens']; PNS=pg['meta']['fuzz_pns']
+    _x=[pg['meta']['fuzz_seed']]
+    def _lcg():
+        _x[0]=(_x[0]*1103515245+12345)&0x7FFFFFFF
+        return _x[0]
+    _blob=bytearray()
+    for _i in range(pg['meta']['fuzz_n']):
+        _li=_lcg()%10; _pn=PNS[_lcg()%9]; _ln=LENS[_li]
+        _pl=bytes(_lcg()&0xFF for _ in range(_ln))
+        _body=_pn.to_bytes(2,'little')+_ln.to_bytes(2,'little')+_pl
+        _inner=bytes([sum(_body)&0xFF])+_body
+        assert _inner[0]==sum(_inner[1:])&0xFF and (_inner[1]|(_inner[2]<<8))==_pn \
+            and (_inner[3]|(_inner[4]<<8))==_ln, f'p2p fuzz #{_i} header/checksum'
+        _blob+=_inner
+    assert hashlib.sha256(bytes(_blob)).hexdigest()==pg['meta']['fuzz_inner_sha256'], 'p2p fuzz digest'
+    print(f'p2p/inner seeded fuzz ({pg["meta"]["fuzz_n"]}, sha256 digest): OK')
     print('ALL SELF-TESTS PASSED')
 if __name__=='__main__':
     main()

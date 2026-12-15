@@ -4,7 +4,34 @@
   "format": "[0xD1][checksum u8][packetNum u16 LE][len u16 LE][payload]; checksum = sum(bytes[1..4+len]) & 0xFF (Seal sub_C6F4C0 / Decompose sub_C6EF10)",
   "fixtures": 9,
   "note": "fixtures independent \u2014 no sequence state (unlike TCP codec_golden.json ORDER-SENSITIVE); boundary-8b-ff exercises checksum wrap (body sum 0x9FE (FF FF 08 00 + 8xFF) -> 0xFE) + packetNum u16 max",
-  "recording": "Python \u00a76 inline formula (this generator) == authoritative; TS selftest asserts byte-exact via InnerComposer/tagged/innerDecompose"
+  "recording": "Python \u00a76 inline formula (this generator) == authoritative; TS selftest asserts byte-exact via InnerComposer/tagged/innerDecompose",
+  "fuzz_n": 300,
+  "fuzz_seed": 12345,
+  "fuzz_lens": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   8,
+   16,
+   64,
+   333,
+   1024
+  ],
+  "fuzz_pns": [
+   20005,
+   6610,
+   6612,
+   1244,
+   6702,
+   6703,
+   6705,
+   5014,
+   65535
+  ],
+  "fuzz_inner_sha256": "00c74fe2ec135a70ab3482f1dd285c27c21603602887b48befb9e37b80da3275",
+  "fuzz_note": "r180: seeded LCG (x=(x*1103515245+12345)&0x7FFFFFFF) pseudo-random stream \u2014 both languages regenerate the identical 300-fixture stream and pin the sha256 of the concatenated inner bytes (formula-equivalence anchor beyond the 9 fixed fixtures)"
  },
  "fixtures": [
   {

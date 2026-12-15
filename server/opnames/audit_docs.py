@@ -176,14 +176,18 @@ def main():
     p2p_ok = (len(gold_p2p.get('fixtures', [])) == 9
               and all({'packet_num', 'payload_hex', 'inner_hex', 'dgram_hex'} <= set(f) for f in gold_p2p['fixtures'])
               and all(f['dgram_hex'][:2] == 'd1' and f['dgram_hex'][2:] == f['inner_hex']
-                      for f in gold_p2p['fixtures']))
+                      for f in gold_p2p['fixtures'])
+              and gold_p2p.get('meta', {}).get('fuzz_n') == 300
+              and len(gold_p2p.get('meta', {}).get('fuzz_inner_sha256', '')) == 64
+              and len(gold_p2p.get('meta', {}).get('fuzz_lens', [])) == 10
+              and len(gold_p2p.get('meta', {}).get('fuzz_pns', [])) == 9)
     self_ts = open(os.path.join(REPO, 'server', 'selftest.ts'), encoding='utf-8').read()
     self_py = open(os.path.join(ref, 'codec_selftest.py'), encoding='utf-8').read()
     refs_ok = all(n in self_ts and n in self_py for n in ('codec_golden.json', 'p2p_golden.json')) \
         and 'codec_golden.json' in md and 'p2p_golden.json' in md
     check(tcp_ok and p2p_ok and refs_ok,
-          '10. golden 向量契約：TCP 9+9（handshake 24B）＋P2P 9 fixtures（0xD1 tag 自洽）'
-          '＋兩端 selftest/MD 同源引用（r179）')
+          '10. golden 向量契約：TCP 9+9（handshake 24B）＋P2P 9 fixtures（0xD1 tag 自洽＋'
+          'fuzz meta n=300/摘要 64hex/lens·pns 表）＋兩端 selftest/MD 同源引用（r179/r180）')
 
     print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)

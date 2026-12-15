@@ -3,7 +3,7 @@
 // the Python selftest asserts the same file, pinning both implementations to identical
 // wire bytes (cross-language divergence = battery failure).
 // Run: node --experimental-strip-types server/src/selftest.ts
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Endpoint, makeHandshakePayload, keysFromHandshake, SKEY_XOR, CKEY_XOR } from './src/codec/coder.ts';
 import { InnerComposer, innerDecompose } from './src/codec/inner.ts';
@@ -106,7 +106,8 @@ function main(): void {
   // the Python selftest asserts the same file via the §6 inline formula.
   {
     const pg = JSON.parse(readFileSync(new URL('../reference/p2p_golden.json', import.meta.url), 'utf8')) as
-      { fixtures: { name: string; packet_num: number; payload_hex: string; inner_hex: string; dgram_hex: string }[] };
+      { meta: { fuzz_n: number; fuzz_seed: number; fuzz_lens: number[]; fuzz_pns: number[]; fuzz_inner_sha256: string };
+        fixtures: { name: string; packet_num: number; payload_hex: string; inner_hex: string; dgram_hex: string }[] };
     if (pg.fixtures.length !== 9) assert(false, `p2p golden fixture count ${pg.fixtures.length}`);
     for (const f of pg.fixtures) {
       const payload = hexToBytes(f.payload_hex);
@@ -119,6 +120,29 @@ function main(): void {
       assert(d !== null && d.packetNum === f.packet_num && eq(d.payload, payload), `p2p golden #${f.name} decompose`);
     }
     console.log('p2p/inner golden (9 fixtures, byte-exact vs Python recording): OK');
+
+    // r180 seeded fuzz: identical LCG stream in both languages — sha256 over the
+    // concatenated inner bytes pins production-code equivalence beyond fixed fixtures.
+    let fx = pg.meta.fuzz_seed | 0;
+    const lcg = (): number => { fx = (Math.imul(fx, 1103515245) + 12345) & 0x7FFFFFFF; return fx; };
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < pg.meta.fuzz_n; i++) {
+      const li = lcg() % 10;
+      const pn = pg.meta.fuzz_pns[lcg() % 9];
+      const ln = pg.meta.fuzz_lens[li];
+      const payload = new Uint8Array(ln);
+      for (let j = 0; j < ln; j++) payload[j] = lcg() & 0xFF;
+      const c = new InnerComposer(pn);
+      c.putBlob(payload);
+      const inner = c.seal();
+      const d = innerDecompose(inner);
+      assert(d !== null && d.packetNum === pn && d.payload.length === ln, `p2p fuzz #${i} decompose`);
+      chunks.push(inner);
+    }
+    const h = createHash('sha256');
+    for (const ch of chunks) h.update(ch);
+    assert(h.digest('hex') === pg.meta.fuzz_inner_sha256, 'p2p fuzz digest (cross-language LCG stream)');
+    console.log(`p2p/inner seeded fuzz (${pg.meta.fuzz_n}, sha256 digest): OK`);
   }
 
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }

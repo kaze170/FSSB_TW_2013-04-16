@@ -122,7 +122,9 @@ def main():
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        assert wait_port(PORT), 'server up'
+        # r180: spawn wait 15s→45s（r179b 實證——沙盒重置後冷 FS 首輪 >15s 未 bind 暫態；
+        # 對齊 restart/fuzz/chaos 類 45s 檔）
+        assert wait_port(PORT, timeout=45), 'server up'
         check(GRACE_MS < 5000, f'short grace {GRACE_MS}ms (env override)')
 
         # room setup: A creates (mode=4), B joins, ready, match start
