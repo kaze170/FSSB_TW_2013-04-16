@@ -66,6 +66,19 @@ def main():
         op,pl,ok=d1.decode(bytes.fromhex(v['wire_hex']))
         assert ok and op==v['op'] and pl.hex()==v['payload_hex'], f'golden c2s decode op={v["op"]}'
     print('golden vectors (18 wires byte-exact) + §3.2 doc-formula key schedule: OK')
+    # r179 P2P/inner golden (p2p_golden.json): §6 5-byte header + 0xD1 tag cross-language pin
+    pg=_json.load(open(os.path.join(os.path.dirname(__file__),'p2p_golden.json')))
+    assert len(pg['fixtures'])==9
+    for f in pg['fixtures']:
+        pl=bytes.fromhex(f['payload_hex'])
+        body=f['packet_num'].to_bytes(2,'little')+len(pl).to_bytes(2,'little')+pl
+        inner=bytes([sum(body)&0xFF])+body
+        assert inner.hex()==f['inner_hex'], f'p2p golden #{f["name"]} inner'
+        assert (b'\xD1'+inner).hex()==f['dgram_hex'], f'p2p golden #{f["name"]} dgram'
+        assert inner[0]==(sum(inner[1:])&0xFF), f'p2p golden #{f["name"]} checksum'
+        pn=inner[1]|(inner[2]<<8); ln=inner[3]|(inner[4]<<8)
+        assert pn==f['packet_num'] and ln==len(pl), f'p2p golden #{f["name"]} header parse'
+    print('p2p/inner golden (9 fixtures, §6 formula + 0xD1 tag): OK')
     print('ALL SELF-TESTS PASSED')
 if __name__=='__main__':
     main()

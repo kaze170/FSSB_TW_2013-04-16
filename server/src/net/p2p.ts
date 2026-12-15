@@ -264,8 +264,8 @@ function composeInner(op: number, payload: Uint8Array): Uint8Array {
   return c.seal();
 }
 
-/** ENet app-data tag：送出方向皆前置 0xD1（§10.1 sub_C6FB40） */
-function tagged(inner: Uint8Array): Uint8Array {
+/** ENet app-data tag：送出方向皆前置 0xD1（§10.1 sub_C6FB40）；r179 export＝P2P golden 斷言用 */
+export function tagged(inner: Uint8Array): Uint8Array {
   const out = new Uint8Array(inner.length + 1);
   out[0] = 0xd1;
   out.set(inner, 1);

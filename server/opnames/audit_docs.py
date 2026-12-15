@@ -18,6 +18,9 @@ Checks (exit 1 on any FAIL):
   8. OPERATIONS.md env table == config.ts env() calls (r116; single source).
   9. db/schema.sql table set == contract (15 seed + 4 upgrade) AND store.ts
      IF-NOT-EXISTS DDL mirrors the upgrade set (r176; v3->v6 chronology).
+  10. Golden vector contract: reference/codec_golden.json (TCP 9+9 wires + 24B
+      handshake) AND reference/p2p_golden.json (9 fixtures, 0xD1 tag self-consistent)
+      both exist, parse, and are referenced by both selftests + the MD (r179).
 """
 import json
 import os
@@ -162,6 +165,25 @@ def main():
           and sch_up == expected_up and st_up == expected_up,
           f'9. schema.sql {len(set(sch_all))} 表（seed {len(expected_seed)}＋升級 {len(expected_up)}）'
           f'== 契約集合且 store.ts 升級 DDL 鏡像一致（v6 版序；r176）')
+
+    # ── 10. golden 向量契約（r179；TCP codec_golden.json＋P2P p2p_golden.json）──
+    ref = os.path.join(REPO, 'reference')
+    gold_tcp = json.load(open(os.path.join(ref, 'codec_golden.json'), encoding='utf-8'))
+    gold_p2p = json.load(open(os.path.join(ref, 'p2p_golden.json'), encoding='utf-8'))
+    tcp_ok = (len(gold_tcp.get('c2s', [])) == 9 and len(gold_tcp.get('s2c', [])) == 9
+              and all({'op', 'len', 'payload_hex', 'wire_hex'} <= set(v) for v in gold_tcp['c2s'] + gold_tcp['s2c'])
+              and len(gold_tcp.get('handshake_1497_hex', '')) == 48)
+    p2p_ok = (len(gold_p2p.get('fixtures', [])) == 9
+              and all({'packet_num', 'payload_hex', 'inner_hex', 'dgram_hex'} <= set(f) for f in gold_p2p['fixtures'])
+              and all(f['dgram_hex'][:2] == 'd1' and f['dgram_hex'][2:] == f['inner_hex']
+                      for f in gold_p2p['fixtures']))
+    self_ts = open(os.path.join(REPO, 'server', 'selftest.ts'), encoding='utf-8').read()
+    self_py = open(os.path.join(ref, 'codec_selftest.py'), encoding='utf-8').read()
+    refs_ok = all(n in self_ts and n in self_py for n in ('codec_golden.json', 'p2p_golden.json')) \
+        and 'codec_golden.json' in md and 'p2p_golden.json' in md
+    check(tcp_ok and p2p_ok and refs_ok,
+          '10. golden 向量契約：TCP 9+9（handshake 24B）＋P2P 9 fixtures（0xD1 tag 自洽）'
+          '＋兩端 selftest/MD 同源引用（r179）')
 
     print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)

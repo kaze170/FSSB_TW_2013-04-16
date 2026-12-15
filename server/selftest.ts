@@ -6,6 +6,8 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Endpoint, makeHandshakePayload, keysFromHandshake, SKEY_XOR, CKEY_XOR } from './src/codec/coder.ts';
+import { InnerComposer, innerDecompose } from './src/codec/inner.ts';
+import { tagged } from './src/net/p2p.ts';
 
 let failures = 0;
 function assert(cond: unknown, msg: string): void {
@@ -98,6 +100,25 @@ function main(): void {
       assert(eq(w, hexToBytes(v.wire_hex)), `golden s2c #${i} op=${v.op} len=${v.len} (TS bytes == recorded bytes)`);
     });
     console.log('golden vectors (18 wires, byte-exact vs Python recording): OK');
+  }
+
+  // r179 P2P/inner golden vectors (p2p_golden.json): §6 header + 0xD1 tag byte-exact pin —
+  // the Python selftest asserts the same file via the §6 inline formula.
+  {
+    const pg = JSON.parse(readFileSync(new URL('../reference/p2p_golden.json', import.meta.url), 'utf8')) as
+      { fixtures: { name: string; packet_num: number; payload_hex: string; inner_hex: string; dgram_hex: string }[] };
+    if (pg.fixtures.length !== 9) assert(false, `p2p golden fixture count ${pg.fixtures.length}`);
+    for (const f of pg.fixtures) {
+      const payload = hexToBytes(f.payload_hex);
+      const c = new InnerComposer(f.packet_num);
+      c.putBlob(payload);
+      const inner = c.seal();
+      assert(eq(inner, hexToBytes(f.inner_hex)), `p2p golden #${f.name} inner (TS bytes == recorded bytes)`);
+      assert(eq(tagged(inner), hexToBytes(f.dgram_hex)), `p2p golden #${f.name} dgram`);
+      const d = innerDecompose(inner);
+      assert(d !== null && d.packetNum === f.packet_num && eq(d.payload, payload), `p2p golden #${f.name} decompose`);
+    }
+    console.log('p2p/inner golden (9 fixtures, byte-exact vs Python recording): OK');
   }
 
   if (failures) { console.log(`${failures} FAILURES`); process.exit(1); }

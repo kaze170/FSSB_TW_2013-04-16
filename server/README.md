@@ -98,7 +98,7 @@ npm run soak                     # 四十五場次 soak 串跑（frag/aux/longli
 npm run bench                    # 效能基準 bench（r97；~10s 四段全綠）
 **測試埠分配表**：見 **`OPERATIONS.md` §4**（r116 起單一來源在此；本表原 r114 內文已移併）。
 
-npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 9 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋codec-selftest（Python 參照編解碼器自檢，r169 入電池）＋自管 soak x42（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun/promote/promote:bun/lobbycast/lobbycast:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段暫態 retries=1）
+npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 分——bootstrap 自癒＋typecheck＋smoke node/bun＋audit 10 檢查＋bench＋replay node/bun＋fsdissect 53 斷言＋codec-selftest（Python 參照編解碼器自檢，r169 入電池）＋自管 soak x42（observer/ghost/concurrency/memory/fuzz/scale/restart/config/p2p-deep/mixed/chaos/bun/frag/frag:bun/aux/aux:bun/longlife/longlife:bun/room/room:bun/ghostchurn/ghostchurn:bun/match/match:bun/auth/auth:bun/p2pobs/p2pobs:bun/social/social:bun/replay/replay:bun/hsweep/hsweep:bun/chat/chat:bun/tournament/tournament:bun/promote/promote:bun/lobbycast/lobbycast:bun）＋served_block live node/bun x2＋alive/p2p/kick；bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段暫態 retries=1）
 ```
 
 涵蓋：登入→大廳 entry→房間 create/join/switch→聊天→準備/換隊/踢人/邀請→比賽流
@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r178）
+## 狀態（r179）
 
 ### 現況總覽
 
@@ -128,10 +128,10 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   出站寫緩衝閘 1MB（r165）；TCP 速率閘 2000/s（r117）；DB cap 全數有界（sessions 500／
   ring 100／match 50／mail 255）。
 - **驗證**：verify **58 階段**一鍵總閘 ALL GREEN 慣例（~38min 零 retries——bootstrap 自癒＋
-  typecheck＋smoke node/bun＋audit 9 檢查＋bench 6 閘＋replay node/bun＋fsdissect 53 斷言＋
+  typecheck＋smoke node/bun＋audit 10 檢查＋bench 6 閘＋replay node/bun＋fsdissect 53 斷言＋
   codec-selftest＋自管 soak ×42＋live ×2 node/bun＋alive/p2p/kick；暫態段 retries=1）＋
   e2e-live 264 checks 冪等 ×2＋四十五場次 soak＋endurance 10min standalone 閘＋
-  `opnames/audit_docs.py` 9 檢查＋TOC 15/15 程式驗證。
+  `opnames/audit_docs.py` 10 檢查＋TOC 15/15 程式驗證。
 
 ### 史略（逐輪全錄＝MD §14 rows 1..220；此處為時代摘要）
 
@@ -204,7 +204,10 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   零 retries＋e2e 264 ×2；
   r178 終盤四維全掃描再認證（零 src 變更——埠矩陣 51 埠零實漂移／未知 marker 零孤兒／
   魔數增量全歸檔／coverage 零單層／TODO·as-any 真零／§15 現況核／計數四方齊）＋
-  verify 58 ALL GREEN **2274.9s＝37.9min** 零 retries＋e2e 264 ×2。
+  verify 58 ALL GREEN **2274.9s＝37.9min** 零 retries＋e2e 264 ×2；
+  r179 **P2P/內層黃金向量跨語言釘死**（`reference/p2p_golden.json` 9 fixtures——TS
+  production 函數 InnerComposer/tagged/innerDecompose 三路 byte-exact＝TCP＋P2P 雙面錨）
+  ＋audit **check 10** golden 契約守衛（9→10 檢查）＋§14 時代索引尾段 221–225 補段。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義

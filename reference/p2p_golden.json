@@ -1,0 +1,74 @@
+{
+ "meta": {
+  "desc": "P2P/inner-layer golden vectors \u2014 \u00a76 CPacketComposer 5-byte header + 0xD1 ENet app-data tag (r179)",
+  "format": "[0xD1][checksum u8][packetNum u16 LE][len u16 LE][payload]; checksum = sum(bytes[1..4+len]) & 0xFF (Seal sub_C6F4C0 / Decompose sub_C6EF10)",
+  "fixtures": 9,
+  "note": "fixtures independent \u2014 no sequence state (unlike TCP codec_golden.json ORDER-SENSITIVE); boundary-8b-ff exercises checksum wrap (body sum 0x9FE (FF FF 08 00 + 8xFF) -> 0xFE) + packetNum u16 max",
+  "recording": "Python \u00a76 inline formula (this generator) == authoritative; TS selftest asserts byte-exact via InnerComposer/tagged/innerDecompose"
+ },
+ "fixtures": [
+  {
+   "name": "alive-8b",
+   "packet_num": 20005,
+   "payload_hex": "0100000002000000",
+   "inner_hex": "7e254e08000100000002000000",
+   "dgram_hex": "d17e254e08000100000002000000"
+  },
+  {
+   "name": "relay-2b",
+   "packet_num": 6610,
+   "payload_hex": "0001",
+   "inner_hex": "eed21902000001",
+   "dgram_hex": "d1eed21902000001"
+  },
+  {
+   "name": "resend-0b",
+   "packet_num": 6612,
+   "payload_hex": "",
+   "inner_hex": "edd4190000",
+   "dgram_hex": "d1edd4190000"
+  },
+  {
+   "name": "ack-1b",
+   "packet_num": 1244,
+   "payload_hex": "ff",
+   "inner_hex": "e0dc040100ff",
+   "dgram_hex": "d1e0dc040100ff"
+  },
+  {
+   "name": "fb-reset-16b",
+   "packet_num": 6702,
+   "payload_hex": "cbd8e5f2ff0c192633404d5a6774818e",
+   "inner_hex": "202e1a1000cbd8e5f2ff0c192633404d5a6774818e",
+   "dgram_hex": "d1202e1a1000cbd8e5f2ff0c192633404d5a6774818e"
+  },
+  {
+   "name": "fb-gate-9b",
+   "packet_num": 6703,
+   "payload_hex": "9ba8b5c2cfdce9f603",
+   "inner_hex": "992f1a09009ba8b5c2cfdce9f603",
+   "dgram_hex": "d1992f1a09009ba8b5c2cfdce9f603"
+  },
+  {
+   "name": "fb-leave-4b",
+   "packet_num": 6705,
+   "payload_hex": "798693a0",
+   "inner_hex": "81311a0400798693a0",
+   "dgram_hex": "d181311a0400798693a0"
+  },
+  {
+   "name": "bulk-333b",
+   "packet_num": 5014,
+   "payload_hex": "798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9aa7b4c1cedbe8f5020f1c293643505d6a7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cddae7f4010e1b2835424f5c697683909daab7c4d1deebf805121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98a5b2bfccd9e6f3000d1a2734414e5b6875828f9ca9b6c3d0ddeaf704111e2b3845525f6c798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855",
+   "inner_hex": "7296134d01798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9aa7b4c1cedbe8f5020f1c293643505d6a7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cddae7f4010e1b2835424f5c697683909daab7c4d1deebf805121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98a5b2bfccd9e6f3000d1a2734414e5b6875828f9ca9b6c3d0ddeaf704111e2b3845525f6c798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855",
+   "dgram_hex": "d17296134d01798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9aa7b4c1cedbe8f5020f1c293643505d6a7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cddae7f4010e1b2835424f5c697683909daab7c4d1deebf805121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98a5b2bfccd9e6f3000d1a2734414e5b6875828f9ca9b6c3d0ddeaf704111e2b3845525f6c798693a0adbac7d4e1eefb0815222f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855"
+  },
+  {
+   "name": "boundary-8b-ff",
+   "packet_num": 65535,
+   "payload_hex": "ffffffffffffffff",
+   "inner_hex": "feffff0800ffffffffffffffff",
+   "dgram_hex": "d1feffff0800ffffffffffffffff"
+  }
+ ]
+}
