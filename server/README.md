@@ -223,7 +223,10 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   兩面齊；fsdissect 67 斷言）＋verify 58 ALL GREEN **2372.5s＝39.5min** 零 retries＋
   e2e 264 ×2；
   r184 終盤六批次再認證（零 src 變更——埠/未知/魔數/coverage/TODO/計數四方全綠，
-  golden 錨四件核銷：TCP 18＋P2P 9＋seeded 700＋三角 14）＋§14 時代索引八段全。
+  golden 錨四件核銷：TCP 18＋P2P 9＋seeded 700＋三角 14）＋§14 時代索引八段全；
+  **soak-frag 三層防暫態硬化（電池實證）**——login 20s/10s＋free_wait 探測訂正（無
+  REUSEADDR 同約束＋75s＝TIME_WAIT 撞窗真機制）＋F2 訂正「恰一 loser」協議不變量
+  （r125 嚴格序＝時序巧合）＋verify 58 ALL GREEN **2423.5s＝40.4min** 零 retries＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義

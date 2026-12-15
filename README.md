@@ -59,9 +59,10 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   r181 fsdissect×黃金向量三角驗證（RE 解剖器三方 wire 互證·60 斷言）＋observer 45s／
   r182 TCP 加密面 seeded 跨語言模糊恆等錨（400 步交錯流同 sha256）／
   r183 fsdissect 三角驗證延伸至 P2P 面（三方互證兩面齊·67 斷言）／
-  r184 終盤六批次再認證（六維全綠·零 src 變更）＋§14 時代索引八段全。
+  r184 終盤六批次再認證（六維全綠·零 src 變更）＋§14 時代索引八段全＋soak-frag 三層
+  防暫態硬化（free_wait 探測訂正＋F2「恰一 loser」不變量）。
   verify 58 ALL GREEN
-  2372.5s＝39.5min 零 retries（r183 終審電池）＋e2e 264 checks fresh node ×2 全綠。
+  2423.5s＝40.4min 零 retries（r184 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks
   fresh node ×2 全綠。
 - **Server 2.0 進度**：P0 全數收案（r71 骨架＋r74 log 分級）；P1-6～11 全數收案

@@ -138,7 +138,7 @@ ALIVE 踢除 120s；`store.ts`：`MATCH_CAP` 50（match_results 保留最新、�
 | 耐久 | `npm run soak:endurance` | 10min | 600s 背靠背（時間維度；standalone 不入 verify）——**最後輪檢 r153：E1-E7 全綠 101 cycles·RSS +0.9MB·db 156KB** |
 | 一鍵總閘 | `npm run verify` | ~37min | 58 階段全電池（served_block 自動起停 server；fsdissect＋codec-selftest（r169 Python 參照自檢入電池）；bench/bun/fuzz/restart/config/chaos/frag/aux/longlife/room/ghostchurn/match/auth/p2pobs/social/replay/hsweep/chat/tournament/promote/lobbycast 段 retries=1——r163 補 bench：r122 起即 retries=1）。**執行環境慣例＝bash 直跑/nohup**（r136 實錄：特定代跑環境下 smoke 觀戰清理斷言假陽——`npm run smoke` 直跑與 bash 內 verify 全綠） |
 
-暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s——**r180 起 soak-ghost spawn 45s、r181 起 soak-observer 主+觀察兩埠 45s**（r179b 冷啟暫態教訓——wait_port 早返回＝常態零成本）／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——TIME_WAIT 期
+暫態對策（內建）：`wait_port` 15-45s 依段別（早期自管段 15s——**r180 起 soak-ghost spawn 45s、r181 起 soak-observer 主+觀察兩埠 45s**（r179b 冷啟暫態教訓——wait_port 早返回＝常態零成本）／config 25s／restart/fuzz/bench/chaos/bun/frag 45s——r121/r122 對齊；r128 盤點勘誤；**r184 起 soak-frag login handshake 20s＋read_login 10s**——D3 160KB blast 後 server echo 積壓 churn 期新 login 需餘裕，逾時僅慢時生效）／spawn 前 SO_REUSEADDR 埠 free 探測（r114——**r184 訂正：探測 bind 不得設 REUSEADDR**——須與 node 真 bind 同約束，否則 TIME_WAIT 期探測誤報 free；frag free_wait 75s 蓋滿 60s 窗
 node 無 REUSEADDR 會 EADDRINUSE crash）／verify retries=1。單段 FAIL 先重跑該段再追因。
 
 ## 9. 疑難排解

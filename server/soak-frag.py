@@ -25,7 +25,8 @@ Phases:
   F  duplicate-login race：
      F1 既有 X('fragDup') → 新 Y 同帳 → X 收 1004[−18] 後 EOF（50ms 延遲關閉）、Y rc0
      F2 近同 tick：P、Q 相繼 <1ms 同帳 'fragRace' → 恰一 loser [1004(0),1004(−18)]+EOF、
-        另一方 rc0（node 嚴格釘先送者＝舊被踢；bun 同 poll 週期派發序為運行時自由度）
+        另一方 rc0（r184 訂正：node/bun 同釘『恰一 loser』不變量——同 poll 週期派發序
+        為運行時自由度；r125 node「嚴格先送者」probe 16/16 係時序巧合非協議語義）
   G  多連線輪轉滴送：3 socket 輪流 1B 交錯 → 3 login 全 rc0（per-session framer 隔離）
   R  ring boundary：加密帧 body 40000B（> ring 32767）一次 sendall → 連線遭 destroy
      （EOF）；server 存活＋fresh login
@@ -97,7 +98,9 @@ def cert_for(name):
 
 class Client:
     def __init__(self, port=PORT):
-        self.sock = socket.create_connection(('127.0.0.1', port), timeout=5)
+        # r184: 5s→20s——D3 160KB blast 後 server echo 積壓 churn 期間新 login 握手在
+        # 冷/慢沙盒可逾 5s（r183 綠→r184 連兩輪 E 階段 TimeoutError 實證）；逾時僅慢時生效
+        self.sock = socket.create_connection(('127.0.0.1', port), timeout=20)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf = b''
         self.cli = None
@@ -202,7 +205,7 @@ def read_until(c, pred, timeout=3.0, slice_t=0.15):
     return got
 
 
-def read_login(c, timeout=3.0):
+def read_login(c, timeout=10.0):   # r184: 3.0→10.0（同 handshake 20s 硬化——慢沙盒餘裕）
     fl = read_until(c, lambda g: ops(no_alive(g))[-2:] == [1004, 1497], timeout)
     return no_alive(fl)
 
@@ -234,14 +237,17 @@ def login_codes(frames):
 
 
 
-def free_wait(port, timeout=30):
+def free_wait(port, timeout=75):
     # r114 慣例（soak-config）：等 TCP 埠真正可 bind——前段客端 ephemeral 埠隨機撞上
     # 本 soak 埠且處於 60s TIME_WAIT 時，node 無 SO_REUSEADDR 的 bind 會 EADDRINUSE
-    # （r136 verify 實錄：frag:bun 數十連線之一撞 52660）。SO_REUSEADDR 探測。
+    # （r136 verify 實錄：frag:bun 數十連線之一撞 52660）。
+    # r184 訂正：探測 bind **不得**設 SO_REUSEADDR——REUSEADDR 探測會略過 TIME_WAIT
+    # 說「free」，而 node 真 bind（無 REUSEADDR）照樣 EADDRINUSE（r184 verify 實錄：
+    # H2 SIGTERM 主動斷 ~16 連線→server 側 TIME_WAIT 60s→兩輪 spawn 全撞窗）。
+    # 探測須與真 bind 同約束；timeout 30→75s 蓋滿 TIME_WAIT 窗。慢時才等＝常態零成本。
     end = time.time() + timeout
     while time.time() < end:
         s = socket.socket()
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(('0.0.0.0', port))
             s.close()
@@ -256,9 +262,15 @@ def spawn():
     free_wait(PORT)
     free_wait(PORT + 2)
     log = open(LOG, 'ab')
-    return subprocess.Popen([RUNTIME, 'src/index.ts'], cwd=HERE,
+    proc = subprocess.Popen([RUNTIME, 'src/index.ts'], cwd=HERE,
                             env={**os.environ, 'PORT': str(PORT), 'DB_PATH': DB},
                             stdout=log, stderr=subprocess.STDOUT)
+    # r184: spawn 後存活守衛——若 proc 秒死（EADDRINUSE exit(1)）立刻爆清晰訊息，
+    # 避免客端連到殘留聽者產生詭異失敗（r184 verify 實錄：got [10]/Connection refused）
+    time.sleep(1.0)
+    assert proc.poll() is None, \
+        f'frag spawn: server died instantly (rc={proc.poll()}) — port {PORT} taken mid-window; see {LOG}'
+    return proc
 
 
 def wait_up(proc, timeout=45):
@@ -434,10 +446,10 @@ def main():
         Y.close()
         time.sleep(0.3)
         # F2: 近同 tick（<1ms 相繼）——dup-login「恰一 loser」協議不變量。
-        #   node：data 事件按到達序派發 → 先送者＝舊被踢（嚴格釘，probe 16/16）。
-        #   bun：雙 socket 同一 poll 週期 readable 時派發順序為運行時自由度
-        #     （r126 probe 實證：gap=0 跨 run 可反轉；≥2ms 16/16 復原正確序）
-        #     → 僅釘不變量：恰一方 [0,-18]+EOF、另一方 [0] 存活。
+        #   r184 訂正：雙 socket 同一 poll 週期 readable 時派發順序＝**運行時自由度**
+        #   （r125 node probe 16/16「先送者＝舊被踢」係時序巧合非協議語義——本輪慢沙盒
+        #   實證 node gap=0 跨 run 可反轉，同 bun r126 早證）→ node/bun 同釘不變量：
+        #   恰一方 [0,-18]+EOF、另一方 [0] 存活（順序確定案已由 F1 嚴格釘）。
         P = Client(); P.handshake()
         Q = Client(); Q.handshake()
         P.send(1031, cert_for('fragRace'))
@@ -452,14 +464,10 @@ def main():
         p_lose = p_codes == [0, -18] and P.eof
         q_lose = q_codes == [0, -18] and Q.eof
         info = (f'P={p_codes}{"EOF" if P.eof else ""} Q={q_codes}{"EOF" if Q.eof else ""}')
-        if RUNTIME == 'node':
-            check(p_lose and q_codes == [0] and not Q.eof,
-                  f'F2. 近同 tick dup-login（node 嚴格：先送者＝舊被踢）{info}')
-        else:
-            check((p_lose and q_codes == [0] and not Q.eof)
-                  or (q_lose and p_codes == [0] and not P.eof),
-                  f'F2. 近同 tick dup-login（恰一 loser 不變量；bun 同 poll 週期'
-                  f'派發序為運行時自由度）{info}')
+        check((p_lose and q_codes == [0] and not Q.eof)
+              or (q_lose and p_codes == [0] and not P.eof),
+              f'F2. 近同 tick dup-login（恰一 loser 不變量；同 poll 週期派發序'
+              f'為運行時自由度——r184 node 實證反轉）{info}')
         P.close(); Q.close()
         time.sleep(0.3)
 
