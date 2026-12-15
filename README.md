@@ -55,7 +55,7 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   r177 握手/加解密專軸（黃金向量跨語言釘死 codec_golden.json＋§3.2 公式三錨）／
   r178 終盤四維全掃描再認證（埠矩陣/未知/魔數/coverage 全綠·零 src 變更）／
   r179 P2P/內層黃金向量跨語言釘死（p2p_golden.json 9 fixtures＋audit check 10）。verify 58 ALL GREEN
-  2274.9s＝37.9min 零 retries（r178 終審電池）＋e2e 264 checks fresh node ×2 全綠。
+  2290.8s＝38.2min 零 retries（r179 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks
   fresh node ×2 全綠。
 - **Server 2.0 進度**：P0 全數收案（r71 骨架＋r74 log 分級）；P1-6～11 全數收案

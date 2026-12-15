@@ -207,7 +207,9 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   verify 58 ALL GREEN **2274.9s＝37.9min** 零 retries＋e2e 264 ×2；
   r179 **P2P/內層黃金向量跨語言釘死**（`reference/p2p_golden.json` 9 fixtures——TS
   production 函數 InnerComposer/tagged/innerDecompose 三路 byte-exact＝TCP＋P2P 雙面錨）
-  ＋audit **check 10** golden 契約守衛（9→10 檢查）＋§14 時代索引尾段 221–225 補段。
+  ＋audit **check 10** golden 契約守衛（9→10 檢查）＋§14 時代索引尾段 221–225 補段＋
+  verify 58 ALL GREEN **2290.8s＝38.2min** 零 retries（首輪 soak-ghost 重置冷啟暫態，
+  重跑即綠）＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義
