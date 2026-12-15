@@ -399,5 +399,30 @@ for gdir, entries in (('C2S', gold['c2s']), ('S2C', gold['s2c'])):
     check(all(f['payload'].hex() == v['payload_hex'] for f, v in zip(gf, entries)),
           f'golden {gdir} decrypted payloads == recorded payload_hex ({len(entries)})')
 
+# ── 5. r183 golden triangulation on the P2P face: the RE dissector decodes p2p_golden.json ──
+# Same three-way story as §4 above, now for [0xD1][§6 inner] datagrams: TS production
+# (InnerComposer/tagged) ↔ Python §6 formula ↔ RE dissector (dissect_p2p) all agree.
+pg2 = json.load(open(os.path.join(HERE, 'p2p_golden.json')))
+pdat = [(2.0 + i / 1000, '10.0.0.1', 7000 + i, '10.0.0.2', 7000,
+         bytes.fromhex(f['dgram_hex'])) for i, f in enumerate(pg2['fixtures'])]
+prec = fsdissect.dissect_p2p(pdat)
+check(all(r['kind'] == 'P2P' for r in prec),
+      'p2p golden: all 9 datagrams tagged 0xD1/P2P by the RE dissector')
+check([r['op'] for r in prec] == [f['packet_num'] for f in pg2['fixtures']],
+      'p2p golden op sequence (9)')
+check(all(r['ok'] for r in prec), 'p2p golden checksums ok (RE dissector path)')
+check(all(r['payload'].hex() == f['payload_hex'] for r, f in zip(prec, pg2['fixtures'])),
+      'p2p golden payloads == recorded payload_hex (9)')
+check(prec[0]['fields'] == {'counter': 1, 'peerVal': 2},
+      f"p2p golden ALIVE 20005 field decode (got {prec[0].get('fields')})")
+psum = fsdissect.p2p_summary(prec)
+check(psum['datagrams'] == 9 and psum['badChecksum'] == 0,
+      f'p2p golden summary: 9 datagrams, 0 bad checksum ({psum})')
+bad_dg = bytearray(bytes.fromhex(pg2['fixtures'][0]['dgram_hex']))
+bad_dg[-1] ^= 0xFF
+brec = fsdissect.dissect_p2p([(3.0, 'a', 1, 'b', 2, bytes(bad_dg))])
+check(brec[0]['ok'] is False and fsdissect.p2p_summary(brec)['badChecksum'] == 1,
+      'p2p golden: corrupted checksum detected (adversarial)')
+
 print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
 sys.exit(1 if failures else 0)
