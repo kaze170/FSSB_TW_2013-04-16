@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r185）
+## 現況（r186）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP 發送的 35 個 S→C opcode 全數有
@@ -45,7 +45,7 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
 - **測試板**：`npm run verify` 一鍵總閘 **58 階段** ALL GREEN 慣例（~38min 零 retries——
   typecheck＋smoke node/bun＋audit 8＋bench 6 閘＋replay＋fsdissect＋codec-selftest＋
   自管 soak ×42＋live ×2 node/bun＋alive/p2p/kick）＋e2e-live 264 checks 冪等 ×2＋
-  四十五場次 soak＋endurance 10min standalone＋audit_docs 10 檢查＋TOC 15/15 程式驗證。
+  四十五場次 soak＋endurance 10min standalone＋audit_docs 11 檢查＋TOC 15/15 程式驗證。
 - **史略**：r1–r36 wire 逆向＋MVP 骨架；r37–r70 分派器全量＋語義深挖；r71–r100 Server 2.0
   （持久化/寫操作/防作弊/回放器）；r101–r130 驗證電池與運維體系；r131–r166 深度強化＋
   遏制面（含真 bug #9 ring 溢位修復）；r167–r173 未知面/codec 帳面/電池覆蓋/三運輸面收斂
@@ -61,7 +61,8 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   r183 fsdissect 三角驗證延伸至 P2P 面（三方互證兩面齊·67 斷言）／
   r184 終盤六批次再認證（六維全綠·零 src 變更）＋§14 時代索引八段全＋soak-frag 三層
   防暫態硬化（free_wait 探測訂正＋F2「恰一 loser」不變量）／
-  r185 free_wait 探測訂正全域統一（26 支 soak 腳本）＋mixed 並行連線重試化。
+  r185 free_wait 探測訂正全域統一（26 支 soak 腳本）＋mixed 並行連線重試化／
+  r186 命名權威單源修復（opreg 補齊 74 op）＋audit check 11 覆蓋契約。
   verify 58 ALL GREEN
   2744.3s＝45.7min 零 retries（r185 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks

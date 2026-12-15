@@ -21,6 +21,9 @@ Checks (exit 1 on any FAIL):
   10. Golden vector contract: reference/codec_golden.json (TCP 9+9 wires + 24B
       handshake) AND reference/p2p_golden.json (9 fixtures, 0xD1 tag self-consistent)
       both exist, parse, and are referenced by both selftests + the MD (r179).
+  11. Naming coverage contract (r186): every appendix-C authority op (curated.CUR)
+      exists in the fsdissect naming registry opreg.json (+ the eight 6741-subkind
+      rows 0-7) — tool naming registry must never drift behind the authority again.
 """
 import json
 import os
@@ -191,6 +194,18 @@ def main():
     check(tcp_ok and p2p_ok and refs_ok,
           '10. golden 向量契約：TCP 9+9（handshake 24B）＋P2P 9 fixtures（0xD1 tag 自洽＋'
           'fuzz meta n=300/摘要 64hex/lens·pns 表）＋兩端 selftest/MD 同源引用（r179/r180）')
+
+    # ── 11. 命名覆蓋契約（r186）：附錄 C 權威全集 ⊆ fsdissect opreg 命名源 ──
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import curated
+    cur_ops = set(curated.CUR.keys())
+    opreg = json.load(open(os.path.join(HERE, 'opreg.json'), encoding='utf-8'))
+    reg_ops = {r[0] for r in opreg['rows']}
+    subkinds = set(range(8))
+    check(cur_ops <= reg_ops and subkinds <= reg_ops
+          and len(reg_ops) == len(cur_ops) + 8,
+          f'11. 命名覆蓋契約：附錄 C 權威 {len(cur_ops)} op 全數在 fsdissect opreg'
+          f'（+6741 subkind 0-7 行＝{len(reg_ops)} unique；r186 補齊 74 op 後恆等守衛）')
 
     print('AUDIT DONE' if failures == 0 else f'{failures} FAIL')
     sys.exit(1 if failures else 0)

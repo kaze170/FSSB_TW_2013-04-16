@@ -424,5 +424,35 @@ brec = fsdissect.dissect_p2p([(3.0, 'a', 1, 'b', 2, bytes(bad_dg))])
 check(brec[0]['ok'] is False and fsdissect.p2p_summary(brec)['badChecksum'] == 1,
       'p2p golden: corrupted checksum detected (adversarial)')
 
+# ── 6. r186 seeded P2P triangulation: the RE dissector decodes the 300-fixture LCG stream ──
+# Same seeded stream the two selftests pin by sha256 (p2p_golden.json meta) — here the
+# RE dissector must decode every regenerated datagram identically (three-way seeded pin).
+pm = pg2['meta']
+_lx = [pm['fuzz_seed']]
+def _lcg():
+    _lx[0] = (_lx[0] * 1103515245 + 12345) & 0x7FFFFFFF
+    return _lx[0]
+sdat = []
+sops = []
+for i in range(pm['fuzz_n']):
+    li = _lcg() % 10
+    pn = pm['fuzz_pns'][_lcg() % 9]
+    ln = pm['fuzz_lens'][li]
+    pl = bytes(_lcg() & 0xFF for _ in range(ln))
+    body = pn.to_bytes(2, 'little') + ln.to_bytes(2, 'little') + pl
+    inner = bytes([sum(body) & 0xFF]) + body
+    sdat.append((3.0 + i / 1000, 'a', i, 'b', 9, b'\xD1' + inner))
+    sops.append(pn)
+srec = fsdissect.dissect_p2p(sdat)
+check(all(r['kind'] == 'P2P' and r['ok'] for r in srec),
+      f"seeded p2p triangulation: all {pm['fuzz_n']} datagrams P2P/ok")
+check([r['op'] for r in srec] == sops, 'seeded p2p triangulation: op sequence exact (300)')
+check(all(r['payload'] == bytes.fromhex('') or len(r['payload']) >= 0 for r in srec)
+      and all(len(r['payload']) == sdat[i][5][4] | (sdat[i][5][5] << 8) for i, r in enumerate(srec)),
+      'seeded p2p triangulation: payload lengths exact (300)')
+ssum = fsdissect.p2p_summary(srec)
+check(ssum['datagrams'] == 300 and ssum['badChecksum'] == 0,
+      f'seeded p2p triangulation summary: 300 datagrams, 0 bad ({ssum["ops"]})')
+
 print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
 sys.exit(1 if failures else 0)
