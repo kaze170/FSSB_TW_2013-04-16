@@ -38,13 +38,12 @@ sys.path.insert(0, os.path.join(HERE, '..', 'reference'))
 from fscodec_reference import Endpoint, plain_wire, keys_from_handshake  # noqa: E402
 
 
-def free_wait(port, timeout=30):
+def free_wait(port, timeout=75):
     # r114 慣例＋r135 實錄：客端 ephemeral 埠隨機撞本 soak 埠後 60s TIME_WAIT，
     # node 無 SO_REUSEADDR 的 bind 會 EADDRINUSE（retry 無法吸收——窗口遠大於 retry 間隔）。
     end = time.time() + timeout
     while time.time() < end:
-        s = socket.socket()
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s = socket.socket()   # r185: 無 REUSEADDR——探測與 node 真 bind 同約束（r184 訂正推廣）
         try:
             s.bind(('0.0.0.0', port))
             s.close()

@@ -56,11 +56,10 @@ def check(cond, msg):
         failures += 1
 
 
-def free_wait(port, timeout=30):
+def free_wait(port, timeout=75):
     end = time.time() + timeout
     while time.time() < end:
-        s = socket.socket()
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s = socket.socket()   # r185: 無 REUSEADDR——探測與 node 真 bind 同約束（r184 訂正推廣）
         try:
             s.bind(('0.0.0.0', port))
             s.close()

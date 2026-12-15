@@ -109,7 +109,7 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
 
 **`ROADMAP.md`**＝Server 2.0 執行清單（P0 骨架/db 落檔 → P1 遊戲流真狀態 → P2 品質 → P3 實機對接；全部零 wire 變更）。
 
-## 狀態（r184）
+## 狀態（r185）
 
 ### 現況總覽
 
@@ -226,7 +226,9 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   golden 錨四件核銷：TCP 18＋P2P 9＋seeded 700＋三角 14）＋§14 時代索引八段全；
   **soak-frag 三層防暫態硬化（電池實證）**——login 20s/10s＋free_wait 探測訂正（無
   REUSEADDR 同約束＋75s＝TIME_WAIT 撞窗真機制）＋F2 訂正「恰一 loser」協議不變量
-  （r125 嚴格序＝時序巧合）＋verify 58 ALL GREEN **2423.5s＝40.4min** 零 retries＋e2e 264 ×2。
+  （r125 嚴格序＝時序巧合）＋verify 58 ALL GREEN **2423.5s＝40.4min** 零 retries＋e2e 264 ×2；
+  r185 **free_wait 探測訂正全域統一**——26 支 soak 腳本探測 bind 移除 REUSEADDR（與
+  node 真 bind 同約束）＋timeout 75s＝TIME_WAIT 說謊模式全域清零。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義

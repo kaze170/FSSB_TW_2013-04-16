@@ -31,7 +31,7 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
 
 原版 client 連入：host 指向本機 52200 即可走完 entry bundle；P2P/觀戰埠由 server 自動配置（主埠＋1/＋2）。
 
-## 現況（r184）
+## 現況（r185）
 
 - **wire 定案**：四大分派器 payload 級全量——遊戲 87 組（A.1.1）、P2P 72 op（A.4，u32v＝u32）、
   房間 ~60（A.2）、大廳 62（A.3 cmp 樹）＋登入層 7；MVP 發送的 35 個 S→C opcode 全數有
@@ -60,7 +60,8 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   r182 TCP 加密面 seeded 跨語言模糊恆等錨（400 步交錯流同 sha256）／
   r183 fsdissect 三角驗證延伸至 P2P 面（三方互證兩面齊·67 斷言）／
   r184 終盤六批次再認證（六維全綠·零 src 變更）＋§14 時代索引八段全＋soak-frag 三層
-  防暫態硬化（free_wait 探測訂正＋F2「恰一 loser」不變量）。
+  防暫態硬化（free_wait 探測訂正＋F2「恰一 loser」不變量）／
+  r185 free_wait 探測訂正全域統一（26 支 soak 腳本）。
   verify 58 ALL GREEN
   2423.5s＝40.4min 零 retries（r184 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks
