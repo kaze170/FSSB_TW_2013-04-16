@@ -454,5 +454,52 @@ ssum = fsdissect.p2p_summary(srec)
 check(ssum['datagrams'] == 300 and ssum['badChecksum'] == 0,
       f'seeded p2p triangulation summary: 300 datagrams, 0 bad ({ssum["ops"]})')
 
+# ── 7. r187 seeded TCP triangulation: the RE dissector decodes the 400-step LCG stream ──
+# Symmetric closure of the seeded triangulation matrix: replay the exact codec_golden.json
+# fuzz script (sha256-pinned by both selftests) through the RE dissector's TCP pipeline —
+# key recovery from the prepended golden 1497 + per-frame op/tag/payload over random shapes.
+tm = gold['meta']
+_tlx = [tm['fuzz_seed']]
+def _tlcg():
+    _tlx[0] = (_tlx[0] * 1103515245 + 12345) & 0x7FFFFFFF
+    return _tlx[0]
+_tc = Endpoint(tm['skey'], tm['ckey'], is_server=False); _tc.enabled = True
+_ts = Endpoint(tm['skey'], tm['ckey'], is_server=True); _ts.enabled = True
+_tpool = [[v['op'] for v in gold['c2s']], [v['op'] for v in gold['s2c']]]
+tc2s = [plain_wire(10), plain_wire(12)]
+ts2c = [bytes.fromhex(gold['handshake_1497_hex'])]
+texp = {True: [], False: []}                       # is_c2s -> [(op, payload)]
+for _i in range(tm['fuzz_n']):
+    _li = _tlcg() % 10; _d = _tlcg() % 2
+    _op = _tpool[_d][_tlcg() % 9]; _ln = tm['fuzz_lens'][_li]
+    _pl = bytes(_tlcg() & 0xFF for _ in range(_ln))
+    _enc, _dec = (_tc, _ts) if _d == 0 else (_ts, _tc)
+    _w = _enc.encode(_op, _pl)
+    _o, _p, _ok = _dec.decode(_w)
+    assert _ok and _o == _op and _p == _pl, f'seeded tcp replay step {_i}'
+    (tc2s if _d == 0 else ts2c).append(_w)
+    texp[_d == 0].append((_op, _pl))
+tpcap = os.path.join(tmp, 'seeded_tcp.pcap')
+write_pcap(tpcap, [tcp_packet(True, 3000, b''.join(tc2s), 4.000000),
+                   tcp_packet(False, 8000, b''.join(ts2c), 4.000100)])
+tlt, tpkts = fsdissect.parse_pcap(tpcap)
+tsegs = fsdissect.tcp_payloads(tlt, tpkts)
+tconns = fsdissect.pair_connections(tsegs)
+tdirs = fsdissect.conn_dirs(list(tconns.values())[0])
+tstreams = {ep: fsdissect.reassemble(seg) for ep, seg in tdirs.items()}
+tc2s_ep = next(ep for ep in tdirs if fsdissect.plain_head(tstreams[ep][0]) == (10, 0))
+ts2c_ep = next(ep for ep in tdirs if ep != tc2s_ep)
+tres2 = fsdissect.dissect_connection(tstreams[tc2s_ep], tstreams[ts2c_ep],
+                                     fsdissect.load_opreg())
+check(tres2['keys']['skey'] == tm['skey'] and tres2['keys']['ckey'] == tm['ckey'],
+      'seeded tcp triangulation: key recovery from prepended golden 1497')
+for tdir, is_c2s in (('C2S', True), ('S2C', False)):
+    tf = [f for f in tres2['frames'] if f['dir'] == tdir]
+    check([f['op'] for f in tf] == [op for op, _ in texp[is_c2s]],
+          f'seeded tcp triangulation {tdir}: op sequence exact ({len(texp[is_c2s])})')
+    check(all(f['ok'] for f in tf), f'seeded tcp triangulation {tdir}: tag checks ok (seq chain exact)')
+    check(all(f['payload'] == pl for f, (_, pl) in zip(tf, texp[is_c2s])),
+          f'seeded tcp triangulation {tdir}: decrypted payloads == replay payloads ({len(texp[is_c2s])})')
+
 print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
 sys.exit(1 if failures else 0)
