@@ -217,7 +217,8 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   解密 payload 7 斷言全綠＝三方 wire 互證；fsdissect 60 斷言）＋soak-observer spawn 45s
   均勻化＋verify 58 ALL GREEN **2268.9s＝37.8min** 零 retries＋e2e 264 ×2；
   r182 **TCP 加密面 seeded 跨語言模糊恆等錨**（codec_golden fuzz meta——400 步雙向交錯
-  LCG 重放流兩語言同 sha256 摘要·ORDER-SENSITIVE 版）＋audit check 10 TCP fuzz 守衛。
+  LCG 重放流兩語言同 sha256 摘要·ORDER-SENSITIVE 版）＋audit check 10 TCP fuzz 守衛＋
+  verify 58 ALL GREEN **2276.8s＝37.9min** 零 retries＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義
