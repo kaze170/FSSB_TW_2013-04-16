@@ -98,6 +98,28 @@ def main():
         _blob+=_inner
     assert hashlib.sha256(bytes(_blob)).hexdigest()==pg['meta']['fuzz_inner_sha256'], 'p2p fuzz digest'
     print(f'p2p/inner seeded fuzz ({pg["meta"]["fuzz_n"]}, sha256 digest): OK')
+    # r182 TCP seeded fuzz: identical LCG replay script in both languages — sha256 over
+    # the concatenated encrypted wire bytes pins encode/decode equivalence on random
+    # shapes beyond the 18 fixed vectors (ORDER-SENSITIVE DirState streams).
+    TLENS=gold['meta']['fuzz_lens']
+    TPOOL=[[v['op'] for v in gold['c2s']],[v['op'] for v in gold['s2c']]]
+    _tx=[gold['meta']['fuzz_seed']]
+    def _tlcg():
+        _tx[0]=(_tx[0]*1103515245+12345)&0x7FFFFFFF
+        return _tx[0]
+    _tc=Endpoint(sk,ck,is_server=False); _tc.enabled=True
+    _ts=Endpoint(sk,ck,is_server=True); _ts.enabled=True
+    _tblob=bytearray()
+    for _i in range(gold['meta']['fuzz_n']):
+        _li=_tlcg()%10; _d=_tlcg()%2; _op=TPOOL[_d][_tlcg()%9]; _ln=TLENS[_li]
+        _pl=bytes(_tlcg()&0xFF for _ in range(_ln))
+        _enc,_dec=(_tc,_ts) if _d==0 else (_ts,_tc)
+        _w=_enc.encode(_op,_pl)
+        _o,_p,_ok=_dec.decode(_w)
+        assert _ok and _o==_op and _p==_pl, f'tcp fuzz #{_i} decode'
+        _tblob+=_w
+    assert hashlib.sha256(bytes(_tblob)).hexdigest()==gold['meta']['fuzz_wire_sha256'], 'tcp fuzz digest'
+    print(f'tcp codec seeded fuzz ({gold["meta"]["fuzz_n"]} interleave steps, sha256 digest): OK')
     print('ALL SELF-TESTS PASSED')
 if __name__=='__main__':
     main()

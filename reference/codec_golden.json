@@ -4,7 +4,22 @@
   "r2": 1432778632,
   "skey": 1410628189,
   "ckey": 1122435130,
-  "note": "r177 golden vectors \u2014 TS/Python codec byte-exact cross-pin; sequences are ORDER-SENSITIVE (DirState advances per encode)"
+  "note": "r177 golden vectors \u2014 TS/Python codec byte-exact cross-pin; sequences are ORDER-SENSITIVE (DirState advances per encode); r182 adds a seeded LCG replay stream (fuzz_n/fuzz_seed/fuzz_lens/fuzz_wire_sha256) \u2014 both languages replay the identical 400-step interleave script (dir/op/lens/payload draws in that order) and pin the sha256 of the concatenated encrypted wire bytes",
+  "fuzz_n": 400,
+  "fuzz_seed": 67890,
+  "fuzz_lens": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   9,
+   16,
+   64,
+   333,
+   1024
+  ],
+  "fuzz_wire_sha256": "d19a30b64f063190cbccf5f6ea6ce5bfcb4b2d45313f340544d05c9949920022"
  },
  "handshake_1497_hex": "00000000d905100000000044332211887766550000000000",
  "c2s": [

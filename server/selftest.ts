@@ -84,7 +84,8 @@ function main(): void {
   {
     interface GV { op: number; len: number; payload_hex: string; wire_hex: string; }
     const gold = JSON.parse(readFileSync(new URL('../reference/codec_golden.json', import.meta.url), 'utf8')) as
-      { meta: { r1: number; r2: number }; handshake_1497_hex: string; c2s: GV[]; s2c: GV[] };
+      { meta: { r1: number; r2: number; fuzz_n: number; fuzz_seed: number; fuzz_lens: number[]; fuzz_wire_sha256: string };
+        handshake_1497_hex: string; c2s: GV[]; s2c: GV[] };
     const R1 = gold.meta.r1, R2 = gold.meta.r2;
     const sk = (R1 ^ SKEY_XOR) >>> 0, ck = (R2 ^ CKEY_XOR) >>> 0;
     const [, ks] = keysFromHandshake(hexToBytes(gold.handshake_1497_hex).slice(8));
@@ -100,6 +101,30 @@ function main(): void {
       assert(eq(w, hexToBytes(v.wire_hex)), `golden s2c #${i} op=${v.op} len=${v.len} (TS bytes == recorded bytes)`);
     });
     console.log('golden vectors (18 wires, byte-exact vs Python recording): OK');
+
+    // r182 TCP seeded fuzz: identical LCG replay script in both languages — sha256 over
+    // the concatenated encrypted wire bytes pins production-code equivalence on random
+    // shapes beyond the fixed vectors (ORDER-SENSITIVE DirState streams).
+    {
+      const pool = [gold.c2s.map(v => v.op), gold.s2c.map(v => v.op)];
+      let fx = gold.meta.fuzz_seed | 0;
+      const lcg = (): number => { fx = (Math.imul(fx, 1103515245) + 12345) & 0x7FFFFFFF; return fx; };
+      const fc = new Endpoint(sk, ck, false); fc.enabled = true;
+      const fs = new Endpoint(sk, ck, true); fs.enabled = true;
+      const h = createHash('sha256');
+      for (let i = 0; i < gold.meta.fuzz_n; i++) {
+        const li = lcg() % 10, d = lcg() % 2, op = pool[d][lcg() % 9], ln = gold.meta.fuzz_lens[li];
+        const payload = new Uint8Array(ln);
+        for (let j = 0; j < ln; j++) payload[j] = lcg() & 0xFF;
+        const enc = d === 0 ? fc : fs, dec = d === 0 ? fs : fc;
+        const w = enc.encode(op, payload);
+        const r = dec.decode(w);
+        assert(r.ok && r.opcode === op && eq(r.payload, payload), `tcp fuzz #${i} decode`);
+        h.update(w);
+      }
+      assert(h.digest('hex') === gold.meta.fuzz_wire_sha256, 'tcp fuzz digest (cross-language replay stream)');
+      console.log(`tcp codec seeded fuzz (${gold.meta.fuzz_n} interleave steps, sha256 digest): OK`);
+    }
   }
 
   // r179 P2P/inner golden vectors (p2p_golden.json): §6 header + 0xD1 tag byte-exact pin —

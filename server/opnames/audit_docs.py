@@ -172,7 +172,10 @@ def main():
     gold_p2p = json.load(open(os.path.join(ref, 'p2p_golden.json'), encoding='utf-8'))
     tcp_ok = (len(gold_tcp.get('c2s', [])) == 9 and len(gold_tcp.get('s2c', [])) == 9
               and all({'op', 'len', 'payload_hex', 'wire_hex'} <= set(v) for v in gold_tcp['c2s'] + gold_tcp['s2c'])
-              and len(gold_tcp.get('handshake_1497_hex', '')) == 48)
+              and len(gold_tcp.get('handshake_1497_hex', '')) == 48
+              and gold_tcp.get('meta', {}).get('fuzz_n') == 400
+              and len(gold_tcp.get('meta', {}).get('fuzz_wire_sha256', '')) == 64
+              and len(gold_tcp.get('meta', {}).get('fuzz_lens', [])) == 10)
     p2p_ok = (len(gold_p2p.get('fixtures', [])) == 9
               and all({'packet_num', 'payload_hex', 'inner_hex', 'dgram_hex'} <= set(f) for f in gold_p2p['fixtures'])
               and all(f['dgram_hex'][:2] == 'd1' and f['dgram_hex'][2:] == f['inner_hex']
