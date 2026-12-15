@@ -369,5 +369,35 @@ got3 = [f for f in r3x['frames'] if f['dir'] == 'S2C']
 check([g['op'] for g in got3] == [8304, 8064, 6140] and
       got3[1]['payload'] == b'\xAB\xCD', '--db/--row: frames identical')
 
+# ── 4. r181 golden triangulation: the RE dissector decodes codec_golden.json ──
+# Third independent implementation (RE-derived dissector) decodes the same recorded
+# bytes TS production and the Python reference produce — three-way wire pin.
+gold = json.load(open(os.path.join(HERE, 'codec_golden.json')))
+gh = bytes.fromhex(gold['handshake_1497_hex'])            # full plain frame (8B hdr + 16B payload)
+gw_c2s = [plain_wire(10), plain_wire(12)] + [bytes.fromhex(v['wire_hex']) for v in gold['c2s']]
+gw_s2c = [gh] + [bytes.fromhex(v['wire_hex']) for v in gold['s2c']]
+gpcap = os.path.join(tmp, 'golden.pcap')
+write_pcap(gpcap, [tcp_packet(True, 2000, b''.join(gw_c2s), 2.000000),
+                   tcp_packet(False, 9000, b''.join(gw_s2c), 2.000100)])
+glt, gpkts = fsdissect.parse_pcap(gpcap)
+gsegs = fsdissect.tcp_payloads(glt, gpkts)
+gconns = fsdissect.pair_connections(gsegs)
+gdirs = fsdissect.conn_dirs(list(gconns.values())[0])
+gstreams = {ep: fsdissect.reassemble(seg) for ep, seg in gdirs.items()}
+gc2s_ep = next(ep for ep in gdirs if fsdissect.plain_head(gstreams[ep][0]) == (10, 0))
+gs2c_ep = next(ep for ep in gdirs if ep != gc2s_ep)
+gres = fsdissect.dissect_connection(gstreams[gc2s_ep], gstreams[gs2c_ep],
+                                    fsdissect.load_opreg())
+check(gres['keys']['skey'] == gold['meta']['skey'] and
+      gres['keys']['ckey'] == gold['meta']['ckey'],
+      'golden: fsdissect key recovery from 1497 == recorded meta skey/ckey')
+for gdir, entries in (('C2S', gold['c2s']), ('S2C', gold['s2c'])):
+    gf = [f for f in gres['frames'] if f['dir'] == gdir]
+    check([f['op'] for f in gf] == [v['op'] for v in entries],
+          f'golden {gdir} op sequence ({len(entries)})')
+    check(all(f['ok'] for f in gf), f'golden {gdir} tag checks ok (seq chain exact)')
+    check(all(f['payload'].hex() == v['payload_hex'] for f, v in zip(gf, entries)),
+          f'golden {gdir} decrypted payloads == recorded payload_hex ({len(entries)})')
+
 print('ALL FS-DISSECT TESTS PASSED' if failures == 0 else f'{failures} FAILURES')
 sys.exit(1 if failures else 0)

@@ -103,7 +103,8 @@ def main():
     proc = subprocess.Popen(['node', '--experimental-strip-types', 'src/index.ts'],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        assert wait_port(PORT) and wait_port(PORT + 2), 'server up'
+        # r181: spawn wait 15s→45s（r179b 冷啟暫態教訓推廣——wait_port 早返回＝常態零成本）
+        assert wait_port(PORT, timeout=45) and wait_port(PORT + 2, timeout=45), 'server up'
 
         # 1. two concurrent observers
         O1 = ObsClient('O1'); O1.handshake(); O1.send(9000)

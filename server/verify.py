@@ -11,7 +11,7 @@ Self-managed stages (own server / no prep):
   audit       opnames/audit_docs.py    (9 doc/disk/src consistency checks)
   bench       bench.py                 (login/RTT/DB/relay, ~11s)
   replay      e2e-replay.py            (FSRE loop replay chain)
-  fsdissect   ../reference/test_fsdissect.py (pcap 解剖器 53 斷言)
+  fsdissect   ../reference/test_fsdissect.py (pcap 解剖器 60 斷言——r181 含 golden 三角驗證 7 斷言)
   codec-selftest  ../reference/codec_selftest.py (Python 參照編解碼器自檢——r169 入電池)
   soak-observer / soak-ghost / soak-concurrency / soak-memory / soak-frag(node+bun) / soak-aux(node+bun) / soak-longlife(node+bun) / soak-room(node+bun) / soak-ghostchurn(node+bun) / soak-match(node+bun) / soak-auth(node+bun) / soak-p2pobs(node+bun) / soak-social(node+bun) / soak-replay(node+bun) / soak-hsweep(node+bun) / soak-chat(node+bun) / soak-tournament(node+bun) / soak-promote(node+bun) / soak-lobbycast(node+bun)
 
