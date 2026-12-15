@@ -51,8 +51,9 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   遏制面（含真 bug #9 ring 溢位修復）；r167–r173 未知面/codec 帳面/電池覆蓋/三運輸面收斂
   ——逐輪全錄見 `FREESTYLE_PACKET_PROTOCOL.md` §14 rows 1..220（開頭附時代索引）。
   r174 導航強化／r175 命名權威完整性（8497/8498/1039 補名→附錄 C 758 rows）／
-  r176 schema 真值＋audit check 9（schema.sql↔store DDL 19 表契約守衛）。verify 58 ALL GREEN
-  2276.2s＝37.9min 零 retries（r176 終審電池）＋e2e 264 checks fresh node ×2 全綠。
+  r176 schema 真值＋audit check 9（schema.sql↔store DDL 19 表契約守衛）／
+  r177 握手/加解密專軸（黃金向量跨語言釘死 codec_golden.json＋§3.2 公式三錨）。verify 58 ALL GREEN
+  2284.3s＝38.1min 零 retries（r177 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks
   fresh node ×2 全綠。
 - **Server 2.0 進度**：P0 全數收案（r71 骨架＋r74 log 分級）；P1-6～11 全數收案
