@@ -201,7 +201,10 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   wire hex——selftest.ts 與 codec_selftest.py 斷言同一位元組集＝任一實作漂移即電池 FAIL）
   ＋§3.2 doc-formula 獨立再推導錨＋§4 狀態機對帳全綠＋tcpSession SKEY_XOR/CKEY_XOR
   單一來源化＋§13.2「送 11」→1497 訂正＋verify 58 ALL GREEN **2284.3s＝38.1min**
-  零 retries＋e2e 264 ×2。
+  零 retries＋e2e 264 ×2；
+  r178 終盤四維全掃描再認證（零 src 變更——埠矩陣 51 埠零實漂移／未知 marker 零孤兒／
+  魔數增量全歸檔／coverage 零單層／TODO·as-any 真零／§15 現況核／計數四方齊）＋
+  verify 58 ALL GREEN **2274.9s＝37.9min** 零 retries＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義
