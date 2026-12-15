@@ -233,7 +233,8 @@ npm run verify                   # 一鍵總閘（r152；r169 起 58 階段 ~36 
   零 retries＋e2e 264 ×2；
   r186 **命名權威單源修復**（opreg.json 補齊附錄 C 權威 74 op＝CUR⊆opreg 恆等）＋
   **audit check 11** 命名覆蓋契約（10→11 檢查；2b regen 守衛實證作動）＋fsdissect
-  seeded P2P 三角延伸（71 斷言）。
+  seeded P2P 三角延伸（71 斷言）＋verify 58 ALL GREEN **2723.6s＝45.4min**
+  零 retries＋e2e 264 ×2。
 
 - **剩餘（超出沙盒範圍，見 MD §15/§15.5/§15.6）**：真 client 的 ENet/RakNet shim（ROADMAP
   P3 #17 唯一未收案）、真 db 資料落地（只需換 `store.seedAll()` 來源）、P2P 欄位遊戲語義

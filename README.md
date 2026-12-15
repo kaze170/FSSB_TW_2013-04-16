@@ -64,7 +64,7 @@ python3 e2e-live.py          # live E2E 264 checks（需 server 已啟動；冪�
   r185 free_wait 探測訂正全域統一（26 支 soak 腳本）＋mixed 並行連線重試化／
   r186 命名權威單源修復（opreg 補齊 74 op）＋audit check 11 覆蓋契約。
   verify 58 ALL GREEN
-  2744.3s＝45.7min 零 retries（r185 終審電池）＋e2e 264 checks fresh node ×2 全綠。
+  2723.6s＝45.4min 零 retries（r186 終審電池）＋e2e 264 checks fresh node ×2 全綠。
   verify 58 ALL GREEN 2346.1s＝39.1min 零 retries（r174 終審電池）＋e2e 264 checks
   fresh node ×2 全綠。
 - **Server 2.0 進度**：P0 全數收案（r71 骨架＋r74 log 分級）；P1-6～11 全數收案
