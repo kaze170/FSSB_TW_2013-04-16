@@ -87,7 +87,16 @@ def inner(op, payload):
 
 class Client:
     def __init__(self, port):
-        self.sock = socket.create_connection(('127.0.0.1', port), timeout=5)
+        # r185: 五路並行負載下 accept 短暫 RST（backlog 瞬滿——慢沙盒實錄）＝可重試暫態；
+        # server 存活由終檢「M. server 存活」釘死→refused 只可能是瞬態。3 次 0.3s 間隔。
+        for _attempt in range(3):
+            try:
+                self.sock = socket.create_connection(('127.0.0.1', port), timeout=5)
+                break
+            except ConnectionRefusedError:
+                if _attempt == 2:
+                    raise
+                time.sleep(0.3)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf = b''
         self.cli = None
